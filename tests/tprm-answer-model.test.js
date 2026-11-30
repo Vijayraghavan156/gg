@@ -809,11 +809,12 @@ test('the third party\'s pages are light only, whatever the device prefers', asy
   }
 });
 
-test('the vendor pages are branded: the firm, a cover with the facts and a contact, section summaries; link states stay anonymous', async () => {
+test('the vendor pages are branded: the client, a cover with the facts and a contact, section summaries; link states stay anonymous', async () => {
   const ctx = await linked('Cover Co');
   const start = (await vget(ctx.token)).text;
-  assert.match(start, /data-vendor-brandbar="firm"[\s\S]*?data-vendor-firm>[^<]+</);
-  assert.match(start, /data-vendor-cover-title>Security questionnaire for <span data-vendor-client>Cover Co Client<\/span><\/h1>/);
+  assert.match(start, /data-vendor-brandbar="client"[\s\S]*?data-vendor-client-name>Cover Co Client</);
+  assert.match(start, /data-vendor-cover-title>Security questionnaire<\/h1>/);
+  assert.match(start, /data-vendor-reviewer>[^\n]*<\/a>, [^<]+<\/span>/, 'the firm is named on the reviewer line');
   assert.match(start, /Sent to <span data-vendor-recipient>Asha Vendor</);
   assert.match(start, /data-vendor-questions-left="36"/, '36 questions left to answer');
   assert.match(start, /data-vendor-reviewer>[\s\S]*?href="mailto:am-consultant@test\.local"/, 'the consultant who issued the link');

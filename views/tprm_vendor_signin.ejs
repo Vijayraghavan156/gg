@@ -6,13 +6,13 @@
   <meta name="robots" content="noindex, nofollow">
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="light">
-  <title><%= step === 'code' ? 'Enter your code' : step === 'choose' ? 'Choose a firm' : 'Sign in' %> · Third-party portal</title>
+  <title><%= step === 'code' ? 'Enter your code' : step === 'links' ? 'Check your email' : step === 'open' ? 'Open your portal' : 'Sign in' %> · Third-party portal</title>
   <link rel="stylesheet" href="/app.css">
   <link rel="stylesheet" href="/tprm-tokens.css">
   <link rel="stylesheet" href="/tprm-vendor.css">
 </head>
 <body class="vq-body">
-  <%- include('partials/tprm_portal_top', { frame: null }) %>
+  <%- include('partials/tprm_portal_top', { frame: locals.frame || null }) %>
   <div class="vq-state-page">
   <main class="vq-state" id="main" data-vendor-sign-in="<%= step %>">
     <% if (notice) { %><p class="vq-notice" role="status" data-vendor-notice><%= notice %></p><% } %>
@@ -29,16 +29,16 @@
         <div class="vq-form-foot"><button class="vq-btn vq-btn--primary" type="submit" data-vendor-code-send>Sign in</button></div>
       </form>
       <p class="vq-muted">No email? Check your spam folder, or <a href="/vendor/p/sign-in">ask for a new code</a>. If it still does not arrive, ask the firm that sent your questionnaire to add you.</p>
-    <% } else if (step === 'choose') { %>
-      <h1 class="vq-page-title">Choose a firm</h1>
-      <p>More than one firm works with you through this portal. Choose the one to open.</p>
-      <% firms.forEach(f => { %>
-        <form method="POST" action="/vendor/p/choose" class="vq-choose" data-vendor-choose="<%= f.id %>">
-          <input type="hidden" name="email" value="<%= email %>"><input type="hidden" name="code_id" value="<%= codeId %>">
-          <input type="hidden" name="choice" value="<%= choice %>"><input type="hidden" name="firm_id" value="<%= f.id %>">
-          <button class="vq-btn vq-btn--secondary" type="submit"><%= f.name %></button>
-        </form>
-      <% }) %>
+    <% } else if (step === 'links') { %>
+      <h1 class="vq-page-title">Check your email</h1>
+      <p data-vendor-links-sent>We sent you a separate link for each client you answer questionnaires for.</p>
+      <p class="vq-muted">Each link opens that client's portal, works once, and stops working after <%= minutes %> minutes. No email? Check your spam folder, or <a href="/vendor/p/sign-in">ask again</a>.</p>
+    <% } else if (step === 'open') { %>
+      <h1 class="vq-page-title">Open your portal for <%= clientName %></h1>
+      <p>This link signs in <strong><%= email %></strong> to the portal for <%= clientName %>. It works once.</p>
+      <form method="POST" action="/vendor/p/in/<%= token %>" class="vq-signin-form" data-vendor-open-link>
+        <div class="vq-form-foot"><button class="vq-btn vq-btn--primary" type="submit" data-vendor-open-send>Open the portal</button></div>
+      </form>
     <% } else { %>
       <h1 class="vq-page-title">Sign in to the third-party portal</h1>
       <p>Give the email address your questionnaire or invitation was sent to. We will email you a code to sign in. There is no password.</p>
@@ -50,7 +50,7 @@
       <% if (!locals.accessEnded) { %><p class="vq-muted" data-vendor-link-hint>If you have a questionnaire link from an email, you can also open it.</p><% } %>
     <% } %>
   </main>
-    <div class="vq-state"><%- include('partials/tprm_vendor_footer', { firm: null, expiresAt: null, note: 'Sign-in codes are personal. Do not share them.' }) %></div>
+    <div class="vq-state"><%- include('partials/tprm_vendor_footer', { firm: null, expiresAt: null, note: step === 'links' || step === 'open' ? 'These links are personal. Do not share them.' : 'Sign-in codes are personal. Do not share them.' }) %></div>
   </div>
 </body>
 </html>

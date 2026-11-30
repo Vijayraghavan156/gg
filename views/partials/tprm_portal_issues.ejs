@@ -1,0 +1,14 @@
+            <div class="vq-panel"><table class="vq-table">
+              <thead><tr><th scope="col">Issue</th><% if (h.manyOrgs) { %><th scope="col">Company</th><% } %><th scope="col">Review</th><th scope="col">Where it stands</th><th scope="col">Fix due</th></tr></thead>
+              <tbody>
+                <% h.issues.forEach(i => { %>
+                  <tr data-vendor-home-issue="<%= i.id %>">
+                    <td><a href="/vendor/p/a/<%= i.assessmentId %>/issues#issue-<%= i.id %>"><%= i.title %></a></td>
+                    <% if (h.manyOrgs) { %><td><%= i.thirdPartyName %></td><% } %>
+                    <td><%= i.review %></td>
+                    <td><%= i.label %></td>
+                    <td><%= i.agreedDate ? fmtDay(i.agreedDate) : '-' %></td>
+                  </tr>
+                <% }) %>
+              </tbody>
+            </table></div>

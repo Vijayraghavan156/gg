@@ -308,7 +308,7 @@ test('the third party sees only what was shared, and can reply or propose a fix 
   assert.doesNotMatch(page.text, /cannot show its auditors/);
   assert.doesNotMatch(page.text, /No supplier access review/, 'the internal finding title stays with the firm');
   assert.doesNotMatch(page.text, /<script/);
-  assert.match(page.text, /Response needed/);
+  assert.match(page.text, /data-vendor-issue-label>Waiting for your reply</);
 
   const aft = aftOf(page.text);
   const noDate = await postForm(ctx.token, `/issues/${ctx.issue.id}`, [['proposed_fix', 'Quarterly reviews from next month']], { aft });

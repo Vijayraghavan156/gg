@@ -1,8 +1,11 @@
 <%
   const base = locals.base || ('/vendor/c/' + token);
   const fmtDay = d => (d ? tpf.day(d) : '');
+  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&#34;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const errorList = (errors || []).map(e => String(e && typeof e === 'object' ? e.message : e));
   const fileMb = p.limits.fileBytes / 1048576;
+  const showSide = !!(frame.portalMenu || frame.items.length > 1);
+  const brandName = (p.firm && p.firm.name) || (frame.firm && frame.firm.name) || '';
 %><!doctype html>
 <html lang="en" class="page-standalone" data-theme="light">
 <head>
@@ -10,37 +13,42 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <link rel="stylesheet" href="/app.css">
-<%- include('tprm_portal_head', { title: 'Conditions for ' + p.clientName, frame, withScript: true }) %>
+<%- include('tprm_portal_head', { title: 'Conditions for ' + p.clientName, frame, withScript: true, qframe: true }) %>
 </head>
-<body class="vq-body">
+<body class="vq-body vq-c">
   <a class="vq-skip" href="#main">Skip to the content</a>
-  <%- include('partials/tprm_portal_top', { frame }) %>
-  <div class="vq-frame">
-    <%- include('partials/tprm_portal_side', { frame }) %>
-    <main class="vq-main" id="main" data-vendor-conditions-open>
-      <header class="vq-top">
-        <div class="vq-top-main">
-          <h1 class="vq-title">Conditions for <span data-vendor-client><%= p.clientName %></span></h1>
-          <p class="vq-top-meta"><span class="vq-due" data-vendor-deadline>Link works until <strong><%= fmtDay(p.expiresAt) %></strong></span>.</p>
-        </div>
-      </header>
-      <p class="vq-lead">Send proof for each condition. The reviewers check it before the condition is closed.</p>
+  <%- include('partials/tprm_vq_top', { frame, band: null, noOrg: true }) %>
+  <div class="vq-frame<%= showSide ? '' : ' vq-frame--solo' %>">
+    <% if (showSide) { %><%- include('partials/tprm_portal_side', { frame, cframe: true, pickerHtml: '<span class="vq-picker-title">Conditions</span>' }) %><% } %>
+    <main class="vq-main vq-portal-main" id="main" data-vendor-conditions-open>
+      <%- include('partials/tprm_page_head', { head: { eyebrowHtml: (frame.orgName ? esc(frame.orgName) + ', for ' : 'For ') + '<span data-vendor-client>' + esc(p.clientName) + '</span>' + (locals.reviewName ? ' · ' + esc(reviewName) : ''),
+            titleHtml: 'Conditions', metaHtml: ['<span class="vq-due" data-vendor-deadline>Link works until <strong>' + esc(fmtDay(p.expiresAt)) + '</strong></span>'] } }) %>
       <% if (notice) { %><p class="vq-notice" role="status" data-vendor-notice><%= notice %></p><% } %>
       <% if (errorList.length) { %>
         <div class="vq-errors" role="alert" data-vendor-errors>
-          <p class="vq-errors-title">Nothing was sent. Correct the following:</p>
+          <p class="vq-errors-title">Nothing was sent. Please fix this first:</p>
           <ul><% errorList.forEach(e => { %><li><%= e %></li><% }) %></ul>
         </div>
       <% } %>
 
-        <% p.conditions.forEach(c => { %>
-          <section class="vq-item" data-vendor-condition="<%= c.id %>" data-vendor-condition-status="<%= c.status %>">
-            <h2 class="vq-h3 vq-item-head">Condition <%= c.position %></h2>
-            <p class="vq-item-ref">Status: <span data-vendor-condition-label><%= c.label %></span>. Due <%= c.due_date ? fmtDay(c.due_date) : '-' %><% if (c.overdue) { %>, <span data-vendor-condition-overdue>overdue</span><% } %>.</p>
+      <div class="vq-card vq-card--start">
+        <section class="vq-start">
+          <header class="vq-card-head"><p class="vq-section-where">Proof</p><h2 class="vq-section-title">Send proof for each condition</h2></header>
+          <p class="vq-start-lead">These are the conditions <%= p.clientName %> set for working with you. For each one, add files or a note that show it is done. The reviewer checks your proof before closing the condition.</p>
+        </section>
+      </div>
+
+      <% p.conditions.forEach(c => { %>
+        <section class="vq-page vq-card" aria-labelledby="condition-title-<%= c.id %>" data-vendor-condition="<%= c.id %>" data-vendor-condition-status="<%= c.status %>">
+          <header class="vq-card-head">
+            <p class="vq-section-where">Due <%= c.due_date ? fmtDay(c.due_date) : '-' %><% if (c.overdue) { %>, <span data-vendor-condition-overdue>overdue</span><% } %> · <span data-vendor-condition-label><%= c.label %></span></p>
+            <h2 class="vq-section-title" id="condition-title-<%= c.id %>">Condition <%= c.position %></h2>
+          </header>
+          <div class="vq-card-body">
             <p class="vq-item-text vq-pre"><%= c.description %></p>
             <% if (c.changesComment) { %>
-              <p class="vq-item-label">Changes requested</p>
-              <p class="vq-item-quote vq-pre" data-vendor-changes-comment><%= c.changesComment %></p>
+              <p class="vq-ithread-label">What the reviewer asked for</p>
+              <p class="vq-pre" data-vendor-changes-comment><%= c.changesComment %></p>
             <% } %>
             <% if (c.canSubmit) { %>
               <form method="POST" action="<%= base %>/conditions/<%= c.id %>/proof" enctype="multipart/form-data" data-vendor-condition-form="<%= c.id %>">
@@ -49,15 +57,20 @@
                   <input class="vq-file-input" id="files-<%= c.id %>" type="file" name="files" multiple></div>
                 <div class="vq-field"><label class="vq-label" for="note-<%= c.id %>">Note</label>
                   <textarea class="vq-input vq-textarea" id="note-<%= c.id %>" name="note" rows="3" maxlength="<%= p.limits.note %>"></textarea></div>
-                <div class="vq-form-foot"><button class="vq-btn vq-btn--secondary" type="submit" data-vendor-condition-send>Send proof</button></div>
+                <div class="vq-form-foot"><button class="vq-btn vq-btn--primary" type="submit" data-vendor-condition-send>Send proof</button></div>
               </form>
+            <% } else if (c.status === 'proof_submitted') { %>
+              <p class="vq-muted" data-vendor-condition-received>We have your proof. The reviewer is checking it and will email you if anything more is needed.</p>
             <% } else { %>
-              <p class="vq-muted">Your proof has been received. You will hear from the firm if anything more is needed.</p>
+              <p class="vq-muted" data-vendor-condition-received>Nothing more is needed for this condition.</p>
             <% } %>
-          </section>
-        <% }) %>
-      <%- include('partials/tprm_vendor_footer', { firm: p.firm, expiresAt: null, note: locals.signedIn ? '' : 'Do not share this link.' }) %>
+          </div>
+        </section>
+      <% }) %>
     </main>
+  </div>
+  <div class="vq-pagefoot">
+    <%- include('partials/tprm_vendor_footer', { firm: p.firm, expiresAt: null, note: locals.signedIn ? '' : 'Do not share this link.', runBy: brandName ? { firm: brandName, client: p.clientName, logo: frame.firm ? frame.firm.logo : null, logoOnDark: !!(frame.firm && frame.firm.logoOnDark) } : null }) %>
   </div>
 </body>
 </html>

@@ -2,7 +2,9 @@
   const fmtDay = d => (d ? tpf.day(d) : '');
   const sizeOf = n => tpf.fileSize(n);
   const fileMb = limits.fileBytes / 1048576;
-  const many = new Set(reviews.map(r => r.thirdPartyName)).size > 1;
+  const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&#34;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const many = h.manyOrgs;
+  const top = frame.top && frame.top.name ? frame.top : null;
 %><!doctype html>
 <html lang="en" class="page-standalone" data-theme="light">
 <head>
@@ -10,20 +12,29 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <link rel="stylesheet" href="/app.css">
-<%- include('tprm_portal_head', { title: 'Files · ' + (firm.name || 'Third-party portal'), frame, withScript: true }) %>
+<%- include('tprm_portal_head', { title: 'Files · ' + ((top && top.name) || firm.name || 'Supplier portal'), frame, withScript: true, qframe: true }) %>
 </head>
-<body class="vq-body">
+<body class="vq-body vq-c">
   <a class="vq-skip" href="#main">Skip to the content</a>
-  <%- include('partials/tprm_portal_top', { frame }) %>
+  <%- include('partials/tprm_vq_top', { frame, band: null, noOrg: true }) %>
   <div class="vq-frame">
-    <%- include('partials/tprm_portal_side', { frame }) %>
-    <main class="vq-main" id="main" data-vendor-files-page>
-      <header class="vq-top"><div class="vq-top-main"><h1 class="vq-title">Files</h1></div></header>
+    <%- include('partials/tprm_portal_side', { frame, cframe: true, pickerHtml: '<span class="vq-picker-title">Files</span>' }) %>
+    <main class="vq-main vq-portal-main" id="main" data-vendor-files-page>
+      <%- include('partials/tprm_page_head', { head: { eyebrowHtml: esc(h.companies.join(' and ')) + ', for ' + esc((top && top.name) || h.clientName), eyebrowAttrs: ' data-vendor-home-for', titleHtml: 'Files' } }) %>
       <% if (notice) { %><p class="vq-notice" role="status" data-vendor-notice><%= notice %></p><% } %>
-      <% if (!reviews.length) { %><p class="vq-muted" data-vendor-files-empty>No reviews yet.</p><% } %>
-      <% reviews.forEach((r, ri) => { %>
-        <section class="vq-page<%= ri ? ' vq-mt' : '' %>" id="review-<%= r.id %>" data-vendor-files-review="<%= r.id %>">
-          <h2 class="vq-h2"><%= r.name %>, <%= r.clientName %><% if (many) { %> <span class="vq-optional"><%= r.thirdPartyName %></span><% } %></h2>
+      <% if (!reviews.length) { %>
+        <section class="vq-page vq-card">
+          <header class="vq-card-head"><p class="vq-section-where">Your portal</p><h2 class="vq-section-title">No files yet</h2></header>
+          <p class="vq-start-note vq-card-body" data-vendor-files-empty>Files you add to a questionnaire show here, for every review.</p>
+        </section>
+      <% } %>
+      <% reviews.forEach(r => { %>
+        <section class="vq-page vq-card" id="review-<%= r.id %>" aria-labelledby="files-title-<%= r.id %>" data-vendor-files-review="<%= r.id %>">
+          <header class="vq-card-head">
+            <p class="vq-section-where"><%= many ? r.thirdPartyName : 'Security questionnaire' %></p>
+            <h2 class="vq-section-title" id="files-title-<%= r.id %>"><%= r.name %></h2>
+            <% if (r.answering) { %><p class="vq-lead">You can add files while the questionnaire is open. A file that is not used anywhere yet can be deleted.</p><% } %>
+          </header>
           <% if (r.files.length) { %>
             <div class="vq-panel"><table class="vq-table">
               <thead><tr><th scope="col">File</th><th scope="col">Description</th><th scope="col" class="vq-num">Size</th><th scope="col">Added</th><th scope="col">Used for</th><% if (r.answering) { %><th scope="col"><span class="sr-only">Actions</span></th><% } %></tr></thead>
@@ -34,7 +45,7 @@
                     <td><%= f.description || '-' %></td>
                     <td class="vq-num"><%= sizeOf(f.size) %></td>
                     <td><%= fmtDay(f.uploadedAt) %></td>
-                    <td><%= f.report ? 'Certificate or report' : f.answers ? f.answers + (f.answers === 1 ? ' answer' : ' answers') : '-' %></td>
+                    <td><%= f.report ? 'Certificate or report' : f.answers ? f.answers + (f.answers === 1 ? ' answer' : ' answers') : 'Not used yet' %></td>
                     <% if (r.answering) { %><td><% if (f.deletable) { %>
                       <form method="POST" action="/vendor/p/a/<%= r.id %>/documents/<%= f.id %>" class="vq-inline" data-vendor-file-delete="<%= f.id %>">
                         <input type="hidden" name="_aft" value="<%= r.aft %>"><input type="hidden" name="delete" value="1"><input type="hidden" name="back" value="files">
@@ -44,7 +55,7 @@
                 <% }) %>
               </tbody>
             </table></div>
-          <% } else { %><p class="vq-muted">No files.</p><% } %>
+          <% } else { %><p class="vq-start-note vq-card-body">You have not added any files to this review.</p><% } %>
           <% if (r.answering) { %>
             <details class="vq-docs vq-mt" data-vendor-files-add="<%= r.id %>">
               <summary class="vq-docs-summary">Add files to this review</summary>
@@ -62,8 +73,10 @@
           <% } %>
         </section>
       <% }) %>
-      <%- include('partials/tprm_vendor_footer', { firm, expiresAt: null, note: '' }) %>
     </main>
+  </div>
+  <div class="vq-pagefoot">
+    <%- include('partials/tprm_vendor_footer', { firm, expiresAt: null, note: '', runBy: firm.name ? { firm: firm.name, client: top && top.kind === 'client' ? top.name : null, logo: firm.logo, logoOnDark: !!firm.logoOnDark } : null }) %>
   </div>
 </body>
 </html>

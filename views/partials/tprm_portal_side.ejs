@@ -1,23 +1,31 @@
 <% const fr = frame; const fid = locals.formId || null;
    const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&#34;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
    const item = it => (fid
-     ? '<button type="submit" form="' + fid + '" name="go" value="' + esc(it.go) + '" formnovalidate class="vq-menu-item' + (it.current ? ' is-current' : '') + '" data-vendor-menu="' + esc(it.key) + '"' + (it.current ? ' aria-current="page"' : '') + '>'
-     : it.post ? '<form method="POST" action="' + esc(it.post.action) + '" class="vq-menu-form"><input type="hidden" name="_aft" value="' + esc(it.post.aft) + '"><input type="hidden" name="to" value="' + esc(it.post.to) + '"><button type="submit" class="vq-menu-item" data-vendor-menu="' + esc(it.key) + '">'
-     : '<a href="' + esc(it.href) + '" class="vq-menu-item' + (it.current ? ' is-current' : '') + '" data-vendor-menu="' + esc(it.key) + '"' + (it.current ? ' aria-current="page"' : '') + '>')
+     ? '<button type="submit" form="' + fid + '" name="go" value="' + esc(it.go) + '" formnovalidate class="vq-menu-item' + (it.back ? ' vq-menu-back' : '') + (it.current ? ' is-current' : '') + '" data-vendor-menu="' + esc(it.key) + '"' + (it.current ? ' aria-current="page"' : '') + '>'
+     : it.post ? '<form method="POST" action="' + esc(it.post.action) + '" class="vq-menu-form"><input type="hidden" name="_aft" value="' + esc(it.post.aft) + '"><input type="hidden" name="to" value="' + esc(it.post.to) + '"><button type="submit" class="vq-menu-item' + (it.back ? ' vq-menu-back' : '') + '" data-vendor-menu="' + esc(it.key) + '">'
+     : '<a href="' + esc(it.href) + '" class="vq-menu-item' + (it.back ? ' vq-menu-back' : '') + (it.current ? ' is-current' : '') + '" data-vendor-menu="' + esc(it.key) + '"' + (it.current ? ' aria-current="page"' : '') + '>')
      + '<span>' + esc(it.label) + '</span>' + (it.count ? '<span class="vq-menu-count">' + esc(it.count) + '<span class="sr-only"> waiting</span></span>' : '') + (fid ? '</button>' : it.post ? '</button></form>' : '</a>');
    const subItems = fr.items.filter(it => it.sub);
    const cframe = !!locals.cframe;
    const mainItems = fr.items.filter(it => !it.sub).map(item).join('');
    const subHtml = subItems.length ? '<p class="vq-menu-group">' + esc(fr.group) + '</p><div class="vq-menu-sub">' + subItems.map(item).join('') + '</div>' : '';
-   const menu = cframe && locals.extraHtml
-     ? locals.extraHtml + subHtml + (mainItems ? '<p class="vq-menu-group">Your portal</p><div class="vq-menu-sub vq-menu-portal">' + mainItems + '</div>' : '')
-     : mainItems + subHtml + (locals.extraHtml || ''); %>
+   const homeItem = fr.items.find(it => !it.sub && it.key === 'home');
+   const backHtml = homeItem ? item({ ...homeItem, label: 'Back to your questionnaires', current: false, back: true }) : '';
+   const otherItems = fr.items.filter(it => !it.sub && !['home', 'issues', 'files', 'people'].includes(it.key)).map(item).join('');
+   const menu = cframe
+     ? backHtml + (locals.extraHtml || '') + subHtml + otherItems
+     : mainItems + subHtml + (locals.extraHtml || '');
+   const pitem = it => '<a href="' + esc(it.href) + '" class="vq-menu-item' + (it.current ? ' is-current' : '') + '" data-vendor-menu="' + esc(it.key) + '"'
+     + (it.current ? ' aria-current="page"' : '') + '><span>' + esc(it.label) + '</span>'
+     + (it.state ? '<span class="vq-menu-state">' + esc(it.state) + '</span>' : '') + '</a>';
+   const portalMenu = fr.portalMenu ? '<p class="vq-menu-group">Your portal</p><div class="vq-menu-sub">' + fr.items.map(pitem).join('') + '</div>' : null;
+   const shownMenu = portalMenu || menu; %>
 <aside class="vq-side" aria-label="Portal menu">
   <% if (fr.orgName && !cframe) { %><p class="vq-side-org" data-vendor-org><%= fr.orgName %></p><% } %>
-  <nav class="vq-menu"><%- menu %></nav>
+  <nav class="vq-menu"><%- shownMenu %></nav>
   <% if (fr.reviewer && !cframe) { %><p class="vq-side-reviewer" data-vendor-reviewer>Reviewer<span><%= fr.reviewer.name || fr.reviewer.email %></span><a href="mailto:<%= fr.reviewer.email %>"><%= fr.reviewer.email %></a></p><% } %>
 </aside>
 <details class="vq-picker">
   <summary class="vq-picker-summary"><span class="vq-picker-now"><% if (locals.pickerHtml) { %><%- pickerHtml %><% } else { %><%= locals.pickerNow || (fr.items.find(i => i.current) || {}).label || 'Menu' %><% } %></span><span class="vq-picker-hint">Menu</span></summary>
-  <nav class="vq-menu" aria-label="Portal menu"><%- menu %></nav>
+  <nav class="vq-menu" aria-label="Portal menu"><%- shownMenu %></nav>
 </details>

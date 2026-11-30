@@ -303,7 +303,8 @@ function registerRoutes(app, { db }) {
         workspaceId: req.vperson.workspace_id, thirdPartyId: req.vperson.third_party_id });
       return renderView(res, 200, 'tprm_vendor_submitted', { ...shown, frame });
     }
-    return renderState(res, 200, 'submitted', { ...shown, frame: { firm: { name: firm.name, logo: firm.logo, logoOnDark: firm.logoOnDark } } });
+    return renderState(res, 200, 'submitted', { ...shown, frame: { firm: { name: firm.name, logo: firm.logo, logoOnDark: firm.logoOnDark },
+      top: await vendorPortal.topBrand(db, { workspaceId: done.workspaceId }) } });
   }
 
   const sectionParam = value => {
@@ -691,6 +692,8 @@ function registerRoutes(app, { db }) {
     return res.redirect(303, `${req.vbase}?notice=${notice}`);
   }));
 
+  const portalFor = req => (req.vsession ? vendorPortal.homeData(db, req.vsession) : null);
+
   async function renderIssues(req, res, vctx, { status = 200, errors = [], notice = null, values = null } = {}) {
     const p = await issues.vendorPage(db, vctx);
     const aft = aftFor(req, vctx.tokenHash);
@@ -698,9 +701,9 @@ function registerRoutes(app, { db }) {
     const frame = await vendorPortal.frameFor(db, { firm: p.firm, session: req.vsession, person: req.vperson, workspaceId: vctx.workspaceId,
       thirdPartyId: vctx.thirdPartyId, active: req.vsession ? 'issues' : 'rissues',
       review: { base: req.vbase, issues: true, issuesWaiting: count.waiting, group: p.clientName ? `Questionnaire for ${p.clientName}` : null },
-      linkHome: req.vsession || req.vfirm ? null : { action: `${req.vbase}/home`, aft } });
+      linkHome: req.vsession || req.vfirm ? null : { action: `${req.vbase}/home`, aft }, portal: await portalFor(req) });
     return renderView(res, status, 'tprm_vendor_issues', {
-      p, frame,
+      p, frame, reviewName: await vendorPortal.reviewName(db, vctx.workspaceId, vctx.assessmentId),
       token: req.vtoken,
       base: req.vbase,
       signedIn: req.vperson || null,
@@ -785,9 +788,9 @@ function registerRoutes(app, { db }) {
   async function renderConditions(req, res, ctx, { status = 200, errors = [], notice = null } = {}) {
     const p = await conditionLinks.pageData(db, ctx);
     const frame = await vendorPortal.frameFor(db, { firm: p.firm, session: req.vsession, person: req.vperson, workspaceId: ctx.workspaceId,
-      thirdPartyId: ctx.thirdPartyId, active: null, review: { base: req.vbase, label: 'Conditions' } });
+      thirdPartyId: ctx.thirdPartyId, active: null, review: { base: req.vbase, label: 'Conditions' }, portal: await portalFor(req) });
     return renderView(res, status, 'tprm_vendor_conditions', {
-      p, frame,
+      p, frame, reviewName: await vendorPortal.reviewName(db, ctx.workspaceId, ctx.assessmentId),
       token: req.vtoken,
       base: req.vbase,
       signedIn: req.vperson || null,
@@ -803,8 +806,9 @@ function registerRoutes(app, { db }) {
     if (!done) return invalidPage(res);
     const p = await conditionLinks.donePageData(db, done);
     const frame = await vendorPortal.frameFor(db, { firm: p.firm, session: req.vsession, person: req.vperson, workspaceId: done.workspaceId,
-      thirdPartyId: done.thirdPartyId, active: null, review: { base: req.vbase, label: 'Conditions' } });
-    return renderView(res, status, 'tprm_vendor_conditions_done', { p, frame, signedIn: req.vperson || null, tpf: await datesFor(done.workspaceId) });
+      thirdPartyId: done.thirdPartyId, active: null, review: { base: req.vbase, label: 'Conditions' }, portal: await portalFor(req) });
+    return renderView(res, status, 'tprm_vendor_conditions_done', { p, frame, signedIn: req.vperson || null, tpf: await datesFor(done.workspaceId),
+      reviewName: await vendorPortal.reviewName(db, done.workspaceId, done.assessmentId) });
   }
 
   vroute('get', 'c', '', guarded(conditionsLimiter, async (req, res) => {
@@ -851,10 +855,10 @@ function registerRoutes(app, { db }) {
 
   const SIGN_IN_NOTICES = Object.freeze({ signed_out: 'You are signed out.', expired: 'Your session ended. Sign in again to continue.' });
   const HOME_NOTICES = Object.freeze({ closed: 'That questionnaire or conditions page is not open at the moment.' });
-  const renderSignIn = (res, status, data) => renderView(res, status, 'tprm_vendor_signin', { step: 'email', email: '', errors: [], notice: null, accessEnded: false, firms: [], choice: null, codeId: null, minutes: vendorSession.LIMITS.codeMinutes, ...data });
+  const renderSignIn = (res, status, data) => renderView(res, status, 'tprm_vendor_signin', { step: 'email', email: '', errors: [], notice: null, accessEnded: false, token: null, clientName: null, frame: null, minutes: vendorSession.LIMITS.codeMinutes, ...data });
 
-  async function startSession(res, { firmId, email, personId = null, to = 'home' }) {
-    const token = await vendorSession.createSession(db, { firmId, email, personId });
+  async function startSession(res, { firmId, email, personId = null, workspaceId, to = 'home' }) {
+    const token = await vendorSession.createSession(db, { firmId, email, personId, workspaceId });
     res.set('Set-Cookie', vendorSession.cookieValue(token));
     return res.redirect(303, `${PORTAL}${['home', 'issues', 'files', 'people'].includes(to) ? to : 'home'}`);
   }
@@ -862,7 +866,7 @@ function registerRoutes(app, { db }) {
   async function linkSession(res, vctx, to) {
     const person = await vendorPeople.forLinkRecipient(db, { workspaceId: vctx.workspaceId, thirdPartyId: vctx.thirdPartyId, email: vctx.recipientEmail, name: vctx.recipientName });
     if (!person) return invalidPage(res);
-    return startSession(res, { firmId: vctx.firmId, email: person.email, personId: Number(person.id), to });
+    return startSession(res, { firmId: vctx.firmId, email: person.email, personId: Number(person.id), workspaceId: vctx.workspaceId, to });
   }
 
   app.get(`${PORTAL}sign-in`, guarded(limiter, async (req, res) => {
@@ -876,17 +880,40 @@ function registerRoutes(app, { db }) {
     return renderSignIn(res, 200, { notice: Object.prototype.hasOwnProperty.call(SIGN_IN_NOTICES, key) ? SIGN_IN_NOTICES[key] : null });
   }));
 
+  async function emailLinks(email, links) {
+    const firms = await vendorSession.firmsFor(db, email);
+    for (const firmId of [...new Set(links.map(l => l.firmId))]) {
+      const firm = firms.find(f => f.id === firmId) || { id: firmId, name: '' };
+      await messages.signInLinks(db, { email, firmId, firmName: firm.name, minutes: vendorSession.LIMITS.codeMinutes,
+        links: links.filter(l => l.firmId === firmId).map(l => ({ clientName: l.name, token: l.token })) });
+    }
+  }
+
   app.post(`${PORTAL}sign-in`, guarded(signInLimiter, async (req, res) => {
     if (!sameOrigin(req)) return renderState(res, 403, 'forbidden');
     let r;
     try {
-      r = await vendorSession.requestCode(db, req.body.email);
+      r = await vendorSession.requestSignIn(db, req.body.email);
     } catch (err) {
       if (err instanceof TprmError && err.status === 400) return renderSignIn(res, 400, { email: String(req.body.email || '').slice(0, 200), errors: err.errors || [err.message] });
       throw err;
     }
+    if (r.links) {
+      await emailLinks(r.email, r.links);
+      return renderSignIn(res, 200, { step: 'links', email: r.email });
+    }
     if (r.sent) await messages.signInCode(db, { email: r.email, code: r.code, firmId: r.firm.id, firmName: r.firm.name, minutes: vendorSession.LIMITS.codeMinutes });
     return renderSignIn(res, 200, { step: 'code', email: r.email });
+  }));
+
+  app.post(`${PORTAL}code`, guarded(signInLimiter, async (req, res) => {
+    if (!sameOrigin(req)) return renderState(res, 403, 'forbidden');
+    const session = await sessionOf(req);
+    if (!session) return renderState(res, 403, 'signed_out');
+    if (!homeAftOk(req, session)) return renderState(res, 403, 'forbidden');
+    const r = await vendorSession.requestCode(db, session.email, { workspaceId: session.workspaceId });
+    if (r.sent) await messages.signInCode(db, { email: r.email, code: r.code, firmId: r.firm.id, firmName: r.firm.name, minutes: vendorSession.LIMITS.codeMinutes });
+    return renderSignIn(res, 200, { step: 'code', email: r.email, notice: r.limited ? 'We have sent several codes in the last few minutes. Use the latest one, or wait a little and ask again.' : null });
   }));
 
   app.post(`${PORTAL}verify`, guarded(signInLimiter, async (req, res) => {
@@ -894,25 +921,32 @@ function registerRoutes(app, { db }) {
     const email = vendorSession.normEmail(req.body.email).slice(0, 200);
     const v = await vendorSession.verifyCode(db, email, req.body.code);
     if (!v) return renderSignIn(res, 400, { step: 'code', email, errors: ['That code is not right, or it has expired. Check the latest email we sent, or ask for a new code.'] });
-    if (v.firms.length === 1) return startSession(res, { firmId: v.firms[0].id, email: v.email });
-    return renderSignIn(res, 200, { step: 'choose', email: v.email, firms: v.firms, codeId: v.codeId, choice: vendorAnswers.formToken(`choose:${v.email}:${v.codeId}`) });
+    if (v.client) return startSession(res, { firmId: v.client.firmId, email: v.email, workspaceId: v.client.workspaceId });
+    await emailLinks(v.email, await vendorSession.signInLinksFor(db, v.email));
+    return renderSignIn(res, 200, { step: 'links', email: v.email });
   }));
 
-  app.post(`${PORTAL}choose`, guarded(signInLimiter, async (req, res) => {
-    if (!sameOrigin(req)) return renderState(res, 403, 'forbidden');
-    const email = vendorSession.normEmail(req.body.email).slice(0, 200);
-    const codeId = Number(req.body.code_id) || 0;
-    if (!vendorAnswers.verifyFormToken(`choose:${email}:${codeId}`, req.body.choice) || !(await vendorSession.recentlyVerified(db, email, codeId))) {
-      return renderSignIn(res, 400, { errors: ['That sign-in has expired. Ask for a new code.'] });
-    }
-    const firm = (await vendorSession.firmsFor(db, email)).find(f => f.id === Number(req.body.firm_id));
-    if (!firm) return renderSignIn(res, 400, { errors: ['Choose one of the firms listed.'] });
-    return startSession(res, { firmId: firm.id, email });
+  const LINK_USED = 'That sign-in link has expired or was already used. Ask for a new one below.';
+
+  app.get(`${PORTAL}in/:token`, guarded(signInLimiter, async (req, res) => {
+    const link = await vendorSession.signInLink(db, req.params.token);
+    if (!link) return renderSignIn(res, 410, { errors: [LINK_USED] });
+    return renderSignIn(res, 200, { step: 'open', email: link.email, token: req.params.token, clientName: link.client.name,
+      frame: { top: await vendorPortal.topBrand(db, { workspaceId: link.client.workspaceId }) } });
   }));
+
+  app.post(`${PORTAL}in/:token`, guarded(signInLimiter, async (req, res) => {
+    if (!sameOrigin(req)) return renderState(res, 403, 'forbidden');
+    const link = await vendorSession.signInLink(db, req.params.token, { use: true });
+    if (!link) return renderSignIn(res, 410, { errors: [LINK_USED] });
+    return startSession(res, { firmId: link.client.firmId, email: link.email, workspaceId: link.client.workspaceId });
+  }));
+
+  const listFilters = req => ({ mine: String(req.query.mine || '') === '1', open: String(req.query.open || '') === '1' });
 
   async function renderHome(req, res, session, { status = 200, notice = null, errors = [], values = null, pageKey = 'home' } = {}) {
-    const h = await vendorPortal.homeData(db, session);
-    const frame = await vendorPortal.frameFor(db, { firm: h.firm, session, active: pageKey });
+    const h = await vendorPortal.homeData(db, session, pageKey === 'home' ? listFilters(req) : {});
+    const frame = await vendorPortal.frameFor(db, { firm: h.firm, session, active: pageKey, portal: h });
     return renderView(res, status, 'tprm_vendor_home', {
       h, frame, pageKey, aft: vendorAnswers.formToken(`home:${session.tokenHash}`), notice, errors, values,
       tpf: await datesFor(session.people[0].workspace_id), portal: PORTAL,
@@ -928,16 +962,28 @@ function registerRoutes(app, { db }) {
     return renderHome(req, res, session, { notice: noticeOf(String(req.query.notice || '')) });
   }));
 
+  app.get(`${PORTAL}home/export`, guarded(limiter, async (req, res) => {
+    const session = await sessionOf(req);
+    if (!session) return res.redirect(303, `${PORTAL}sign-in`);
+    const h = await vendorPortal.homeData(db, session, listFilters(req));
+    const buffer = await vendorPortal.listWorkbook(h, await datesFor(session.workspaceId));
+    res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.set('Content-Disposition', 'attachment; filename="questionnaires.xlsx"');
+    res.set('X-Content-Type-Options', 'nosniff');
+    return res.status(200).send(buffer);
+  }));
+
   app.get(`${PORTAL}files`, guarded(limiter, async (req, res) => {
     const session = await sessionOf(req);
     if (!session) return res.redirect(303, `${PORTAL}sign-in`);
     const reviews = (await vendorPortal.filesData(db, session)).map(({ tokenHash, ...r }) => ({
       ...r, aft: tokenHash ? vendorAnswers.formToken(`${tokenHash}:${session.tokenHash}`) : null,
     }));
-    const firm = await vendorPortal.firmBrand(db, session.firmId);
+    const h = await vendorPortal.homeData(db, session);
+    const firm = h.firm;
     const key = String(req.query.notice || '');
     return renderView(res, 200, 'tprm_vendor_files', {
-      reviews, firm, frame: await vendorPortal.frameFor(db, { firm, session, active: 'files' }),
+      reviews, firm, h, frame: await vendorPortal.frameFor(db, { firm, session, active: 'files', portal: h }),
       notice: Object.prototype.hasOwnProperty.call(NOTICES, key) ? NOTICES[key] : null,
       limits: vendorAnswers.LIMITS, tpf: await datesFor(session.people[0].workspace_id),
     });

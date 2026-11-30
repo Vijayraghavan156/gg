@@ -219,10 +219,11 @@ async function flow() {
   return ctx;
 }
 
-test('the supplier issue thread writes the fix date in brackets after the fix', async () => {
+test('the supplier issue thread shows the proposed fix and its date on their own lines', async () => {
   const ctx = await flow();
   const page = await issuesPage(ctx);
-  assert.match(page.text, /Proposed fix: Pilot on 10 terminals in December\. \(by 31 Jan 2099\)/);
+  assert.match(page.text, /<p class="vq-ithread-label">Proposed fix<\/p>\s*<p class="vq-pre" data-vendor-issue-proposed>Pilot on 10 terminals in December\.<\/p>\s*<p class="vq-ithread-label" data-vendor-issue-proposed-date>To be done by 31 Jan 2099<\/p>/);
+  assert.doesNotMatch(page.text, /December\. \(by|December\., by/);
   assert.doesNotMatch(page.text, /December\., by/);
 });
 
@@ -256,7 +257,7 @@ test('the supplier issue shows where the proof is, and verifying the linked cond
   const ctx = await flow();
   let page = await issuesPage(ctx);
   assert.match(page.text, /data-vendor-issue-stage="proof_due"/);
-  assert.match(page.text, /Send proof that it is done with the conditions link you were emailed\./);
+  assert.match(page.text, /When the fix is done, send proof with the conditions link we emailed you\./);
   await consultant.session.get(aBase(ctx));
   const made = await consultant.session.post(`${aBase(ctx)}/conditions-link`, {
     recipient_name: 'Priya Vendor', recipient_email: 'priya@thirdparty.example.net', expires_in_days: '30' });
@@ -267,7 +268,7 @@ test('the supplier issue shows where the proof is, and verifying the linked cond
   assert.equal((await request('POST', `/vendor/c/${ctx.ctoken}/conditions/${ctx.cid}/proof`, { body: proof.body, headers: proof.headers })).status, 303);
   page = await issuesPage(ctx);
   assert.match(page.text, /data-vendor-issue-stage="proof_sent"/);
-  assert.doesNotMatch(page.text, /You will be asked for proof when it is done/);
+  assert.doesNotMatch(page.text, /we will email you a conditions link to send proof/);
 
   await consultant.session.get(aBase(ctx));
   const verified = await consultant.session.post(`${aBase(ctx)}/conditions/${ctx.cid}/verify`, { row_version: String((await condRow(ctx.cid)).row_version) });
@@ -281,7 +282,7 @@ test('the supplier issue shows where the proof is, and verifying the linked cond
   page = await issuesPage(ctx);
   assert.match(page.text, /data-vendor-issue-stage="closed"/);
   assert.match(page.text, /data-vendor-issue-label>Closed</);
-  assert.match(page.text, /Nothing more is needed: this issue is closed\./);
+  assert.match(page.text, /This issue is closed\. Nothing more is needed\./);
   assert.doesNotMatch(page.text, new RegExp(`data-vendor-issue-form="${ctx.issueId}"`), 'a closed issue takes no more replies');
   assert.equal((await vform(`/vendor/q/${ctx.token}/issues/${ctx.issueId}`, [['body', 'Anything else?']], aftOf(page.text))).status, 409);
   assert.match(toast(await consultant.session.post(`${aBase(ctx)}/issues/${ctx.issueId}/reply`, { body: 'Late' })), /This finding is closed/);
@@ -392,7 +393,7 @@ test('the client Assurance box shows the certificate that runs longest, not the 
   assert.equal(iso.expires_on, '2028-06-14', 'the report that runs to 14 Jun 2028 is shown');
 });
 
-test('the supplier portal home labels and counts an issue by its finding once the finding is closed', async () => {
+test('the supplier portal labels and counts an issue by its finding once the finding is closed', async () => {
   const ctx = await flow();
   const other = await db.prepare('SELECT i.id, i.status, f.id AS finding_id, f.row_version FROM tp_issues i JOIN tp_findings f ON f.id = i.finding_id WHERE i.id = ?').get(ctx.otherIssue);
   assert.equal(other.status, 'open');
@@ -405,9 +406,10 @@ test('the supplier portal home labels and counts an issue by its finding once th
   const closed = await consultant.session.post(`${aBase(ctx)}/findings/${other.finding_id}/close`, { close_reason: 'Accounts were split in November.', row_version: String(other.row_version) });
   assert.match(toast(closed), /Finding closed/);
   const home = await homeOf();
-  const row = home.slice(home.indexOf(`data-vendor-home-issue="${ctx.otherIssue}"`), home.indexOf('</tr>', home.indexOf(`data-vendor-home-issue="${ctx.otherIssue}"`)));
+  const portalIssues = (await request('GET', '/vendor/p/issues', { headers: { cookie } })).text;
+  const row = portalIssues.slice(portalIssues.indexOf(`data-vendor-home-issue="${ctx.otherIssue}"`), portalIssues.indexOf('</tr>', portalIssues.indexOf(`data-vendor-home-issue="${ctx.otherIssue}"`)));
   assert.match(row, /<td>Closed<\/td>/);
-  const findingRowFor = home.slice(home.indexOf(`data-vendor-home-issue="${ctx.issueId}"`), home.indexOf('</tr>', home.indexOf(`data-vendor-home-issue="${ctx.issueId}"`)));
+  const findingRowFor = portalIssues.slice(portalIssues.indexOf(`data-vendor-home-issue="${ctx.issueId}"`), portalIssues.indexOf('</tr>', portalIssues.indexOf(`data-vendor-home-issue="${ctx.issueId}"`)));
   assert.match(findingRowFor, /<td>Closed<\/td>/, 'the agreed issue whose finding was verified closed reads Closed too');
   assert.doesNotMatch(home, /Reply to the issue &#34;Admin accounts&#34;|Reply to the issue "Admin accounts"/);
 });
@@ -487,3 +489,35 @@ test('when the firm uploads the proof, the accepted email goes to the main conta
   assert.match(sent[0].body_html, /accepted the proof they received for condition 1/);
   assert.doesNotMatch(sent[0].body_html, /accepted your proof|Your proof/);
 });
+
+test('a fix agreed without a condition is not promised a request for proof once the review is complete', () => {
+  const { supplierStage, NEXT_STEPS } = require('../lib/tprm/issues');
+  const agreed = { status: 'agreed', finding_status: 'open' };
+  assert.equal(supplierStage(agreed, [], '2099-01-01', false), 'waiting');
+  assert.equal(supplierStage(agreed, [], '2099-01-01', true), 'review_complete');
+  assert.equal(NEXT_STEPS.waiting, 'When the fix is done, we will email you a conditions link to send proof.');
+  assert.doesNotMatch(NEXT_STEPS.review_complete, /will be asked/);
+  for (const text of Object.values(NEXT_STEPS)) assert.match(text, /\.$/, 'every next step is a full sentence');
+});
+
+test('the supplier\'s Issues page and proof pages use the portal look with the client\'s top bar', async () => {
+  const ctx = await flow();
+  const page = (await issuesPage(ctx)).text;
+  assert.match(page, /<body class="vq-body vq-c">/);
+  assert.match(page, /data-vendor-brandbar="client"/);
+  assert.match(page, /<p class="vq-list-for">For <span data-vendor-client>[^<]+<\/span> · [^<]+<\/p>\s*<h1 class="vq-list-title">Issues<\/h1>[\s\S]*?data-vendor-issues-back>Back to the questionnaire</);
+  assert.doesNotMatch(page, /class="vq-band"|class="vq-rail"/, 'no dark band and no right panel');
+  assert.match(page, /<aside class="vq-side"[\s\S]*?Back to your questionnaires/, 'opened from the questionnaire link, the questionnaire\'s menu is beside it');
+  assert.match(page, /class="vq-page vq-card vq-issue" id="issue-\d+"/);
+  assert.match(page, /data-vendor-issues-readers>The reviewer reads your replies here\./);
+  assert.doesNotMatch(page, /<p class="vq-side-org"|class="vq-top"/, 'not the old frame');
+  if (!flowCtx.ctoken) return;
+  const cpage = (await request('GET', `/vendor/c/${flowCtx.ctoken}`)).text;
+  assert.match(cpage, /<body class="vq-body vq-c">/);
+  assert.match(cpage, /data-vendor-brandbar="client"/);
+  assert.match(cpage, /<div class="vq-frame vq-frame--solo">/, 'a conditions link has no portal menu');
+  assert.match(cpage, /<h1 class="vq-list-title">Conditions<\/h1>/);
+  assert.doesNotMatch(cpage, /class="vq-band"/);
+  assert.doesNotMatch(cpage, /<aside class="vq-side"/);
+});
+

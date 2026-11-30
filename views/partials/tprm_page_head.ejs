@@ -1,0 +1,9 @@
+<% const ph = locals.head || {}; %>
+      <header class="vq-list-head<%= ph.actionsHtml ? ' vq-list-head--actions' : '' %>">
+        <div class="vq-list-head-main">
+          <% if (ph.eyebrowHtml) { %><p class="vq-list-for"<%- ph.eyebrowAttrs || '' %>><%- ph.eyebrowHtml %></p><% } %>
+          <h1 class="vq-list-title"<%- ph.h1Attrs || '' %>><%- ph.titleHtml %></h1>
+          <% if (ph.metaHtml && ph.metaHtml.length) { %><p class="vq-list-meta"><%- ph.metaHtml.join('<span class="vq-list-gap" aria-hidden="true"></span>') %></p><% } %>
+        </div>
+        <% if (ph.actionsHtml) { %><div class="vq-list-actions"><%- ph.actionsHtml %></div><% } %>
+      </header>

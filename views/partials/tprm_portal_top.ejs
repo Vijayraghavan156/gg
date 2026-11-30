@@ -1,10 +1,15 @@
-<% const fr = locals.frame || null; const fm = fr && fr.firm && fr.firm.name ? fr.firm : null; const showLogo = !!(fm && fm.logo && !fm.logoOnDark); %>
+<% const fr = locals.frame || null; const fm = fr && fr.firm && fr.firm.name ? fr.firm : null; const showLogo = !!(fm && fm.logo && !fm.logoOnDark);
+   const tb = fr && fr.top && fr.top.name ? fr.top : null; %>
+<% if (tb) { %>
+<header class="vq-topbar vq-brandbar vq-topbar--client" data-vendor-brandbar="<%= tb.kind %>">
+<%- include('tprm_top_brand', { top: tb }) %>
+<% } else { %>
 <header class="vq-topbar vq-brandbar" data-vendor-brandbar="<%= fm ? 'firm' : 'plain' %>">
   <div class="vq-topbar-brand">
     <% if (showLogo) { %><img class="vq-brand-logo" src="<%= fm.logo %>" alt="<%= fm.name %>"><% } %>
     <% if (fm) { %><span class="vq-brand-name<%= showLogo ? ' sr-only' : '' %>" data-vendor-firm><%= fm.name %></span><% } %>
-    <span class="vq-brand-portal">Third-party portal</span>
   </div>
+<% } %>
   <div class="vq-topbar-me">
     <% if (fr && fr.me) { %>
       <span class="vq-me-name" data-vendor-person><%= fr.me.name %></span>

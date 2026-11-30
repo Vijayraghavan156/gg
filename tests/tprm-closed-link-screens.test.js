@@ -243,22 +243,33 @@ async function addPerson(ws, tp, name, email, role) {
   return (await peopleOf(ws, tp)).find(p => p.email === email.toLowerCase());
 }
 
-async function codeSignIn(email, { firmId = null } = {}) {
+const outboxText = () => (fs.existsSync(process.env.EMAIL_DEV_OUTBOX) ? fs.readFileSync(process.env.EMAIL_DEV_OUTBOX, 'utf8') : '');
+
+async function linkFromEmail(mail, ws) {
+  const name = ws ? (await db.prepare(`SELECT COALESCE(NULLIF(brand_display_name, ''), client_name) AS name FROM workspaces WHERE id = ?`).get(ws)).name : null;
+  const from = name ? mail.indexOf(`${name}\n`) : 0;
+  assert.ok(from >= 0, `a link for ${name}`);
+  return (mail.slice(from).match(/\/vendor\/p\/in\/([A-Za-z0-9_-]{43})/) || [])[1];
+}
+
+async function codeSignIn(email, { ws = null } = {}) {
   const before = outboxCodes().length;
+  const mark = outboxText().length;
   const asked = await post('/vendor/p/sign-in', [['email', email]]);
   assert.equal(asked.status, 200);
+  if (/data-vendor-sign-in="links"/.test(asked.text)) {
+    const token = await linkFromEmail(outboxText().slice(mark), ws);
+    assert.ok(token, 'a sign-in link was emailed');
+    assert.match((await get(`/vendor/p/in/${token}`)).text, /data-vendor-sign-in="open"/);
+    const opened = await post(`/vendor/p/in/${token}`, []);
+    assert.equal(opened.status, 303, opened.text.slice(0, 300));
+    assert.equal(opened.location, '/vendor/p/home');
+    return { cookie: cookieOf(opened), links: asked, token };
+  }
   assert.match(asked.text, /data-vendor-sign-in="code"/);
   const codes = outboxCodes();
   assert.equal(codes.length, before + 1, 'one code was emailed');
   const verified = await post('/vendor/p/verify', [['email', email], ['code', codes[codes.length - 1]]]);
-  if (verified.status === 200 && /data-vendor-sign-in="choose"/.test(verified.text)) {
-    const fid = firmId || Number(verified.text.match(/data-vendor-choose="(\d+)"/)[1]);
-    const block = verified.text.slice(verified.text.indexOf(`data-vendor-choose="${fid}"`));
-    const val = name => (block.match(new RegExp(`name="${name}" value="([^"]*)"`)) || [])[1];
-    const chosen = await post('/vendor/p/choose', [['email', val('email')], ['code_id', val('code_id')], ['choice', val('choice')], ['firm_id', String(fid)]]);
-    assert.equal(chosen.status, 303, chosen.text.slice(0, 300));
-    return { cookie: cookieOf(chosen), chooser: verified };
-  }
   assert.equal(verified.status, 303, verified.text.slice(0, 300));
   assert.equal(verified.location, '/vendor/p/home');
   return { cookie: cookieOf(verified), res: verified };

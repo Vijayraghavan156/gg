@@ -78,21 +78,20 @@
      const curMark = view === 'section' && section ? (section.complete ? 'done' : section.responded ? 'part' : 'none') : null;
      const pickerHtml = view === 'section' && section
        ? '<span class="vq-picker-mark" data-vq-mark="' + curMark + '"></span><span class="vq-picker-title">' + attr(section.title) + '</span><span class="vq-picker-of">' + section.index + ' of ' + p.sections.length + '</span>'
-       : '<span class="vq-picker-title">' + attr(titleOf) + '</span>';
-     const showRail = !!ctx; %>
+       : '<span class="vq-picker-title">' + attr(titleOf) + '</span>'; %>
   <% if (onSection) { %>
     <button type="submit" form="<%= FORM_ID %>" name="intent" value="save" class="vq-default-submit" tabindex="-1" aria-hidden="true" data-vendor-default-submit>Save</button>
   <% } %>
   <%- include('partials/tprm_vq_top', { frame, band: {
         eyebrow: [frame && frame.orgName, locals.reviewName].filter(Boolean).join(' · '),
         h1Attrs: ' data-vendor-cover-title',
-        titleHtml: 'Security questionnaire for <span data-vendor-client>' + attr(ctx.clientName) + '</span>',
+        titleHtml: 'Security questionnaire',
         metaHtml: meta,
         progress: answering ? { answered: p.answered, total: p.total } : null,
         actionsHtml: actions,
         savedHtml: answering ? '<span data-vendor-last-saved>' + attr(p.lastSavedAt ? 'Saved ' + fmtWhen(p.lastSavedAt) : 'Nothing saved yet') + '</span>' : '',
       } }) %>
-  <div class="vq-frame<%= showRail ? ' has-rail' : '' %>">
+  <div class="vq-frame">
     <%- include('partials/tprm_portal_side', { frame, formId: onSection ? FORM_ID : null, extraHtml: sectionNav, cframe: true, pickerHtml, pickerNow: titleOf }) %>
 
     <main class="vq-main <%= ANSWER_STYLE %>" id="main" data-vendor-link-open data-vendor-mode="<%= ctx.mode %>" data-vendor-view="<%= view %>">
@@ -176,6 +175,7 @@
           <% if (p.coveredDocuments) { %><p data-vendor-report-covered>Your certificate or report covers the documents for <%= plural(p.coveredDocuments, 'question') %>, so they need none of their own.</p><% } %>
           <% if (p.lastTime) { %><p class="vq-start-note" data-vendor-last-time-note>Some answers are filled in from your answers of <%= fmtDay(p.lastTime) %>, marked "From last time". Confirm each one is still correct, or change it.</p><% } %>
           <% if (locals.contractInfo && contractInfo) { %><p class="vq-start-note" data-vendor-contract-note>Also tell us which <a href="<%= base %>/contract">contract clauses</a> your contract with <%= ctx.clientName %> has: <%= contractInfo.answered %> of <%= contractInfo.total %> marked so far.</p><% } %>
+          <% if (locals.signedIn && locals.colleagues && !locals.firmEntry) { %><p class="vq-start-note" data-vendor-invite-line><% if (signedIn.role === 'main') { %>Need help answering? <a href="/vendor/p/people#people-<%= signedIn.third_party_id %>" data-vendor-invite>Invite a colleague</a>.<% } else { %>Need help answering? Your main contact can invite a colleague: <a href="/vendor/p/people#people-<%= signedIn.third_party_id %>" data-vendor-invite>see who that is</a>.<% } %></p><% } %>
           <% if (p.aiAddedByAnswer) { %><p class="vq-start-note" id="ai-services">An <strong>AI Services</strong> section has been added because you answered Yes to AIS-01.</p><% } %>
           <% if (p.sections.length) { %>
           <div class="vq-actions vq-actions--start">
@@ -618,36 +618,6 @@
       <% } %>
     </main>
 
-    <% if (showRail) { const team = locals.signedIn && locals.colleagues && !locals.firmEntry ? colleagues : null; const isMain = !!(locals.signedIn && signedIn.role === 'main'); const labels = locals.roleLabels || {}; %>
-    <aside class="vq-rail" aria-label="About this review">
-      <section class="vq-rcard vq-rcard--dark" aria-labelledby="rail-about">
-        <h2 class="vq-rtitle" id="rail-about">About this review</h2>
-        <ul class="vq-kv">
-          <li><span class="vq-kv-k">For</span><span class="vq-kv-v"><%= ctx.clientName %></span></li>
-          <% if (brandName) { %><li><span class="vq-kv-k">Run by</span><span class="vq-kv-v"><%= brandName %></span></li><% } %>
-          <% if (reviewerName) { %><li><span class="vq-kv-k">Reviewer</span><span class="vq-kv-v"><%= reviewerName %></span></li><% } %>
-          <% if (ctx.expiresAt) { %><li><span class="vq-kv-k">Due</span><span class="vq-kv-v"><%= fmtDay(ctx.expiresAt) %></span></li><% } %>
-        </ul>
-      </section>
-      <% if (team && team.length) { %>
-      <section class="vq-rcard" aria-labelledby="rail-team" data-vendor-rail-team>
-        <h2 class="vq-rtitle" id="rail-team">Your team on this review</h2>
-        <ul class="vq-team">
-          <% team.forEach(c => { const me = Number(c.id) === Number(signedIn.id); %><li><span><%= c.name || c.email %></span><span class="vq-team-role"><%= me ? 'You' : (c.job_title || labels[c.role] || '') %></span></li><% }) %>
-        </ul>
-        <% const peopleLabel = isMain ? 'Invite a colleague' : 'See your colleagues'; %>
-        <% if (onSection) { %><button class="vq-btn vq-btn--sm vq-rail-btn" type="submit" form="<%= FORM_ID %>" name="go" value="people" formnovalidate data-vendor-invite><%= peopleLabel %></button><% } else { %><a class="vq-btn vq-btn--sm vq-rail-btn" href="/vendor/p/people" data-vendor-invite><%= peopleLabel %></a><% } %>
-      </section>
-      <% } %>
-      <% if (answering) { %>
-      <section class="vq-rcard" aria-labelledby="rail-time" data-vendor-rail-time>
-        <h2 class="vq-rtitle" id="rail-time">Save time</h2>
-        <% const railCovered = p.coveredDocuments && view !== 'start'; if (railCovered) { %><p class="vq-rail-text" data-vendor-rail-covered>Your certificate or report covers the documents for <strong><%= plural(p.coveredDocuments, 'question') %></strong>, so they need none of their own.</p><% } %>
-        <p class="vq-rail-text<%= railCovered ? ' vq-rail-split' : '' %>" data-vendor-rail-sheet>Prefer a spreadsheet? <a href="<%= base %>/spreadsheet">Download with your answers</a><% if (locals.firmEntry) { %>.<% } else { %>, fill it in, then upload it <% if (view === 'start') { %><a href="#spreadsheet">below</a><% } else { %>on the <a href="<%= base %>#spreadsheet">Overview</a><% } %>.<% } %></p>
-      </section>
-      <% } %>
-    </aside>
-    <% } %>
   </div>
 
   <% if (onSection) { const s = section; const prev = p.sections[s.index - 2] || null; const next = p.sections[s.index] || null; %>

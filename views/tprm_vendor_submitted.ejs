@@ -10,15 +10,11 @@
 <body class="vq-body vq-c">
   <a class="vq-skip" href="#main">Skip to the content</a>
   <% const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&#34;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); %>
-  <%- include('partials/tprm_vq_top', { frame, band: {
-        eyebrow: frame.orgName || '',
-        titleHtml: 'Thank you',
-        metaHtml: ['<span>Questionnaire for <span data-vendor-client>' + esc(clientName) + '</span></span>', '<span>Submitted on <strong>' + esc(tpf.dayTime(submittedAt, { zone: true })) + '</strong></span>'],
-        actionsHtml: locals.sheetHref ? '<a class="vq-btn vq-btn--band" href="' + esc(sheetHref) + '">Excel</a>' : '',
-      } }) %>
+  <%- include('partials/tprm_vq_top', { frame, band: null, noOrg: true }) %>
   <div class="vq-frame">
     <%- include('partials/tprm_portal_side', { frame, pickerNow: 'Questionnaire submitted', cframe: true }) %>
-    <main class="vq-main" id="main" data-vendor-submitted-page>
+    <main class="vq-main vq-portal-main" id="main" data-vendor-submitted-page>
+      <%- include('partials/tprm_page_head', { head: { eyebrowHtml: (frame.orgName ? esc(frame.orgName) + ', for ' : 'For ') + '<span data-vendor-client>' + esc(clientName) + '</span>', titleHtml: 'Thank you' } }) %>
       <section class="vq-page vq-card" aria-labelledby="submitted-title">
         <header class="vq-card-head">
           <p class="vq-section-where">Finish</p>
@@ -29,7 +25,7 @@
           <p>Your answers can no longer be changed. If the reviewers need more information, it will show here in the portal.</p>
           <% if (locals.sheetHref) { %><p data-vendor-submitted-copy><a href="<%= sheetHref %>">Download your answers as submitted</a> (Excel) to keep a copy for your records.</p><% } %>
           <% if (locals.issuesHref) { %><p data-vendor-issues-link>The reviewers have shared issues with you. <a href="<%= issuesHref %>">Open the issues</a> to respond.</p><% } %>
-          <p><a href="/vendor/p/home" data-vendor-submitted-home>Back to all reviews</a></p>
+          <p class="vq-link-only"><a href="/vendor/p/home" data-vendor-submitted-home>Back to your questionnaires</a></p>
         </div>
       </section>
     </main>

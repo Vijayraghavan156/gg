@@ -422,7 +422,7 @@ test('an answer counts as answered only once it could be submitted, the same on 
   assert.match((await vget(ctx.token)).text, /data-vendor-progress>1 of \d+ questions answered/);
 });
 
-test('submitting redirects to the thank-you page, which carries the firm name and a copy of the submitted answers; the copy cannot be uploaded', async () => {
+test('submitting redirects to the thank-you page, which carries the client name and a copy of the submitted answers; the copy cannot be uploaded', async () => {
   const ctx = await linked('After Submit Co');
   await answerAll(ctx);
   await db.prepare(`UPDATE firms SET name = 'Northbridge Review Partners' WHERE id = ?`).run(firmId);
@@ -432,9 +432,9 @@ test('submitting redirects to the thank-you page, which carries the firm name an
   assert.equal((await qRow(ctx.a)).status, 'submitted');
   const page = await vget(ctx.token);
   assert.equal(page.status, 200);
-  assert.match(page.text, /<h1 class="vq-page-title">Thank you<\/h1>/);
-  assert.match(page.text, /data-vendor-brandbar="firm"/);
-  assert.match(page.text, /data-vendor-firm>[^<]+</, 'the firm is named in the top bar');
+  assert.match(page.text, /<h1 class="vq-list-title">Thank you<\/h1>/);
+  assert.match(page.text, /data-vendor-brandbar="client"[\s\S]*?data-vendor-client-name>After Submit Co Client</, 'the client is named in the top bar');
+  assert.match(page.text, /data-vendor-footer[\s\S]*?Northbridge Review Partners/, 'the firm is named in the footer');
   assert.match(page.text, new RegExp(`data-vendor-submitted-copy><a href="/vendor/q/${ctx.token}/spreadsheet">Download your answers as submitted</a>`));
   const { res: sheet, xml } = await sheetText(ctx.token);
   assert.match(String(sheet.headers['content-disposition']), /as-submitted\.xlsx/);

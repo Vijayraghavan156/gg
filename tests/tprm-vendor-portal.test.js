@@ -157,7 +157,7 @@ function request(method, urlPath, { body = null, headers = {} } = {}) {
         res.on('data', c => chunks.push(c));
         res.on('end', () => {
           server.close();
-          resolve({ status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString('utf8'), location: res.headers.location || null });
+          resolve({ status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString('utf8'), buffer: Buffer.concat(chunks), location: res.headers.location || null });
         });
       });
       req.on('error', err => { server.close(); reject(err); });
@@ -250,22 +250,33 @@ async function addPerson(ws, tp, name, email, role) {
   return (await peopleOf(ws, tp)).find(p => p.email === email.toLowerCase());
 }
 
-async function codeSignIn(email, { firmId = null } = {}) {
+const outboxText = () => (fs.existsSync(process.env.EMAIL_DEV_OUTBOX) ? fs.readFileSync(process.env.EMAIL_DEV_OUTBOX, 'utf8') : '');
+
+async function linkFromEmail(mail, ws) {
+  const name = ws ? (await db.prepare(`SELECT COALESCE(NULLIF(brand_display_name, ''), client_name) AS name FROM workspaces WHERE id = ?`).get(ws)).name : null;
+  const from = name ? mail.indexOf(`${name}\n`) : 0;
+  assert.ok(from >= 0, `a link for ${name}`);
+  return (mail.slice(from).match(/\/vendor\/p\/in\/([A-Za-z0-9_-]{43})/) || [])[1];
+}
+
+async function codeSignIn(email, { ws = null } = {}) {
   const before = outboxCodes().length;
+  const mark = outboxText().length;
   const asked = await post('/vendor/p/sign-in', [['email', email]]);
   assert.equal(asked.status, 200);
+  if (/data-vendor-sign-in="links"/.test(asked.text)) {
+    const token = await linkFromEmail(outboxText().slice(mark), ws);
+    assert.ok(token, 'a sign-in link was emailed');
+    assert.match((await get(`/vendor/p/in/${token}`)).text, /data-vendor-sign-in="open"/);
+    const opened = await post(`/vendor/p/in/${token}`, []);
+    assert.equal(opened.status, 303, opened.text.slice(0, 300));
+    assert.equal(opened.location, '/vendor/p/home');
+    return { cookie: cookieOf(opened), links: asked, token };
+  }
   assert.match(asked.text, /data-vendor-sign-in="code"/);
   const codes = outboxCodes();
   assert.equal(codes.length, before + 1, 'one code was emailed');
   const verified = await post('/vendor/p/verify', [['email', email], ['code', codes[codes.length - 1]]]);
-  if (verified.status === 200 && /data-vendor-sign-in="choose"/.test(verified.text)) {
-    const fid = firmId || Number(verified.text.match(/data-vendor-choose="(\d+)"/)[1]);
-    const block = verified.text.slice(verified.text.indexOf(`data-vendor-choose="${fid}"`));
-    const val = name => (block.match(new RegExp(`name="${name}" value="([^"]*)"`)) || [])[1];
-    const chosen = await post('/vendor/p/choose', [['email', val('email')], ['code_id', val('code_id')], ['choice', val('choice')], ['firm_id', String(fid)]]);
-    assert.equal(chosen.status, 303, chosen.text.slice(0, 300));
-    return { cookie: cookieOf(chosen), chooser: verified };
-  }
   assert.equal(verified.status, 303, verified.text.slice(0, 300));
   assert.equal(verified.location, '/vendor/p/home');
   return { cookie: cookieOf(verified), res: verified };
@@ -320,6 +331,9 @@ test('signed in, the questionnaire opens under the portal, saves are attributed,
   assert.equal(page.status, 200, page.text.slice(0, 200));
   assert.match(page.text, /data-vendor-link-open/);
   assert.match(page.text, new RegExp(`action="/vendor/p/a/${ctx.a}/spreadsheet"`));
+  assert.doesNotMatch(page.text, /class="vq-rail"|Your team on this review|data-vendor-rail-/, 'no right panel on the questionnaire');
+  assert.match(page.text, /data-vendor-invite-line>Need help answering\? (?:<a href="\/vendor\/p\/people#people-\d+" data-vendor-invite>Invite a colleague<\/a>\.|Your main contact can invite a colleague: <a href="\/vendor\/p\/people#people-\d+" data-vendor-invite>see who that is<\/a>\.)<\/p>/, 'the Overview offers the invite flow in one line');
+  assert.match(page.text, /<div class="vq-frame">\s*<aside class="vq-side"/, 'the main column takes the freed width');
   const sessionAft = aftOf(page.text);
   const tokenAft = aftOf((await vget(ctx.token)).text);
 
@@ -363,11 +377,11 @@ test('the portal home counts a question as answered only when it is complete eno
   const page = await vget(ctx.token);
   const cookie = cookieOf(await post(`/vendor/q/${ctx.token}/home`, [['_aft', aftOf(page.text)]]));
   const home = (await get('/vendor/p/home', cookie)).text;
-  assert.match(home, new RegExp(`<td class="vq-num">${answered} / ${total}</td>`), 'the home table matches the questionnaire header');
-  assert.match(home, new RegExp(`Answer ${total - answered} questions in `), 'the to-do counts the incomplete answer as still to do');
+  assert.match(home, new RegExp(`data-vendor-completion>${answered} of ${total}</p>`), 'the list matches the questionnaire header');
+  assert.match(home, /data-vendor-review-status>In progress</, 'the incomplete answer still leaves the questionnaire in progress');
 });
 
-test('the reminder email and the Answered by column count only answers complete enough, as the portal does', async () => {
+test('the reminder email counts only answers complete enough, as the portal does; the portal home has no Answered by column', async () => {
   const ctx = await linked('Portal Remind Count Co');
   const q = await qRow(ctx.a);
   const ids = idsOf(q);
@@ -390,8 +404,8 @@ test('the reminder email and the Answered by column count only answers complete 
   const page = await vget(ctx.token);
   const cookie = cookieOf(await post(`/vendor/q/${ctx.token}/home`, [['_aft', aftOf(page.text)]]));
   const home = (await get('/vendor/p/home', cookie)).text;
-  assert.match(home, /<td>Priya Vendor<\/td>/, 'the person whose answer is complete is named');
-  assert.doesNotMatch(home, /Dan Helper/, 'someone who only saved an incomplete answer is not');
+  assert.match(home, new RegExp(`data-vendor-completion>${answered} of ${total}</p>`));
+  assert.doesNotMatch(home, /Answered by|<td>Priya Vendor<\/td>|Dan Helper/, 'the home no longer lists who answered');
 });
 
 test('Questionnaires out counts only answers complete enough, as the supplier portal does', async () => {
@@ -442,9 +456,9 @@ test('a session reaches only its own third parties, and only within one firm', a
   const tp2 = Number((await db.prepare(`INSERT INTO tp_third_parties (workspace_id, name, status) VALUES (?, 'Portal Elsewhere Co', 'in_use') RETURNING id`).get(ws2)).id);
   await db.prepare(`INSERT INTO tp_vendor_people (workspace_id, third_party_id, email, name, role) VALUES (?, ?, 'kim@shared.example', 'Kim Lee', 'main')`).run(ws2, tp2);
 
-  const { cookie, chooser } = await codeSignIn('kim@shared.example', { firmId: firmId });
-  assert.ok(chooser, 'with two firms the person chooses one');
-  assert.match(chooser.text, /Second Firm LLP/);
+  const { cookie, links } = await codeSignIn('kim@shared.example', { ws: mine.ws });
+  assert.ok(links, 'with two clients the person is emailed a link for each');
+  assert.match(outboxText(), /SUBJ: Your sign-in links for Second Firm LLP/, 'each firm sends its own email');
   assert.equal((await get(`/vendor/p/a/${mine.a}`, cookie)).status, 200);
   assert.equal((await get(`/vendor/p/a/${other.a}`, cookie)).status, 404, 'another third party of the same client is not reachable');
   const home = await get('/vendor/p/home', cookie);
@@ -470,13 +484,18 @@ test('the questionnaire link signs its recipient in to a home limited to that th
   const people = await peopleOf(ctx.ws, ctx.tp);
   assert.deepEqual(people.map(p => [p.email, p.role]), [['priya@thirdparty.example.net', 'main']], 'the recipient becomes the main contact');
   const homePage = await get('/vendor/p/home', cookie);
-  assert.match(homePage.text, /data-vendor-home-scoped/);
+  assert.match(homePage.text, /data-vendor-home-list/);
+  assert.doesNotMatch(homePage.text, /data-vendor-home-scoped|Only this company/, 'a link session no longer explains which company it covers');
   assert.equal((await post(`/vendor/q/${ctx.token}/home`, [['_aft', 'forged']])).status, 403);
 
   const start = (await vget(ctx.token)).text;
-  for (const [key, to] of [['home', 'home'], ['issues', 'issues'], ['files', 'files'], ['people', 'people']]) {
-    assert.match(start, new RegExp(`<form method="POST" action="/vendor/q/[^"]+/home" class="vq-menu-form"><input type="hidden" name="_aft" value="[^"]+"><input type="hidden" name="to" value="${to}"><button type="submit" class="vq-menu-item" data-vendor-menu="${key}">`), key);
-  }
+  const side = start.slice(start.indexOf('<aside class="vq-side"'), start.indexOf('</aside>'));
+  assert.match(side, /^<aside class="vq-side" aria-label="Portal menu">\s*<nav class="vq-menu"><form method="POST" action="\/vendor\/q\/[^"]+\/home" class="vq-menu-form"><input type="hidden" name="_aft" value="[^"]+"><input type="hidden" name="to" value="home"><button type="submit" class="vq-menu-item vq-menu-back" data-vendor-menu="home"><span>Back to your questionnaires<\/span><\/button><\/form><p class="vq-menu-group">Before you start<\/p>/, 'one plain link at the very top, above Before you start, that works without JavaScript');
+  assert.doesNotMatch(start, /Your portal|data-vendor-menu="(?:issues|files|people)"/, 'no portal group at the bottom of the questionnaire menu');
+  const picker = start.slice(start.indexOf('<details class="vq-picker">'));
+  assert.match(picker, /<nav class="vq-menu" aria-label="Portal menu"><form method="POST"[^>]*><input type="hidden" name="_aft" value="[^"]+"><input type="hidden" name="to" value="home"><button type="submit" class="vq-menu-item vq-menu-back" data-vendor-menu="home"><span>Back to your questionnaires</, 'the phone menu starts with it too');
+  const section = (await request('GET', `/vendor/q/${ctx.token}?s=1`)).text;
+  assert.match(section, /<nav class="vq-menu"><button type="submit" form="[^"]+" name="go" value="home" formnovalidate class="vq-menu-item vq-menu-back" data-vendor-menu="home"><span>Back to your questionnaires<\/span><\/button><p class="vq-menu-group">Before you start/, 'on a section it saves the answers first');
   assert.doesNotMatch(start, /Your portal home/);
   const toFiles = await post(`/vendor/q/${ctx.token}/home`, [['_aft', aftOf(start)], ['to', 'files']]);
   assert.equal(toFiles.status, 303);
@@ -508,13 +527,14 @@ test('the questionnaire link signs its recipient in to a home limited to that th
   assert.equal(ok.status, 303, ok.text.slice(0, 300));
   assert.equal(ok.location, `/vendor/p/a/${ctx.a}`);
   const thanks = (await get(ok.location, cookie)).text;
-  assert.match(thanks, /<h1 class="vq-title">Thank you<\/h1>/, 'a signed-in supplier lands on the thank-you page too');
+  assert.match(thanks, /<h1 class="vq-list-title">Thank you<\/h1>/, 'a signed-in supplier lands on the thank-you page too');
+  assert.doesNotMatch(thanks, /class="vq-band"/);
   assert.match(thanks, /data-vendor-submitted-page/, 'inside the portal frame');
   assert.match(thanks, /data-vendor-sign-out/, 'with Sign out');
   assert.match(thanks, /data-vendor-menu="home"/, 'with the portal menu');
   assert.doesNotMatch(thanks, /you will receive a new link|You can close this page|Do not share the link/);
   const bare = (await vget(ctx.token)).text;
-  assert.match(bare, /<h1 class="vq-page-title">Thank you<\/h1>/, 'the link still shows the stand-alone page');
+  assert.match(bare, /data-vendor-submitted-link>[\s\S]*?<h1 class="vq-list-title">Thank you<\/h1>/, 'the link still shows the stand-alone page');
   assert.doesNotMatch(bare, /data-vendor-submitted-page|data-vendor-sign-out/);
   assert.equal((await qRow(ctx.a)).status, 'submitted');
   const sub = (await chain(ctx.ws, ctx.a)).find(e => e.action === 'questionnaire.submitted');
@@ -536,9 +556,14 @@ test('signed in, a colleague answers an issue under their own name', async () =>
   await addPerson(ctx.ws, ctx.tp, 'Nia Bose', 'nia@portalissue.example');
   const { cookie } = await codeSignIn('nia@portalissue.example');
   const home = await get('/vendor/p/home', cookie);
-  assert.match(home.text, new RegExp(`href="/vendor/p/a/${ctx.a}/issues#issue-\\d+">Backup restores`));
+  assert.match((await get('/vendor/p/issues', cookie)).text, new RegExp(`href="/vendor/p/a/${ctx.a}/issues#issue-\\d+">Backup restores`));
+  assert.match(home.text, new RegExp(`data-vendor-home-review="${ctx.a}">[\\s\\S]*?data-vendor-review-status>Submitted, being reviewed<`), 'a submitted review says where it stands in plain words');
+  assert.match(home.text, /Reply to the issue &#34;Backup restores&#34;|Reply to the issue "Backup restores"/);
   const page = await get(`/vendor/p/a/${ctx.a}/issues`, cookie);
   assert.equal(page.status, 200);
+  assert.match(page.text, /<aside class="vq-side"[^>]*>\s*<nav class="vq-menu"><p class="vq-menu-group">Your portal<\/p>[\s\S]*?class="vq-menu-item is-current" data-vendor-menu="issues"/, 'signed in, a review\'s Issues page sits in the portal menu');
+  assert.match(page.text, /<h1 class="vq-list-title">Issues<\/h1>/);
+  assert.doesNotMatch(page.text, /class="vq-band"|class="vq-rail"/);
   const res = await post(`/vendor/p/a/${ctx.a}/issues/${issue.id}`, [['_aft', aftOf(page.text)], ['body', 'Every quarter.']], cookie);
   assert.equal(res.status, 303, res.text.slice(0, 300));
   assert.match(res.location, new RegExp(`^/vendor/p/a/${ctx.a}/issues\\?notice=sent`));
@@ -659,7 +684,7 @@ test('issues stay open to the third party after its questionnaire link has expir
 test('the person a link was sent to can sign in with a code before ever opening it; a revoked link does not let them in', async () => {
   const ctx = await linked('Portal Fresh Co');
   assert.equal((await peopleOf(ctx.ws, ctx.tp)).length, 0);
-  const { cookie } = await codeSignIn('priya@thirdparty.example.net');
+  const { cookie } = await codeSignIn('priya@thirdparty.example.net', { ws: ctx.ws });
   const home = await get('/vendor/p/home', cookie);
   assert.match(home.text, /Portal Fresh Co Client/);
   assert.deepEqual((await peopleOf(ctx.ws, ctx.tp)).map(p => [p.email, p.role]), [['priya@thirdparty.example.net', 'main']]);
@@ -683,7 +708,7 @@ test('a session opened from a link cannot add, remove or hand over people', asyn
   const cookie = cookieOf(home);
   const page = await get('/vendor/p/people', cookie);
   assert.doesNotMatch(page.text, /data-vendor-invite/);
-  assert.match(page.text, /data-vendor-people-locked>To add colleagues, <a href="\/vendor\/p\/sign-in">sign in with a code<\/a>/);
+  assert.match(page.text, /data-vendor-people-locked>To add colleagues, <form method="POST" action="\/vendor\/p\/code"[^>]*><input type="hidden" name="_aft" value="[^"]+"><button class="vq-linklike vq-inline-link" type="submit">sign in with a code<\/button><\/form> sent to priya@thirdparty\.example\.net\./);
   const me = (await peopleOf(ctx.ws, ctx.tp))[0];
   const tried = await post('/vendor/p/people', [['_aft', aftOf(page.text)], ['me', String(me.id)], ['name', 'Intruder'], ['email', 'intruder@evil.example']], cookie);
   assert.equal(tried.status, 403);
@@ -1054,4 +1079,194 @@ test('an exit saved through the register ends the third party\'s access', async 
   await post('/vendor/p/sign-in', [['email', 'lata@exitregister.example']]);
   assert.equal(outboxCodes().length, codes);
   assert.equal((await vget(ctx.token)).status, 404);
+});
+
+const rowOf = (html, id) => { const at = html.indexOf(`data-vendor-home-review="${id}"`); return at < 0 ? '' : html.slice(at, html.indexOf('</tr>', at)); };
+const topOf = html => (String(html).match(/<header class="vq-topbar[^"]*"[^>]*>[\s\S]*?<\/header>/) || [''])[0];
+
+test('the portal home lists the client\'s questionnaires with plain columns and statuses, filters without JavaScript, and exports the rows it shows', async () => {
+  const ctx = await linked('List Co');
+  const page = await vget(ctx.token);
+  const total = Number(page.text.match(/data-vendor-progress>(\d+) of (\d+) questions answered/)[2]);
+  const cookie = cookieOf(await post(`/vendor/q/${ctx.token}/home`, [['_aft', aftOf(page.text)]]));
+  let home = (await get('/vendor/p/home', cookie)).text;
+  assert.match(home, /<body class="vq-body vq-c">/);
+  assert.doesNotMatch(home, /class="vq-band"|class="vq-rail"|data-vendor-home-scoped|Only this company|<script|\u2014/);
+  assert.match(topOf(home), /data-vendor-brandbar="client"[\s\S]*?data-vendor-client-name>List Co Client</);
+  assert.match(home, /data-vendor-home-for>List Co, for List Co Client<\/p>\s*<h1 class="vq-list-title">Questionnaires<\/h1>/);
+  assert.match(home, /class="vq-menu-item is-current" data-vendor-menu="home" aria-current="page"><span>Questionnaires<\/span><span class="vq-menu-state">1<\/span>/);
+  assert.match(home, /data-vendor-menu="issues"><span>Issues<\/span><span class="vq-menu-state">None<\/span>/);
+  assert.doesNotMatch(home, /Open reviews|All reviews/);
+  assert.match(home, /data-vendor-list-count>1 questionnaire</);
+  assert.match(home, /<th scope="col">Questionnaire<\/th><th scope="col">Status<\/th><th scope="col">Completion<\/th><th scope="col">Due date<\/th><th scope="col">Sent on<\/th><th scope="col">Sent by<\/th><th scope="col">Sent to<\/th>/);
+  assert.doesNotMatch(home, /<th scope="col">(Client|Company)<\/th>/, 'one client, one company: no client or company column');
+  let row = rowOf(home, ctx.a);
+  assert.match(row, new RegExp(`<a href="/vendor/p/a/${ctx.a}" data-vendor-home-open>Security questionnaire</a><span class="vq-list-sub">[A-Za-z ]+ \\d{4}</span>`));
+  assert.match(row, /data-vendor-review-status>Not started</);
+  assert.match(row, new RegExp(`data-vendor-completion>0 of ${total}</p>`));
+  assert.match(row, /data-label="Due date">\d{1,2} [A-Z][a-z]+ \d{4}</);
+  assert.match(row, /data-label="Sent on">\d{1,2} [A-Z][a-z]+ \d{4}</);
+  assert.match(row, /data-label="Sent by"><div>[^<]+<span class="vq-list-sub">My firm<\/span>/);
+  assert.match(row, /data-label="Sent to">Priya Vendor</);
+  assert.match(row, /data-vendor-list-action="start">Start</);
+
+  const id = idsOf(await qRow(ctx.a))[0];
+  assert.equal((await save(ctx.token, { [id]: good(id) })).status, 303);
+  row = rowOf((await get('/vendor/p/home', cookie)).text, ctx.a);
+  assert.match(row, /data-vendor-review-status>In progress</);
+  assert.match(row, new RegExp(`data-vendor-completion>1 of ${total}</p>`));
+  assert.match(row, /data-vendor-list-action="continue">Continue</);
+
+  await db.transaction(async () => {
+    await db.exec('ALTER TABLE tp_assessments DISABLE TRIGGER USER');
+    await db.prepare(`UPDATE tp_assessments SET status = 'completed' WHERE id = ?`).run(ctx.a);
+    await db.exec('ALTER TABLE tp_assessments ENABLE TRIGGER USER');
+  })();
+  const later = { ws: ctx.ws, tp: ctx.tp, a: await startAssessment(ctx.ws, ctx.tp, LOW) };
+  assert.equal((await consultant.session.post(qBase(later), {})).status, 302);
+  assert.ok((await createLink(later, { recipient_name: 'Omar Colleague', recipient_email: 'omar@listco.example' })).token);
+  home = (await get('/vendor/p/home', cookie)).text;
+  assert.match(home, /data-vendor-list-count>2 questionnaires</);
+  assert.match(rowOf(home, ctx.a), /data-vendor-review-status class="vq-list-muted">Closed, no issues</);
+  assert.match(rowOf(home, ctx.a), /data-vendor-list-action="view">View</);
+  assert.match(rowOf(home, later.a), /data-label="Sent to">Omar Colleague</);
+
+  const mineOnly = (await get('/vendor/p/home?mine=1', cookie)).text;
+  assert.match(mineOnly, /data-vendor-list-count>1 questionnaire</);
+  assert.ok(rowOf(mineOnly, ctx.a) && !rowOf(mineOnly, later.a), 'Sent to me keeps only what was sent to this person');
+  assert.match(mineOnly, /<input type="checkbox" name="mine" value="1" checked data-vendor-filter="mine">/);
+  assert.match(mineOnly, /<form method="GET" action="\/vendor\/p\/home" class="vq-list-bar" data-vendor-list-filters>[\s\S]*?<button class="vq-btn vq-btn--quiet vq-list-apply" type="submit" data-vendor-list-apply>Apply<\/button>/, 'a plain form with an Apply button works without JavaScript');
+  const openOnly = (await get('/vendor/p/home?open=1', cookie)).text;
+  assert.ok(rowOf(openOnly, later.a) && !rowOf(openOnly, ctx.a), 'Open only leaves out the closed review');
+  assert.match(openOnly, /href="\/vendor\/p\/home\/export\?open=1" data-vendor-list-export>Export</);
+  const none = (await get('/vendor/p/home?mine=1&open=1', cookie)).text;
+  assert.match(none, /data-vendor-list-none>No questionnaires match these filters\. <a href="\/vendor\/p\/home">Clear filters<\/a>/);
+  assert.doesNotMatch(none, /data-vendor-home-list/);
+
+  const exported = await get('/vendor/p/home/export?open=1', cookie);
+  assert.equal(exported.status, 200);
+  assert.match(String(exported.headers['content-type']), /spreadsheetml/);
+  const sheet = await (await require('jszip').loadAsync(exported.buffer)).file('xl/worksheets/sheet1.xml').async('string');
+  assert.match(sheet, /Omar Colleague/, 'the open questionnaire is exported');
+  assert.doesNotMatch(sheet, /Closed, no issues/, 'the filtered-out one is not');
+  assert.match(sheet, /<t xml:space="preserve">Sent to<\/t>/);
+  const all = await (await require('jszip').loadAsync((await get('/vendor/p/home/export', cookie)).buffer)).file('xl/worksheets/sheet1.xml').async('string');
+  assert.match(all, /Closed, no issues/);
+  assert.equal((await get('/vendor/p/home/export')).status, 303, 'signed out, the export asks you to sign in');
+});
+
+test('an empty portal says so in plain words', async () => {
+  const ws = await tprmClient('Empty List Client');
+  const tp = await addThirdParty(ws, 'Empty List Co');
+  await addPerson(ws, tp, 'Ena Empty', 'ena@emptylist.example');
+  const home = (await get('/vendor/p/home', (await codeSignIn('ena@emptylist.example')).cookie)).text;
+  assert.match(home, /data-vendor-home-empty>\s*<h2 class="vq-h2">No questionnaires yet<\/h2>\s*<p class="vq-start-note">When Empty List Client sends you a questionnaire, it shows here and we email you\.<\/p>/);
+  assert.doesNotMatch(home, /data-vendor-list-filters/);
+});
+
+test('one email in two clients: bare sign-in emails a link for each client, each link opens only its client, and a code asked from inside a portal goes back to it', async () => {
+  const one = await linked('Split One Co');
+  const two = await linked('Split Two Co');
+  await addPerson(one.ws, one.tp, 'Sam Split', 'sam@split.example');
+  await addPerson(two.ws, two.tp, 'Sam Split', 'sam@split.example');
+  const dir = path.join(ROOT, 'uploads', `firm_${firmId}`);
+  fs.mkdirSync(dir, { recursive: true });
+  const logoName = `${crypto.randomBytes(4).toString('hex')}-split-one.png`;
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), crypto.randomBytes(40)]);
+  fs.writeFileSync(path.join(dir, logoName), png);
+  try {
+    await db.prepare('UPDATE workspaces SET brand_logo_path = ? WHERE id = ?').run(logoName, one.ws);
+    const codes = outboxCodes().length;
+    const mark = outboxText().length;
+    const asked = await post('/vendor/p/sign-in', [['email', 'sam@split.example']]);
+    assert.equal(asked.status, 200);
+    assert.match(asked.text, /<h1 class="vq-page-title">Check your email<\/h1>\s*<p data-vendor-links-sent>We sent you a separate link for each client you answer questionnaires for\.</);
+    assert.match(asked.text, /Private and confidential\. These links are personal\. Do not share them\./);
+    assert.doesNotMatch(asked.text, /Sign-in codes are personal/);
+    assert.doesNotMatch(asked.text, /Split One Co|Split Two Co/, 'the page names no client');
+    assert.equal(cookieOf(asked), null, 'nobody is signed in');
+    assert.equal(outboxCodes().length, codes, 'no code is sent');
+    const mail = outboxText().slice(mark);
+    assert.equal((mail.match(/SUBJ: Your sign-in links/g) || []).length, 1, 'one email');
+    const oneToken = await linkFromEmail(mail, one.ws);
+    const twoToken = await linkFromEmail(mail, two.ws);
+    assert.ok(oneToken && twoToken && oneToken !== twoToken, 'a separate link for each client');
+    assert.doesNotMatch(mail, /\u2014/);
+
+    const opening = await get(`/vendor/p/in/${oneToken}`);
+    assert.equal(opening.status, 200);
+    assert.equal(opening.headers['referrer-policy'], 'no-referrer');
+    assert.equal(cookieOf(opening), null, 'opening the link does not sign in by itself, so a mail scanner cannot use it up');
+    assert.match(opening.text, /data-vendor-sign-in="open"/);
+    assert.ok(topOf(opening.text).includes(`alt="Split One Co Client" data-vendor-client-logo>`), 'the page shows only that client');
+    assert.doesNotMatch(opening.text, /Split Two Co/);
+    const signedIn = async token => {
+      const res = await post(`/vendor/p/in/${token}`, []);
+      assert.equal(res.status, 303, res.text.slice(0, 300));
+      return cookieOf(res);
+    };
+    const oneCookie = await signedIn(oneToken);
+    const twoCookie = await signedIn(twoToken);
+    const reused = await post(`/vendor/p/in/${oneToken}`, []);
+    assert.equal(reused.status, 410, 'a link works once');
+    assert.match(reused.text, /That sign-in link has expired or was already used/);
+    assert.equal(cookieOf(reused), null);
+    assert.equal((await get('/vendor/p/in/not-a-real-token-at-all-000000000000000000')).status, 410);
+
+    for (const [cookie, mineName, otherName, mine, other] of [[oneCookie, 'Split One Co', 'Split Two Co', one, two], [twoCookie, 'Split Two Co', 'Split One Co', two, one]]) {
+      for (const key of ['home', 'issues', 'files', 'people']) {
+        const html = (await get(`/vendor/p/${key}`, cookie)).text;
+        assert.match(html, new RegExp(mineName), `${mineName} ${key}`);
+        assert.doesNotMatch(html, new RegExp(otherName), `${mineName} ${key}: nothing of the other client`);
+        assert.match(topOf(html), /data-vendor-brandbar="client"/, key);
+        assert.doesNotMatch(html, /class="vq-band"|class="vq-rail"/, `${key}: the plain look of the list page`);
+        assert.match(html, new RegExp(`data-vendor-home-for>${mineName}, for ${mineName} Client</p>\\s*<h1 class="vq-list-title">`), key);
+        assert.doesNotMatch(html, /Switch client|data-vendor-choose/, 'no way to see or switch to another client');
+      }
+      assert.equal((await get(`/vendor/p/a/${other.a}`, cookie)).status, 404, 'the other client\'s questionnaire is not reachable');
+      assert.equal((await get(`/vendor/p/a/${mine.a}`, cookie)).status, 200);
+    }
+    assert.ok(topOf((await get('/vendor/p/home', oneCookie)).text).includes(`<img class="vq-client-logo" src="data:image/png;base64,${png.toString('base64')}" alt="Split One Co Client" data-vendor-client-logo>`));
+    assert.match(topOf((await get('/vendor/p/home', twoCookie)).text), /<span class="vq-client-name" data-vendor-client-name>Split Two Co Client<\/span>/);
+
+    const later = outboxText().length;
+    await post('/vendor/p/sign-in', [['email', 'sam@split.example']]);
+    const stale = await linkFromEmail(outboxText().slice(later), two.ws);
+    await db.prepare(`UPDATE tp_vendor_sign_in_links SET expires_at = now() - interval '1 minute' WHERE email = 'sam@split.example' AND used_at IS NULL`).run();
+    assert.equal((await post(`/vendor/p/in/${stale}`, [])).status, 410, 'an expired link does not sign in');
+
+    const linkCookie = cookieOf(await post(`/vendor/q/${one.token}/home`, [['_aft', aftOf((await vget(one.token)).text)]]));
+    assert.doesNotMatch((await get('/vendor/p/home', linkCookie)).text, /Split Two Co/, 'a link session covers the link\'s client only');
+    const people = (await get('/vendor/p/people', linkCookie)).text;
+    const codeCount = outboxCodes().length;
+    const fromPortal = await post('/vendor/p/code', [['_aft', aftOf(people)]], linkCookie);
+    assert.match(fromPortal.text, /data-vendor-sign-in="code"/);
+    const straight = await post('/vendor/p/verify', [['email', 'priya@thirdparty.example.net'], ['code', outboxCodes()[codeCount]]]);
+    assert.equal(straight.status, 303, 'the code asked from inside a client\'s portal goes straight back to that client, though the email has many');
+    const back = (await get('/vendor/p/home', cookieOf(straight))).text;
+    assert.match(topOf(back), /alt="Split One Co Client"/);
+    assert.doesNotMatch(back, /Split Two Co/);
+  } finally {
+    await db.prepare('UPDATE workspaces SET brand_logo_path = NULL WHERE id = ?').run(one.ws);
+    try { fs.unlinkSync(path.join(dir, logoName)); } catch (_) {}
+  }
+});
+
+test('the list names the live link sent to this person, never a revoked one, and says when the reviewer has questions', async () => {
+  const ctx = await linked('List Links Co');
+  assert.ok((await createLink(ctx, { recipient_name: 'Wrong Person', recipient_email: 'wrong@listlinks.example' })).token);
+  const again = await createLink(ctx, {});
+  assert.ok(again.token);
+  const cookie = cookieOf(await post(`/vendor/q/${again.token}/home`, [['_aft', aftOf((await vget(again.token)).text)]]));
+  const home = (await get('/vendor/p/home?mine=1', cookie)).text;
+  assert.match(rowOf(home, ctx.a), /data-label="Sent to">Priya Vendor</, 'the live link to this person');
+  assert.doesNotMatch(home, /Wrong Person/, 'a revoked link is not shown');
+
+  const asked = await submitted('List Ask Co');
+  await consultant.session.post(`${qBase(asked)}/clarifications`, { question_id: 'GOV-01', body: 'Which policy?' });
+  await consultant.session.post(`${qBase(asked)}/clarifications/send`, {});
+  await addPerson(asked.ws, asked.tp, 'Ana Ask', 'ana@listask.example');
+  const row = rowOf((await get('/vendor/p/home', (await codeSignIn('ana@listask.example')).cookie)).text, asked.a);
+  assert.match(row, /data-vendor-review-status>The reviewer has questions for you</);
+  assert.match(row, /data-vendor-list-action="answer">Answer</);
 });

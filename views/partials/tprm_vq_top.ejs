@@ -1,19 +1,24 @@
 <% const fr = locals.frame || null; const fm = fr && fr.firm && fr.firm.name ? fr.firm : null; const showLogo = !!(fm && fm.logo && fm.logoOnDark);
-   const b = locals.band || {}; const pr = b.progress || null; %>
+   const b = locals.band || {}; const showBand = !!locals.band; const pr = b.progress || null; const tb = fr && fr.top && fr.top.name ? fr.top : null; %>
+<% if (tb) { %>
+<header class="vq-topbar vq-brandbar vq-topbar--client" data-vendor-brandbar="<%= tb.kind %>">
+<%- include('tprm_top_brand', { top: tb }) %>
+<% } else { %>
 <header class="vq-topbar vq-brandbar" data-vendor-brandbar="<%= fm ? 'firm' : 'plain' %>">
   <div class="vq-topbar-brand">
     <% if (showLogo) { %><img class="vq-brand-logo" src="<%= fm.logo %>" alt="<%= fm.name %>"><% } %>
     <% if (fm) { %><span class="vq-brand-name<%= showLogo ? ' sr-only' : '' %>" data-vendor-firm><%= fm.name %></span><% } %>
-    <span class="vq-brand-portal">Third-party portal</span>
   </div>
+<% } %>
   <div class="vq-topbar-me">
     <% if (b.savedHtml) { %><span class="vq-top-saved"><%- b.savedHtml %></span><% } %>
     <% if (fr && fr.me) { %>
-      <span class="vq-me-name"><span data-vendor-person><%= fr.me.name %></span><% if (fr.orgName) { %><span class="vq-me-org"> · <span data-vendor-org><%= fr.orgName %></span></span><% } %></span>
+      <span class="vq-me-name"><span data-vendor-person><%= fr.me.name %></span><% if (fr.orgName && !b.noOrg && !locals.noOrg) { %><span class="vq-me-org"> · <span data-vendor-org><%= fr.orgName %></span></span><% } %></span>
       <form method="POST" action="/vendor/p/sign-out" class="vq-inline" data-vendor-sign-out><input type="hidden" name="_aft" value="<%= fr.signOutAft %>"><button class="vq-linklike" type="submit">Sign out</button></form>
     <% } %>
   </div>
 </header>
+<% if (showBand) { %>
 <div class="vq-band">
   <div class="vq-band-in">
     <div class="vq-band-main">
@@ -30,3 +35,4 @@
     <% if (b.actionsHtml) { %><div class="vq-band-actions" data-vendor-toolbar><%- b.actionsHtml %></div><% } %>
   </div>
 </div>
+<% } %>

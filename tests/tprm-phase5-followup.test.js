@@ -320,6 +320,9 @@ test('2. conditions link: created from the Conditions step, shown once, token ha
   assert.match(open.headers['cache-control'], /no-store/);
   assert.match(open.headers['x-robots-tag'], /noindex/);
   assert.match(open.text, /Conditions for P5F Main Client/);
+  assert.match(open.text, /<body class="vq-body vq-c">[\s\S]*?data-vendor-brandbar="client"[\s\S]*?<div class="vq-frame vq-frame--solo">\s*<main class="vq-main vq-portal-main" id="main" data-vendor-conditions-open>/, 'the link opens the proof page in the portal look, without a portal menu');
+  assert.match(open.text, /<h1 class="vq-list-title">Conditions<\/h1>/);
+  assert.doesNotMatch(open.text, /class="vq-band"|<aside class="vq-side"|class="vq-top"/);
   assert.match(open.text, /Enforce MFA for all admin accounts/);
   assert.match(open.text, new RegExp(`data-vendor-condition-form="${ctx.vendorId}"`));
   assert.doesNotMatch(open.text, /Sign the data processing agreement/, 'the client-owned condition is not shown');
@@ -424,7 +427,7 @@ test('4. the third party sends proof through the link; any firm user with tp.man
 
   let open = await request('GET', res.location);
   assert.match(open.text, /Thank you: your proof has been sent/);
-  assert.match(open.text, /Proof sent: waiting for verification/);
+  assert.match(open.text, /Proof sent, the reviewer is checking it/);
   assert.doesNotMatch(open.text, new RegExp(`data-vendor-condition-form="${ctx.vendorId}"`));
   assert.doesNotMatch(open.text, new RegExp(file.stored_path), 'no storage path');
   res = await vendorProof(token, ctx.vendorId, { aft, files: [{ filename: 'again.txt', content: 'again', type: 'text/plain' }] });
@@ -635,12 +638,15 @@ test('signed in to the portal, a person sends proof for a condition under their 
   assert.equal(added.status, 302);
   const person = await db.prepare(`SELECT * FROM tp_vendor_people WHERE workspace_id=? AND third_party_id=? AND email='ivy@portalproof.example'`).get(ctx.ws, ctx.tp);
   const firm = await db.prepare('SELECT firm_id FROM workspaces WHERE id=?').get(ctx.ws);
-  const sid = await require('../lib/tprm/vendor-session').createSession(db, { firmId: Number(firm.firm_id), email: 'ivy@portalproof.example' });
+  const sid = await require('../lib/tprm/vendor-session').createSession(db, { firmId: Number(firm.firm_id), email: 'ivy@portalproof.example', workspaceId: ctx.ws });
   const cookie = `tpv_sid=${sid}`;
   const home = await request('GET', '/vendor/p/home', { headers: { cookie } });
   assert.match(home.text, new RegExp(`href="/vendor/p/a/${ctx.a}/c">Send proof`));
   const page = await request('GET', `/vendor/p/a/${ctx.a}/c`, { headers: { cookie } });
   assert.equal(page.status, 200);
+  assert.match(page.text, /<aside class="vq-side"[^>]*>\s*<nav class="vq-menu"><p class="vq-menu-group">Your portal<\/p>/, 'signed in, the portal menu is beside the proof page');
+  assert.match(page.text, /<h1 class="vq-list-title">Conditions<\/h1>/);
+  assert.doesNotMatch(page.text, /class="vq-band"|class="vq-rail"/);
   assert.match(page.text, new RegExp(`action="/vendor/p/a/${ctx.a}/c/conditions/${ctx.vendorId}/proof"`));
   const form = multipart([['_aft', aftOf(page.text)], ['note', 'MFA is on for every admin.']], [{ filename: 'mfa.txt', content: 'MFA enforced' }]);
   const sent = await request('POST', `/vendor/p/a/${ctx.a}/c/conditions/${ctx.vendorId}/proof`, { body: form.body, headers: { ...form.headers, cookie } });

@@ -263,7 +263,8 @@ test('opening the link shows the questionnaire by domain and module and changes 
   assert.match(res.headers['x-robots-tag'], /noindex/);
   assert.equal(res.headers['referrer-policy'], 'no-referrer');
   assert.match(res.text, /Questionnaire for Open Answers Co Client/);
-  assert.match(res.text, /Security questionnaire for <span data-vendor-client>Open Answers Co Client</);
+  assert.match(res.text, /data-vendor-cover-title>Security questionnaire<\/h1>/);
+  assert.match(res.text, /data-vendor-brandbar="client"[\s\S]*?data-vendor-client-name>Open Answers Co Client</);
   assert.match(res.text, /data-vendor-deadline>[^<]*<strong>\d{1,2} [A-Z][a-z]+ \d{4}<\/strong>/, 'the date the link stops working');
   assert.match(res.text, /data-vendor-view="start"/);
   assert.match(res.text, /data-vendor-start/);
@@ -1535,7 +1536,7 @@ test('a reviewer question shows under the answer it is about, in its own box wit
   }
 });
 
-test('the band shows the letterhead logo only when it reads on the dark band, otherwise the firm name; brand shades keep text contrast', async () => {
+test('the questionnaire top bar names the client, not the firm; the letterhead logo shows in the footer only when it reads on the dark band; brand shades keep text contrast', async () => {
   const shades = require('../lib/tprm/vendor-portal');
   const orange = shades.brandShades('#f39118');
   assert.ok(shades.contrast(orange.text, '#ffffff') >= 4.5, 'accent as text on white is darkened');
@@ -1557,21 +1558,71 @@ test('the band shows the letterhead logo only when it reads on the dark band, ot
   try {
     let page = (await vget(ctx.token)).text;
     if (!before) {
-      assert.doesNotMatch(page, /<img class="vq-brand-logo"/);
-      assert.match(page, /<span class="vq-brand-name" data-vendor-firm>[^<]+</, 'no logo: the firm name');
+      assert.doesNotMatch(page, /<img class="vq-brand-logo"|data-vendor-firm>/);
+      assert.match(page, /data-vendor-brandbar="client"[\s\S]*?<span class="vq-client-name" data-vendor-client-name>Logo Co Client</, 'the client is named in the top bar');
     }
     await put(pngOf(60, 20, (x, y) => (x % 4 < 2 && y > 5 && y < 15 ? [250, 250, 250, 255] : [0, 0, 0, 0])));
     page = (await vget(ctx.token)).text;
-    assert.match(page, /<img class="vq-brand-logo" src="data:image\/png;base64,[^"]+" alt="[^"]+">/, 'a light logo sits on the dark band');
-    assert.match(page, /<span class="vq-brand-name sr-only" data-vendor-firm>/);
-    assert.match(page, /<span class="vq-logo-chip"><img src="data:image\/png/, 'and in the footer chip');
+    assert.doesNotMatch(page, /<img class="vq-brand-logo"|data-vendor-firm>/, 'the firm logo is not in the top bar');
+    assert.match(page, /<span class="vq-logo-chip"><img src="data:image\/png/, 'a light logo is in the footer chip');
     await put(pngOf(60, 20, (x, y) => (x % 4 < 2 && y > 5 && y < 15 ? [20, 30, 60, 255] : [0, 0, 0, 0])));
     page = (await vget(ctx.token)).text;
-    assert.doesNotMatch(page, /<img class="vq-brand-logo"/, 'a dark logo made for white paper is not put on the band');
-    assert.match(page, /<span class="vq-brand-name" data-vendor-firm>[^<]+</);
-    assert.doesNotMatch(page, /vq-logo-chip/);
+    assert.doesNotMatch(page, /<img class="vq-brand-logo"/);
+    assert.doesNotMatch(page, /vq-logo-chip/, 'a dark logo made for white paper is not put on the dark footer chip');
   } finally {
     if (before) await db.prepare('UPDATE tp_letterheads SET logo = NULL, logo_mime = NULL, logo_sha256 = NULL, logo_size = NULL, logo_name = NULL WHERE firm_id = ?').run(firmId);
     else await db.prepare('DELETE FROM tp_letterheads WHERE firm_id = ?').run(firmId);
+  }
+});
+
+test('the questionnaire top bar shows the client\'s logo, or its name, never a hotlinked or unsafe file; the band title no longer names the client', async () => {
+  const ctx = await linked('Masthead Co');
+  const dir = path.join(ROOT, 'uploads', `firm_${firmId}`);
+  fs.mkdirSync(dir, { recursive: true });
+  const tag = crypto.randomBytes(4).toString('hex');
+  const files = [];
+  const put = (name, content) => { const p = path.join(dir, `${tag}-${name}`); fs.writeFileSync(p, content); files.push(p); return `${tag}-${name}`; };
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), crypto.randomBytes(40)]);
+  const setBrand = (logo, name = null) => db.prepare('UPDATE workspaces SET brand_logo_path = ?, brand_display_name = ? WHERE id = ?').run(logo, name, ctx.ws);
+  const top = html => (String(html).match(/<header class="vq-topbar[^"]*"[^>]*>[\s\S]*?<\/header>/) || [''])[0];
+  try {
+    let page = (await vget(ctx.token)).text;
+    assert.match(top(page), /data-vendor-brandbar="client"/);
+    assert.match(top(page), /<span class="vq-client-name" data-vendor-client-name>Masthead Co Client<\/span>/, 'no logo: the client name');
+    assert.doesNotMatch(top(page), /data-vendor-firm|vq-brand-logo|Run by/, 'no firm in the top bar');
+    assert.match(page, /data-vendor-cover-title>Security questionnaire<\/h1>/);
+    assert.match(page, /<title>Questionnaire for Masthead Co Client/, 'the page title keeps the client name');
+    assert.doesNotMatch(page, /class="vq-rail"|About this review|Your team on this review|Save time/, 'the questionnaire has no right panel');
+
+    await setBrand(put('logo.png', png), 'Masthead Retail');
+    page = (await vget(ctx.token)).text;
+    assert.ok(top(page).includes(`<img class="vq-client-logo" src="data:image/png;base64,${png.toString('base64')}" alt="Masthead Retail" data-vendor-client-logo>`), 'a local logo, embedded');
+    assert.doesNotMatch(top(page), /vq-client-name/);
+    const section = (await vget(ctx.token, '?s=1')).text;
+    assert.match(top(section), /data-vendor-client-logo/);
+    assert.match((await vget(ctx.token, '/contract')).text, /data-vendor-brandbar="client"[\s\S]*?data-vendor-client-logo/, 'the contract page too');
+
+    const refused = [
+      ['https://cdn.example.com/logo.png', 'a web address is never fetched by the supplier\'s browser'],
+      [put('evil.svg', '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'), 'an SVG with script'],
+      [put('handler.svg', '<svg xmlns="http://www.w3.org/2000/svg" onload="x()"><rect/></svg>'), 'an SVG with an event handler'],
+      [put('fake.png', 'not a png at all'), 'a file that is not what its name says'],
+      [put('huge.png', Buffer.concat([png, Buffer.alloc(300 * 1024)])), 'a file that is too large'],
+      [put('logo.gif', Buffer.from('GIF89a......')), 'a GIF'],
+      ['../../package.json', 'a path outside the uploads'],
+      [path.join(ROOT, 'package.json'), 'an absolute path to something else'],
+    ];
+    for (const [logo, why] of refused) {
+      await setBrand(logo, 'Masthead Retail');
+      page = (await vget(ctx.token)).text;
+      assert.match(top(page), /<span class="vq-client-name" data-vendor-client-name>Masthead Retail<\/span>/, why);
+      assert.doesNotMatch(page, /cdn\.example\.com|<script>alert|onload="x/, why);
+    }
+    const svg = '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#123"/></svg>';
+    await setBrand(put('plain.svg', svg), null);
+    assert.ok(top((await vget(ctx.token)).text).includes(`src="data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}" alt="Masthead Co Client"`), 'a plain SVG is shown as an image');
+  } finally {
+    await setBrand(null, null);
+    for (const p of files) { try { fs.unlinkSync(p); } catch (_) {} }
   }
 });
