@@ -1012,7 +1012,7 @@ test('rerun limit: 3 runs per assessment in 24 hours; a manager runs past it wit
   page = await firmPage(ctx);
   assert.match(page.text, /data-tprm-ai-run-override>Past the limit: The third party sent a corrected SOC 2 report/);
   await assert.rejects(db.prepare(`INSERT INTO tp_ai_reviews (workspace_id, assessment_id, run_trigger, status, requested_by) VALUES (?, ?, 'manual', 'queued', ?)`)
-    .run(ctx.ws, ctx.a, consultant.id), /at most 3 runs per assessment in 24 hours/);
+    .run(ctx.ws, ctx.a, consultant.id), /at most 3 runs per questionnaire in 24 hours/);
   await assert.rejects(db.prepare(`INSERT INTO tp_ai_reviews (workspace_id, assessment_id, run_trigger, status, override_reason) VALUES (?, ?, 'on_submission', 'queued', 'x')`)
     .run(ctx.ws, ctx.a), /tp_ai_reviews_override_reason|tp_ai_reviews_trigger/);
   await assert.rejects(db.transaction(async () => {

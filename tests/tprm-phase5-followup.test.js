@@ -447,6 +447,8 @@ test('4. the third party sends proof through the link; any firm user with tp.man
   assert.equal(res.status, 302, toast(res));
   open = await vget(token);
   assert.match(open.text, /data-vendor-changes-comment>(?:(?!<\/p>|<\/div>)[^])*Add the admin MFA report too\./);
+  assert.match(open.text, /data-vendor-changes-by><strong>[^<@]*[^<]*, [^<]+<\/strong>/, 'the change request is signed with the person and the firm');
+  assert.doesNotMatch(open.text, /The reviewers<\/strong>/);
   assert.match(open.text, new RegExp(`data-vendor-condition-form="${ctx.vendorId}"`));
   res = await vendorProof(token, ctx.vendorId, { note: 'Report attached.', files: [{ filename: 'mfa-report.txt', content: 'all admins enrolled', type: 'text/plain' }] });
   assert.equal(res.status, 303);

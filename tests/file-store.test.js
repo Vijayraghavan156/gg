@@ -313,7 +313,7 @@ test('a file the third party attaches to an answer goes to the bucket too', asyn
   parts.push(`--${boundary}`, `Content-Disposition: form-data; name="file__${qid}"; filename="supplier-policy.txt"`, 'Content-Type: text/plain', '', 'Supplier security policy');
   parts.push(`--${boundary}--`, '');
   const refusedParts = [];
-  for (const [k, v] of [['_aft', aft], [`r[${qid}]`, 'no'], [`v[${qid}]`, version], ['intent', 'save']]) refusedParts.push(`--${boundary}`, `Content-Disposition: form-data; name="${k}"`, '', String(v));
+  for (const [k, v] of [['_aft', aft], [`r[${qid}]`, 'yes'], [`date[${qid}]`, '2999-01-01'], [`v[${qid}]`, version], ['intent', 'save']]) refusedParts.push(`--${boundary}`, `Content-Disposition: form-data; name="${k}"`, '', String(v));
   refusedParts.push(`--${boundary}`, `Content-Disposition: form-data; name="file__${qid}"; filename="supplier-policy.txt"`, 'Content-Type: text/plain', '', 'Supplier security policy');
   refusedParts.push(`--${boundary}--`, '');
   const refused = await request('POST', `/vendor/q/${token}/save`, { body: refusedParts.join('\r\n'), headers: { 'content-type': `multipart/form-data; boundary=${boundary}` } });

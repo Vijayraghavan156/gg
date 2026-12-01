@@ -181,4 +181,31 @@
     box.classList.add('js-jump');
     select.addEventListener('change', function () { go.click(); });
   });
+  function fitSide() {
+    var side = document.querySelector('[data-vq-side-scroll]');
+    if (!side || getComputedStyle(side).position !== 'sticky') return;
+    var bar = document.querySelector('.vq-footbar');
+    var below = bar ? bar.getBoundingClientRect().height : 0;
+    var top = Math.max(side.getBoundingClientRect().top, 0);
+    side.style.maxHeight = Math.max(160, window.innerHeight - top - below - 16) + 'px';
+  }
+  var fitQueued = false;
+  function queueFit() {
+    if (fitQueued) return;
+    fitQueued = true;
+    window.requestAnimationFrame(function () { fitQueued = false; fitSide(); });
+  }
+  fitSide();
+  window.addEventListener('scroll', queueFit, { passive: true });
+  window.addEventListener('resize', queueFit);
+
+  function revealCurrent() {
+    var side = document.querySelector('[data-vq-side-scroll]');
+    if (!side || side.scrollHeight <= side.clientHeight + 1) return;
+    var current = side.querySelector('[aria-current="page"]') || side.querySelector('.is-current');
+    if (!current) return;
+    var offset = current.getBoundingClientRect().top - side.getBoundingClientRect().top + side.scrollTop;
+    side.scrollTop = Math.max(0, offset - (side.clientHeight - current.offsetHeight) / 2);
+  }
+  revealCurrent();
 })();

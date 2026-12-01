@@ -67,7 +67,8 @@
         </div>
       </div>
       <div class="meta text-xs tpu-mt-6">Owner: <%= cp.ownerLabels[c.owner] || '-' %> · Due <%= cDay(c.due_date) %>
-        <% if (c.status === 'verified') { %> · Verified by <%= c.verified_by_name || 'a firm user' %>, <%= cWhen(c.verified_at) %><% } %></div>
+        <% if (c.status === 'verified') { %> · Verified by <%= c.verified_by_name || 'a firm user' %>, <%= cWhen(c.verified_at) %><% } %>
+        <% if (c.carriedFromVersion) { %> · <span data-tprm-condition-carried="<%= c.carriedFromVersion %>">Met on version <%= c.carriedFromVersion %> and kept on this one</span><% } %></div>
       <% if (c.status === 'waived') { %>
         <div class="meta text-xs tpu-mt-4" data-tprm-condition-waiver>Waived by <%= c.waived_by_name || 'a manager' %>, <%= cWhen(c.waived_at) %><%= c.waive_until ? ' · until ' + cDay(c.waive_until) : ' · no expiry' %> · Reason: <%= c.waive_reason %></div>
       <% } %>
@@ -79,7 +80,7 @@
             <div class="tprm-cond-proof" data-tprm-condition-proof="<%= p.id %>" data-tprm-proof-review="<%= p.review_status %>">
               <div class="text-xs"><strong><%= cp.kindLabels[p.submitted_by_kind] %></strong><% if (p.submitted_by_kind !== 'vendor') { %> · <%= p.submitted_by_name || '-' %><% } %> · <%= cWhen(p.submitted_at) %></div>
               <% if (p.note) { %><div class="tpu-pre tpu-mt-2"><%= p.note %></div><% } %>
-              <% if (p.files.length) { %><div class="text-xs tpu-mt-2"><% p.files.forEach((f, i) => { %><%= i ? ' · ' : '' %><a href="<%= cBase + c.id %>/files/<%= f.id %>/download" data-tprm-proof-file="<%= f.id %>"><%= f.original_name %></a> <span class="meta">(<%= cSize(f.size_bytes) %>)</span><% if (/\.(pdf|png|jpe?g|gif|webp)$/i.test(f.original_name || '')) { %> <a class="tprm-preview-link" href="<%= cBase + c.id %>/files/<%= f.id %>/download?inline=1" data-tp-preview="<%= cBase + c.id %>/files/<%= f.id %>/download?inline=1"<%- /\.pdf$/i.test(f.original_name) ? '' : ' data-tp-preview-kind="image"' %> aria-expanded="false" data-tprm-proof-preview>Preview</a><% } %><% }) %></div><% } %>
+              <% if (p.files.length) { %><div class="text-xs tpu-mt-2"><% p.files.forEach((f, i) => { %><%= i ? ' · ' : '' %><a href="<%= cBase + (p.condition_id || c.id) %>/files/<%= f.id %>/download" data-tprm-proof-file="<%= f.id %>"><%= f.original_name %></a> <span class="meta">(<%= cSize(f.size_bytes) %>)</span><% if (/\.(pdf|png|jpe?g|gif|webp)$/i.test(f.original_name || '')) { %> <a class="tprm-preview-link" href="<%= cBase + c.id %>/files/<%= f.id %>/download?inline=1" data-tp-preview="<%= cBase + c.id %>/files/<%= f.id %>/download?inline=1"<%- /\.pdf$/i.test(f.original_name) ? '' : ' data-tp-preview-kind="image"' %> aria-expanded="false" data-tprm-proof-preview>Preview</a><% } %><% }) %></div><% } %>
               <div class="meta text-xs tpu-mt-2"><%= reviewText[p.review_status] %><% if (p.reviewed_at) { %> · <%= p.reviewed_by_name || '-' %>, <%= cWhen(p.reviewed_at) %><% } %><% if (p.review_comment) { %> · <%= p.review_comment %><% } %></div>
             </div>
           <% }) %>

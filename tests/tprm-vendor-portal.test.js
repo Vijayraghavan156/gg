@@ -11,7 +11,7 @@ const path = require('node:path');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const bcrypt = require('bcrypt');
-const { completeAnswer, answerFormFields, bootClient, makeClient, allSteps } = require('./helpers');
+const { completeAnswer, answerFormFields, bootClient, makeClient, allSteps, flashOf } = require('./helpers');
 
 const ROOT = path.join(__dirname, '..');
 const BANK = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'tprm-question-bank.json'), 'utf8'));
@@ -93,6 +93,7 @@ async function tprmClient(name, { firm = firmId } = {}) {
 
 const idIn = (location, pattern) => Number((String(location).match(pattern) || [])[1]);
 const toast = res => decodeURIComponent(String(res.location || '').replace(/\+/g, ' '));
+const seen = async res => (/[?&]toast=/.test(String(res.location)) ? toast(res) : flashOf(consultant.session, res));
 const aBase = (ws, tp, a) => `/tprm/clients/${ws}/third-parties/${tp}/assessments/${a}`;
 const qBase = ctx => `${aBase(ctx.ws, ctx.tp, ctx.a)}/questionnaire`;
 const assessmentRow = async id => db.prepare('SELECT * FROM tp_assessments WHERE id=?').get(id);
@@ -115,7 +116,7 @@ async function addThirdParty(ws, name) {
 
 async function startAssessment(ws, tp, answers) {
   const started = await consultant.session.post(`/tprm/clients/${ws}/third-parties/${tp}/assessments`, {});
-  assert.equal(started.status, 302, toast(started));
+  assert.equal(started.status, 302, await seen(started));
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
   const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
@@ -246,7 +247,7 @@ const peopleOf = async (ws, tp) => db.prepare(`SELECT * FROM tp_vendor_people WH
 
 async function addPerson(ws, tp, name, email, role) {
   const res = await consultant.session.post(`${tpBase(ws, tp)}/people`, { name, email, ...(role ? { role } : {}) });
-  assert.equal(res.status, 302, toast(res));
+  assert.equal(res.status, 302, await seen(res));
   return (await peopleOf(ws, tp)).find(p => p.email === email.toLowerCase());
 }
 
@@ -470,7 +471,7 @@ test('a session reaches only its own third parties, and only within one firm', a
   if (kim.role === 'main' && main) await consultant.session.post(`${tpBase(mine.ws, mine.tp)}/people/${main.id}/main`, {});
   if ((await peopleOf(mine.ws, mine.tp)).find(p => p.id === kim.id).role === 'main') await addPerson(mine.ws, mine.tp, 'Other Main', 'othermain@shared.example', 'main');
   const removed = await consultant.session.post(`${tpBase(mine.ws, mine.tp)}/people/${kim.id}/remove`, {});
-  assert.match(toast(removed), /Kim Lee removed/);
+  assert.match(await seen(removed), /Kim Lee removed/);
   const after = await get('/vendor/p/home', cookie);
   assert.equal(after.status, 303, 'removing the person ends their session');
 });
@@ -490,7 +491,7 @@ test('the questionnaire link signs its recipient in to a home limited to that th
 
   const start = (await vget(ctx.token)).text;
   const side = start.slice(start.indexOf('<aside class="vq-side"'), start.indexOf('</aside>'));
-  assert.match(side, /^<aside class="vq-side" aria-label="Portal menu">\s*<nav class="vq-menu"><form method="POST" action="\/vendor\/q\/[^"]+\/home" class="vq-menu-form"><input type="hidden" name="_aft" value="[^"]+"><input type="hidden" name="to" value="home"><button type="submit" class="vq-menu-item vq-menu-back" data-vendor-menu="home"><span>Back to your questionnaires<\/span><\/button><\/form><p class="vq-menu-group">Before you start<\/p>/, 'one plain link at the very top, above Before you start, that works without JavaScript');
+  assert.match(side, /^<aside class="vq-side" aria-label="Portal menu" data-vq-side-scroll>\s*<nav class="vq-menu"><form method="POST" action="\/vendor\/q\/[^"]+\/home" class="vq-menu-form"><input type="hidden" name="_aft" value="[^"]+"><input type="hidden" name="to" value="home"><button type="submit" class="vq-menu-item vq-menu-back" data-vendor-menu="home"><span>Back to your questionnaires<\/span><\/button><\/form><p class="vq-menu-group">Before you start<\/p>/, 'one plain link at the very top, above Before you start, that works without JavaScript');
   assert.doesNotMatch(start, /Your portal|data-vendor-menu="(?:issues|files|people)"/, 'no portal group at the bottom of the questionnaire menu');
   const picker = start.slice(start.indexOf('<details class="vq-picker">'));
   assert.match(picker, /<nav class="vq-menu" aria-label="Portal menu"><form method="POST"[^>]*><input type="hidden" name="_aft" value="[^"]+"><input type="hidden" name="to" value="home"><button type="submit" class="vq-menu-item vq-menu-back" data-vendor-menu="home"><span>Back to your questionnaires</, 'the phone menu starts with it too');
@@ -667,7 +668,7 @@ test('issues stay open to the third party after its questionnaire link has expir
   assert.equal((await consultant.session.post(`${base}/findings`, { severity: 'low', title: 'Old policy', description: 'The policy is from 2019.' })).status, 302);
   const finding = await db.prepare('SELECT * FROM tp_findings WHERE assessment_id=?').get(ctx.a);
   const shared = await consultant.session.post(`${base}/findings/${finding.id}/share`, { title: 'Policy age', body: 'When was the policy last reviewed?' });
-  assert.doesNotMatch(toast(shared), /no one was emailed/);
+  assert.doesNotMatch(await seen(shared), /no one was emailed/);
   const mail = (await mailsTo('vendor_issue_shared')).pop();
   assert.match(mail.recipient_email || mail.to_email || JSON.stringify(mail), /gita@portallate\.example|priya@thirdparty\.example\.net/);
   assert.match(mail.body_html, /\/vendor\/p\/sign-in/, 'the email points at sign-in, not at an expired link');
@@ -797,53 +798,28 @@ test('the Files page lists every review\'s files, adds files to an open review a
   assert.equal((await get('/vendor/p/files')).status, 303, 'signed out, the Files page asks you to sign in');
 });
 
-test('contract clauses: the whole form, every clause with its reference, saves in one go', async () => {
-  const ctx = await linked('Full Contract Form Co');
-  const page = await request('GET', `/vendor/q/${ctx.token}/contract`);
-  const ids = [...page.text.matchAll(/data-vendor-clause="([A-Z]{2}-\d+)"/g)].map(m => m[1]);
-  assert.ok(ids.length > 25, `enough clauses to pass the old field limit (${ids.length})`);
-  const fields = ids.flatMap((id, i) => [[`rows[${id}][status]`, i % 2 ? 'not_in_contract' : 'in_contract'], [`rows[${id}][reference]`, i % 2 ? '' : `Clause ${i + 1}.1`]]);
-  const res = await postForm(ctx.token, '/contract', fields, { aft: aftOf(page.text) });
-  assert.equal(res.status, 303, res.text.slice(0, 300));
-  assert.doesNotMatch(res.text, /too large/i);
-  const marked = await db.prepare('SELECT COUNT(*)::int n FROM tp_contract_reviews WHERE assessment_id=? AND vendor_status IS NOT NULL').get(ctx.a);
-  assert.equal(marked.n, ids.length);
-  const last = await db.prepare('SELECT vendor_reference FROM tp_contract_reviews WHERE assessment_id=? AND clause_id=?').get(ctx.a, ids[ids.length - 1 - ((ids.length - 1) % 2)]);
-  assert.match(last.vendor_reference, /^Clause \d+\.1$/);
-});
-
-test('contract clauses: the third party marks each clause; the firm sees it beside its own check; the client sees only the checked result', async () => {
+test('contract clauses: the supplier page is gone; clause answers saved earlier still show to the firm and, once checked, to the client', async () => {
   const ctx = await linked('Contract Clauses Co');
   const start = await vget(ctx.token);
   assert.equal(start.status, 200);
-  assert.match(start.text, /data-vendor-contract-note/);
+  assert.doesNotMatch(start.text, /data-vendor-contract|Contract clauses/);
   const page = await request('GET', `/vendor/q/${ctx.token}/contract`);
-  assert.equal(page.status, 200);
-  assert.match(page.text, /data-vendor-contract-form/);
-  assert.equal((await db.prepare('SELECT COUNT(*)::int n FROM tp_contract_reviews WHERE assessment_id=?').get(ctx.a)).n, 0, 'opening the page changes nothing');
-  const shownIds = [...page.text.matchAll(/data-vendor-clause="([A-Z]{2}-\d+)"/g)].map(m => m[1]);
-  assert.ok(shownIds.length > 10, 'the clauses come from the questionnaire\'s bank version');
-  const aft = aftOf(page.text);
-  const [c1, c2] = shownIds;
-  const bad = await postForm(ctx.token, '/contract', [[`rows[${c1}][status]`, 'maybe']], { aft });
-  assert.equal(bad.status, 400);
+  assert.equal(page.status, 303);
+  assert.equal(page.location, `/vendor/q/${ctx.token}`);
+  const post = await postForm(ctx.token, '/contract', [['rows[XX-01][status]', 'in_contract']], { aft: aftOf(start.text) });
+  assert.equal(post.status, 404);
   assert.equal((await db.prepare('SELECT COUNT(*)::int n FROM tp_contract_reviews WHERE assessment_id=?').get(ctx.a)).n, 0);
-  const ok = await postForm(ctx.token, '/contract', [[`rows[${c1}][status]`, 'in_contract'], [`rows[${c1}][reference]`, 'Clause 14.2'],
-    [`rows[${c2}][status]`, 'not_in_contract']], { aft });
-  assert.equal(ok.status, 303);
-  assert.match(ok.location, /\/contract\?notice=saved$/);
-  assert.match((await request('GET', ok.location)).text, /data-vendor-notice>Saved\. You can change these until you send the questionnaire\./, 'the saved notice shows while the clauses can change');
-  const rows = await db.prepare('SELECT * FROM tp_contract_reviews WHERE assessment_id=? ORDER BY position').all(ctx.a);
-  assert.ok(rows.length >= shownIds.length, 'the first save created the clauses');
-  const first = rows.find(r => r.clause_id === c1);
-  const saved = await db.prepare('SELECT vendor_status, vendor_reference, status FROM tp_contract_reviews WHERE id=?').get(first.id);
-  assert.deepEqual([saved.vendor_status, saved.vendor_reference, saved.status], ['in_contract', 'Clause 14.2', 'not_reviewed'], 'the reviewer\'s status is untouched');
-  assert.match((await request('GET', `/vendor/q/${ctx.token}/contract`)).text, /2 of \d+ marked/);
-
-  const firmCr = await consultant.session.get(`${aBase(ctx.ws, ctx.tp, ctx.a)}/contract-review`);
-  assert.match(firmCr.text, /data-tprm-clause-vendor="in_contract"/);
 
   const CR = require('../lib/tprm/contract-review');
+  const vctx = await require('../lib/tprm/issues').vendorContext(db, ctx.token);
+  const before = await CR.vendorPage(db, vctx);
+  const [c1, c2] = before.rows.map(r => r.clause_id);
+  await CR.vendorSave(db, vctx, { rows: { [c1]: { status: 'in_contract', reference: 'Clause 14.2' }, [c2]: { status: 'not_in_contract' } } });
+  const rows = await db.prepare('SELECT * FROM tp_contract_reviews WHERE assessment_id=? ORDER BY position').all(ctx.a);
+  const first = rows.find(r => r.clause_id === c1);
+  assert.deepEqual([first.vendor_status, first.vendor_reference, first.status], ['in_contract', 'Clause 14.2', 'not_reviewed']);
+  const firmCr = await consultant.session.get(`${aBase(ctx.ws, ctx.tp, ctx.a)}/contract-review`);
+  assert.match(firmCr.text, /data-tprm-clause-vendor="in_contract"/);
   const ws = await db.prepare('SELECT * FROM workspaces WHERE id=?').get(ctx.ws);
   await db.prepare(`UPDATE tp_contract_reviews SET status='present_satisfactory', contract_reference='MSA 14.2', comment='SENTINEL-FIRM-ONLY',
     reviewed_by=?, reviewed_at=now() WHERE id=?`).run(consultant.id, first.id);
@@ -851,19 +827,7 @@ test('contract clauses: the third party marks each clause; the firm sees it besi
   assert.equal(shown.inContract, 1);
   assert.equal(shown.rows[0].label, 'In contract');
   assert.equal(shown.rows[0].reference, 'MSA 14.2');
-  assert.equal(shown.notChecked, 1, 'marked by the supplier, not yet checked');
   assert.equal(JSON.stringify(shown).includes('SENTINEL-FIRM-ONLY'), false, 'the reviewer\'s comment never reaches the client');
-
-  await answerAll(ctx);
-  assert.equal((await submitLink(ctx.token)).status, 303);
-  const locked = await request('GET', `/vendor/q/${ctx.token}/contract`);
-  assert.match(locked.text, /data-vendor-contract-locked/);
-  const lockedSaved = await request('GET', `/vendor/q/${ctx.token}/contract?notice=saved`);
-  assert.match(lockedSaved.text, /data-vendor-contract-locked/);
-  assert.doesNotMatch(lockedSaved.text, /data-vendor-notice|You can change these until you send/, 'a locked page does not also say the clauses can still change');
-  const late = await postForm(ctx.token, '/contract', [[`rows[${c1}][status]`, 'partly']], { aft: aftOf(locked.text) });
-  assert.equal(late.status, 409);
-  assert.equal((await db.prepare('SELECT vendor_status FROM tp_contract_reviews WHERE id=?').get(first.id)).vendor_status, 'in_contract');
 });
 
 test('marking guides: a manager writes one per question; reviewers see it; the supplier and the client never do', async () => {
@@ -873,7 +837,7 @@ test('marking guides: a manager writes one per question; reviewers see it; the s
   const SECRET = `SENTINEL-GUIDE-${crypto.randomBytes(4).toString('hex')}`;
   await client.get('/tprm/settings/marking-guides');
   const saved = await client.post(`/tprm/settings/marking-guides/${qid}`, { satisfactory: SECRET, partly: 'Some gaps', red_flags: 'A template' });
-  assert.equal(saved.status, 302, toast(saved));
+  assert.equal(saved.status, 302, await seen(saved));
   const settings = await client.get(`/tprm/settings/marking-guides?q=${qid}`);
   assert.match(settings.text, new RegExp(`data-tprm-guide-row="${qid}"[\\s\\S]*?${SECRET}`));
   const refused = await consultant.session.post(`/tprm/settings/marking-guides/${qid}`, { satisfactory: 'not allowed' });
@@ -894,7 +858,7 @@ test('marking guides: a manager writes one per question; reviewers see it; the s
   assert.deepEqual(offenders.sort(), ['lib/restore-check.js', 'lib/tprm/ai-review.js', 'lib/tprm/marking-guides.js', 'lib/tprm/questionnaire-review.js', 'routes/tprm-settings.js',
     'views/tprm_marking_guides.ejs', 'views/tprm_question_bank_question.ejs'].sort(), 'only firm pages read the guides');
   const cleared = await client.post(`/tprm/settings/marking-guides/${qid}`, { satisfactory: '', partly: '', red_flags: '' });
-  assert.match(toast(cleared), /removed/);
+  assert.match(await seen(cleared), /removed/);
 });
 
 test('lead and reminders: change the lead of one review or several, and send a questionnaire reminder by hand, once a day', async () => {
@@ -903,14 +867,14 @@ test('lead and reminders: change the lead of one review or several, and send a q
   const before = (outbox().match(/Reminder: security questionnaire/g) || []).length;
   const sent = await consultant.session.post(`${qBase(ctx)}/remind`, {});
   assert.equal(sent.status, 302);
-  assert.match(toast(sent), /Reminder sent to Priya Vendor/);
+  assert.match(await seen(sent), /Reminder sent to Priya Vendor/);
   const again = await consultant.session.post(`${qBase(ctx)}/remind`, {});
-  assert.match(toast(again), /already went today/);
+  assert.match(await seen(again), /already went today/);
   if (process.env.EMAIL_DEV_OUTBOX) assert.equal((outbox().match(/Reminder: security questionnaire/g) || []).length, before + 1, 'one email, not two');
 
   const a = await assessmentRow(ctx.a);
   const details = await consultant.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/details`, { lead_consultant_id: String(senior.id), due_date: '', client_decision_owner_id: '', row_version: String(a.row_version) });
-  assert.equal(details.status, 302, toast(details));
+  assert.equal(details.status, 302, await seen(details));
   assert.equal(Number((await assessmentRow(ctx.a)).lead_consultant_id), senior.id);
   const outsider = Number((await db.prepare(`INSERT INTO users (email,password_hash,name,user_type,firm_id,firm_role,active) VALUES ('lead-outsider@test.local','x','Outsider','firm',?, 'consultant',1)`).run(firmId)).lastInsertRowid);
   const refused = await consultant.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/details`, { lead_consultant_id: String(outsider), due_date: '', client_decision_owner_id: '', row_version: String((await assessmentRow(ctx.a)).row_version) });
@@ -918,10 +882,10 @@ test('lead and reminders: change the lead of one review or several, and send a q
   assert.ok([302, 400].includes(refused.status));
 
   const bulk = await consultant.session.post(`/tprm/clients/${ctx.ws}/third-parties/bulk-lead`, { ids: String(ctx.tp), lead: String(consultant.id), _tp_confirmed: '1' });
-  assert.match(toast(bulk), /Lead changed on 1 review/);
+  assert.match(await seen(bulk), /Lead changed on 1 review/);
   assert.equal(Number((await assessmentRow(ctx.a)).lead_consultant_id), consultant.id);
   const remind = await consultant.session.post(`/tprm/clients/${ctx.ws}/third-parties/bulk-remind`, { ids: String(ctx.tp), _tp_confirmed: '1' });
-  assert.match(toast(remind), /0 reminders sent\. Not sent: Lead Reminder Co: a reminder already went today/);
+  assert.match(await seen(remind), /0 reminders sent\. Not sent: Lead Reminder Co: a reminder already went today/);
 });
 
 const lastMail = async kind => (await mailsTo(kind)).pop();
@@ -946,9 +910,9 @@ async function replaceRecipient(ctx, domain) {
   const priya = await addPerson(ctx.ws, ctx.tp, 'Priya Vendor', ctx.email);
   const eve = await addPerson(ctx.ws, ctx.tp, 'Eve Lal', `eve@${domain}`);
   assert.equal(priya.role, 'main');
-  assert.match(toast(await consultant.session.post(`${tpBase(ctx.ws, ctx.tp)}/people/${eve.id}/main`, {})), /Eve Lal is now the main contact/);
+  assert.match(await seen(await consultant.session.post(`${tpBase(ctx.ws, ctx.tp)}/people/${eve.id}/main`, {})), /Eve Lal is now the main contact/);
   const removed = await consultant.session.post(`${tpBase(ctx.ws, ctx.tp)}/people/${priya.id}/remove`, {});
-  assert.match(toast(removed), /Priya Vendor removed\. Links sent to them no longer open, and they can no longer sign in\./);
+  assert.match(await seen(removed), /Priya Vendor removed\. Links sent to them no longer open, and they can no longer sign in\./);
   return { priya, eve };
 }
 
@@ -970,7 +934,7 @@ test('a removed contact loses their link and sign-in, the main contact gets the 
   assert.deepEqual(await activePriya(), []);
 
   const reminded = await consultant.session.post(`${qBase(ctx)}/remind`, {});
-  assert.match(toast(reminded), /Reminder sent to Eve Lal/);
+  assert.match(await seen(reminded), /Reminder sent to Eve Lal/);
   const mail = await lastMail('vendor_reminder_7');
   assert.match(JSON.stringify(mail), /eve@removedlink\.example/);
   assert.ok(!JSON.stringify(mail).includes(ctx.email), 'nothing goes to the removed contact');
@@ -1001,11 +965,12 @@ test('changing a contact\'s email closes the links sent to the old address; othe
     return consultant.session.post(`${tpBase(ctx.ws, ctx.tp)}/people/${dan.id}`, { name: 'Dan Roy', email: ctx.email, job_title: '', phone: '', row_version: String(row.row_version), ...fields });
   };
   const renamed = await editTo({ name: 'Dan K. Roy' });
-  assert.match(toast(renamed), /toast=Dan K\. Roy updated#/);
+  assert.match(await seen(renamed), /^Dan K\. Roy updated$/);
+  assert.doesNotMatch(String(renamed.location), /Roy|toast=/, 'the name stays out of the address bar');
   assert.equal((await vget(ctx.token)).status, 200, 'a name change keeps the link open');
 
   const moved = await editTo({ name: 'Eve Lal', email: 'eve@emailedit.example' });
-  assert.match(toast(moved), /Eve Lal updated\. Links sent to their old address no longer open\./);
+  assert.match(await seen(moved), /Eve Lal updated\. Links sent to their old address no longer open\./);
   assert.equal((await vget(ctx.token)).status, 404, 'the link sent to the old address no longer opens');
   assert.deepEqual((await peopleOf(ctx.ws, ctx.tp)).map(p => p.email), ['eve@emailedit.example'], 'opening it does not add the old address back');
   const codes = outboxCodes().length;
@@ -1015,7 +980,7 @@ test('changing a contact\'s email closes the links sent to the old address; othe
   assert.match(panel, /data-tprm-link-status="closed"/);
 
   const reminded = await consultant.session.post(`${qBase(ctx)}/remind`, {});
-  assert.match(toast(reminded), /Reminder sent to Eve Lal/);
+  assert.match(await seen(reminded), /Reminder sent to Eve Lal/);
   assert.match(JSON.stringify(await lastMail('vendor_reminder_7')), /eve@emailedit\.example/);
 
   const fresh = await createLink(ctx, { recipient_name: 'Dan Roy', recipient_email: ctx.email });
@@ -1073,7 +1038,7 @@ test('an exit saved through the register ends the third party\'s access', async 
   const saved = await consultant.session.post(tpBase(ctx.ws, ctx.tp), {
     name: tp.name, status: 'exited', exit_date: '2026-11-20', exit_reason: 'The contract ended.', row_version: String(tp.row_version),
   });
-  assert.equal(saved.status, 302, toast(saved));
+  assert.equal(saved.status, 302, await seen(saved));
   assert.equal((await db.prepare('SELECT status FROM tp_third_parties WHERE id=?').get(ctx.tp)).status, 'exited');
   const codes = outboxCodes().length;
   await post('/vendor/p/sign-in', [['email', 'lata@exitregister.example']]);
@@ -1131,17 +1096,14 @@ test('the portal home lists the client\'s questionnaires with plain columns and 
   assert.match(rowOf(home, ctx.a), /data-vendor-list-action="view">View</);
   assert.match(rowOf(home, later.a), /data-label="Sent to">Omar Colleague</);
 
-  const mineOnly = (await get('/vendor/p/home?mine=1', cookie)).text;
-  assert.match(mineOnly, /data-vendor-list-count>1 questionnaire</);
-  assert.ok(rowOf(mineOnly, ctx.a) && !rowOf(mineOnly, later.a), 'Sent to me keeps only what was sent to this person');
-  assert.match(mineOnly, /<input type="checkbox" name="mine" value="1" checked data-vendor-filter="mine">/);
-  assert.match(mineOnly, /<form method="GET" action="\/vendor\/p\/home" class="vq-list-bar" data-vendor-list-filters>[\s\S]*?<button class="vq-btn vq-btn--quiet vq-list-apply" type="submit" data-vendor-list-apply>Apply<\/button>/, 'a plain form with an Apply button works without JavaScript');
+  assert.doesNotMatch(home, /Sent to me|name="mine"/, 'there is no Sent to me filter');
+  const ignored = (await get('/vendor/p/home?mine=1', cookie)).text;
+  assert.match(ignored, /data-vendor-list-count>2 questionnaires</, 'an old mine=1 address still lists everything');
   const openOnly = (await get('/vendor/p/home?open=1', cookie)).text;
   assert.ok(rowOf(openOnly, later.a) && !rowOf(openOnly, ctx.a), 'Open only leaves out the closed review');
+  assert.match(openOnly, /<input type="checkbox" name="open" value="1" checked data-vendor-filter="open">/);
+  assert.match(openOnly, /<form method="GET" action="\/vendor\/p\/home" class="vq-list-bar" data-vendor-list-filters>[\s\S]*?<button class="vq-btn vq-btn--quiet vq-list-apply" type="submit" data-vendor-list-apply>Apply<\/button>/, 'a plain form with an Apply button works without JavaScript');
   assert.match(openOnly, /href="\/vendor\/p\/home\/export\?open=1" data-vendor-list-export>Export</);
-  const none = (await get('/vendor/p/home?mine=1&open=1', cookie)).text;
-  assert.match(none, /data-vendor-list-none>No questionnaires match these filters\. <a href="\/vendor\/p\/home">Clear filters<\/a>/);
-  assert.doesNotMatch(none, /data-vendor-home-list/);
 
   const exported = await get('/vendor/p/home/export?open=1', cookie);
   assert.equal(exported.status, 200);
@@ -1258,7 +1220,7 @@ test('the list names the live link sent to this person, never a revoked one, and
   const again = await createLink(ctx, {});
   assert.ok(again.token);
   const cookie = cookieOf(await post(`/vendor/q/${again.token}/home`, [['_aft', aftOf((await vget(again.token)).text)]]));
-  const home = (await get('/vendor/p/home?mine=1', cookie)).text;
+  const home = (await get('/vendor/p/home', cookie)).text;
   assert.match(rowOf(home, ctx.a), /data-label="Sent to">Priya Vendor</, 'the live link to this person');
   assert.doesNotMatch(home, /Wrong Person/, 'a revoked link is not shown');
 

@@ -78,6 +78,11 @@ test('the same share succeeds once an active coordinator can receive it, and que
   const ownerId = await addClientMember('owner@aurora.example', 'Priya Owner', 'client_owner');
   const row = await draftRequest('Shareable AI scope evidence');
 
+  for (const version of ['NaN', '', 'abc', '1.5']) {
+    const garbled = await client.post(`/workspaces/${wsId}/client-portal/requests/${row.id}/release`, { version });
+    assert.equal(garbled.status, 409, `a missing or garbled version (${JSON.stringify(version)}) asks for a reload instead of failing`);
+  }
+  assert.equal((await db.prepare('SELECT released_at FROM client_requests WHERE id=?').get(row.id)).released_at, null, 'nothing was shared');
   const release = await client.post(`/workspaces/${wsId}/client-portal/requests/${row.id}/release`, { version: String(row.version) });
   assert.equal(release.status, 302, release.text.slice(0, 300));
   assert.match(release.location, /toast=Request%20shared%20with%20the%20client%20team/);

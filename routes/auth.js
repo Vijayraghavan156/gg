@@ -1,10 +1,11 @@
 'use strict';
 
+const { withFlash, takeFlash } = require('../lib/flash');
 const crypto = require('crypto');
 const bcrypt = require('bcrypt');
 const rbac = require('../lib/rbac');
 const frameworks = require('../lib/frameworks');
-const { auditCtx, withToast, escapeHtml } = require('../lib/http-helpers');
+const { auditCtx, withToast, escapeHtml, withoutAddresses } = require('../lib/http-helpers');
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const hashToken = (raw) => crypto.createHash('sha256').update(raw).digest('hex');
@@ -198,7 +199,13 @@ function register(app, deps) {
 
   app.post('/logout', signOut);
 
-  app.get('/logout', signOut);
+  app.get('/logout', async (req, res) => {
+    const userId = req.session && req.session.userId;
+    if (!userId) return res.redirect('/login');
+    const row = await db.prepare('SELECT name FROM users WHERE id = ?').get(userId);
+    res.set('Cache-Control', 'no-store');
+    return res.render('auth/sign_out', { name: row ? row.name : null, csrfToken: res.locals.csrfToken });
+  });
 
   app.get('/register', async (req, res) => await renderPublic(req, res, 'access'));
   app.post('/register', async (req, res) => {
@@ -239,14 +246,17 @@ function register(app, deps) {
     const workspaces = await db.prepare(`SELECT id, client_name FROM workspaces WHERE firm_id = ? ORDER BY client_name`).all(req.user.firm_id);
     const manualShareLink = req.session.manualShareLink || null;
     if (manualShareLink) { delete req.session.manualShareLink; res.set('Cache-Control', 'no-store'); }
+    const flash = takeFlash(req, res);
+    if (flash) res.locals.flash = flash;
     res.render('admin_users', {
       manualShareLink,
       user: req.user, ws: null, active: 'admin-users',
       firmUsers, clientUsers, outstanding, workspaces,
-      notice: req.query.notice || null,
-      error: req.query.error || null,
+      notice: req.query.notice || (flash && flash.kind !== 'error' ? flash.message : null),
+      error: req.query.error || (flash && flash.kind === 'error' ? flash.message : null),
       errorAction: req.query.error_action || null,
-      errorEmail: req.query.error_email || null,
+      errorEmail: req.query.error_action === 'offer_reset' && req.query.error_user_id
+        ? ((firmUsers.concat(clientUsers).find(u => String(u.id) === String(req.query.error_user_id)) || {}).email || null) : null,
       errorUserId: req.query.error_user_id || null
     });
   });
@@ -273,15 +283,14 @@ function register(app, deps) {
     if (existing) {
       if (existing.active) {
         return res.redirect('/admin/users?'
-          + 'error=' + encodeURIComponent(`An active account already exists for ${email}.`)
+          + 'error=' + encodeURIComponent('An active account already exists for that email address.')
           + '&error_action=offer_reset'
-          + '&error_email=' + encodeURIComponent(email));
+          + '&error_user_id=' + existing.id);
       } else {
         return res.redirect('/admin/users?'
-          + 'error=' + encodeURIComponent(`${email} previously had an account that was deactivated.`)
+          + 'error=' + encodeURIComponent('That email address previously had an account that was deactivated.')
           + '&error_action=offer_reactivate'
-          + '&error_user_id=' + existing.id
-          + '&error_email=' + encodeURIComponent(email));
+          + '&error_user_id=' + existing.id);
       }
     }
 
@@ -331,13 +340,13 @@ function register(app, deps) {
 
     if (sendError && userType === 'firm') {
       req.session.manualShareLink = `/invite/${raw}`;
-      return res.redirect('/admin/users?error=' + encodeURIComponent(`Invitation created but email failed (${sendError}). Copy the link below and share it with them directly.`));
+      return res.redirect('/admin/users?error=' + encodeURIComponent(`Invitation created but email failed (${withoutAddresses(sendError)}). Copy the link below and share it with them directly.`));
     }
     if (sendError) {
-      return res.redirect('/admin/users?error=' + encodeURIComponent(`The invitation email did not send (${sendError}). Check the email settings under Admin, then invite them again.`));
+      return res.redirect('/admin/users?error=' + encodeURIComponent(`The invitation email did not send (${withoutAddresses(sendError)}). Check the email settings under Admin, then invite them again.`));
     }
     const replacedNote = pendingCount > 0 ? ' (replaced an earlier pending invitation)' : '';
-    res.redirect('/admin/users?notice=' + encodeURIComponent(`Invitation sent to ${email}. Link expires in 7 days.${replacedNote}`));
+    res.redirect(withFlash(req, '/admin/users', `Invitation sent${name ? ` to ${name}` : ''}. Link expires in 7 days.${replacedNote}`));
   });
 
   app.post('/admin/users/create', requireAuth, async (req, res) => {
@@ -358,7 +367,7 @@ function register(app, deps) {
                            VALUES (?, ?, ?, 'firm', ?, ?)`)
       .run(email, hash, name, req.user.firm_id, firmRole)).lastInsertRowid;
     try { await logAction(req.user.id, null, 'create_consultant', 'user', id, { email, role: firmRole }); } catch (_) {}
-    res.redirect('/admin/users?notice=' + encodeURIComponent(`Created ${email}. Share the temp password with them - they should change it on first sign-in.`));
+    res.redirect(withFlash(req, '/admin/users', `Created ${name}. Share the temp password with them - they should change it on first sign-in.`));
   });
 
   app.post('/admin/users/:id/deactivate', requireAuth, async (req, res) => {
@@ -388,7 +397,7 @@ function register(app, deps) {
 
     const target = await db.prepare(`SELECT id, email, name, active, user_type, firm_id FROM users WHERE email = ?`).get(email);
     if (!target) {
-      return res.redirect('/admin/users?notice=' + encodeURIComponent(`If an account exists for ${email}, a reset link is on its way.`));
+      return res.redirect('/admin/users?notice=' + encodeURIComponent('If an account exists for that email address, a reset link is on its way.'));
     }
     let allowed = false;
     if (target.user_type === 'firm') allowed = target.firm_id === req.user.firm_id;
@@ -420,17 +429,17 @@ function register(app, deps) {
 
     if (sendError && target.user_type === 'firm') {
       req.session.manualShareLink = `/reset/${raw}`;
-      return res.redirect('/admin/users?error=' + encodeURIComponent(`Reset token created but email failed (${sendError}). Copy the link below and share it with them directly.`));
+      return res.redirect('/admin/users?error=' + encodeURIComponent(`Reset token created but email failed (${withoutAddresses(sendError)}). Copy the link below and share it with them directly.`));
     }
     if (sendError) {
-      return res.redirect('/admin/users?error=' + encodeURIComponent(`The reset email did not send (${sendError}). Check the email settings under Admin and try again, or ask them to use Forgot password on the sign-in page.`));
+      return res.redirect('/admin/users?error=' + encodeURIComponent(`The reset email did not send (${withoutAddresses(sendError)}). Check the email settings under Admin and try again, or ask them to use Forgot password on the sign-in page.`));
     }
-    res.redirect('/admin/users?notice=' + encodeURIComponent(`Password-reset link sent to ${email}. Expires in 1 hour.`));
+    res.redirect(withFlash(req, '/admin/users', `Password-reset link sent${target.name ? ` to ${target.name}` : ''}. Expires in 1 hour.`));
   });
 
   app.post('/admin/users/:id/reactivate', requireAuth, async (req, res) => {
     if (!isFirmOwnerLocal(req.user)) return res.status(403).send('Forbidden');
-    const target = await db.prepare(`SELECT id, firm_id, user_type, email, active FROM users WHERE id = ?`).get(req.params.id);
+    const target = await db.prepare(`SELECT id, firm_id, user_type, email, name, active FROM users WHERE id = ?`).get(req.params.id);
     if (!target) return res.redirect('/admin/users');
     if (target.active) return res.redirect('/admin/users?error=' + encodeURIComponent('That account is already active.'));
     let ok = false;
@@ -441,7 +450,7 @@ function register(app, deps) {
     await db.prepare(`UPDATE users SET active = 1 WHERE id = ?`).run(target.id);
     await logAction(req.user.id, null, 'reactivate_user', 'user', target.id,
       { email: target.email, user_type: target.user_type }, auditCtx(req));
-    res.redirect('/admin/users?notice=' + encodeURIComponent(`Reactivated ${target.email}. They can now sign in with their existing password (or use Forgot password if they don't remember it).`));
+    res.redirect(withFlash(req, '/admin/users', `Reactivated ${target.name || 'the account'}. They can now sign in with their existing password (or use Forgot password if they don't remember it).`));
   });
 
   app.post('/admin/invitations/:id/revoke', requireAuth, async (req, res) => {
@@ -486,8 +495,7 @@ function register(app, deps) {
     await db.prepare(`UPDATE users SET firm_role = ? WHERE id = ?`).run(newRole, target.id);
     await logAction(req.user.id, null, 'change_firm_role', 'user', target.id,
       { old_role: target.firm_role, new_role: newRole }, auditCtx(req));
-    res.redirect('/admin/users?notice=' + encodeURIComponent(
-      `Updated ${target.email} to ${rbac.ROLE_LABELS[newRole] || newRole}.`));
+    res.redirect(withFlash(req, '/admin/users', `Updated ${target.name || 'the account'} to ${rbac.ROLE_LABELS[newRole] || newRole}.`));
   });
 
   async function lookupInvitation(rawToken) {

@@ -410,7 +410,7 @@ test('the evidence rule (on version 4): evidence_on and explain_on, PFR-02 on No
   assert.deepEqual(parsed.posted.get('PFR-02'), { response: 'no', detail: '', evidence_ref: 'Letter', evidence_date: '', confirm: false, fields: null });
   assert.deepEqual(parsed.posted.get('GOV-02'), { response: 'yes', detail: '', evidence_ref: 'Chart', evidence_date: '', confirm: false, fields: null });
   assert.deepEqual(parsed.posted.get('GOV-01'), { response: 'text', detail: 'Every year', evidence_ref: '', evidence_date: '', confirm: false, fields: null });
-  assert.throws(() => vendorAnswers.parseAnswerForm({ r: { 'PFR-02': 'yes' } }, [], ['PFR-02'], rulesOf), /Explain your answer/);
+  assert.equal(vendorAnswers.parseAnswerForm({ r: { 'PFR-02': 'yes' } }, [], ['PFR-02'], rulesOf).posted.get('PFR-02').response, 'yes', 'a missing explanation is saved as unfinished, not refused');
   assert.equal(vendorAnswers.normalisedCopy(pfr, { response: 'yes', detail: null }), null, 'a Yes without the explanation PFR-02 needs');
   assert.equal(vendorAnswers.normalisedCopy(R('AIM-08'), { response: 'yes', detail: '' }), null);
   assert.deepEqual(vendorAnswers.normalisedCopy(pfr, { response: 'no', detail: 'old note', evidence_ref: 'Letter', evidence_date: '2026-01-01' }),
@@ -461,11 +461,13 @@ test('no Partially on bank version 2, written answers as response text, in the d
   const q = await qRow(ctx.a);
   await assert.rejects(db.prepare("UPDATE tp_answers SET response='partial', detail='x' WHERE id=?").run(gov.id), /takes a written answer or Not applicable/);
   await assert.rejects(db.prepare("UPDATE tp_answers SET response='yes' WHERE id=?").run(gov.id), /takes a written answer/);
-  await assert.rejects(db.prepare("UPDATE tp_answers SET detail=NULL WHERE id=?").run(gov.id), /tp_answers_detail/);
+  await assert.rejects(db.prepare("UPDATE tp_answers SET detail=NULL, submitted_at=now() WHERE id=?").run(gov.id), /tp_answers_detail/);
   await assert.rejects(db.prepare(`INSERT INTO tp_answers (workspace_id, assessment_id, questionnaire_id, question_id, response, detail)
     VALUES (?, ?, ?, 'GOV-02', 'partial', 'x')`).run(ctx.ws, ctx.a, q.id), /no Partially/);
-  await assert.rejects(db.prepare(`INSERT INTO tp_answers (workspace_id, assessment_id, questionnaire_id, question_id, response)
-    VALUES (?, ?, ?, 'GOV-02', 'no')`).run(ctx.ws, ctx.a, q.id), /tp_answers_detail.*explanation/);
+  const bare = await db.prepare(`INSERT INTO tp_answers (workspace_id, assessment_id, questionnaire_id, question_id, response)
+    VALUES (?, ?, ?, 'GOV-02', 'no') RETURNING id`).get(ctx.ws, ctx.a, q.id);
+  assert.ok(bare.id, 'an unfinished No can be saved before submission');
+  await db.prepare('DELETE FROM tp_answers WHERE id = ?').run(bare.id);
   await assert.rejects(db.prepare(`INSERT INTO tp_answers (workspace_id, assessment_id, questionnaire_id, question_id, response, detail)
     VALUES (?, ?, ?, 'GOV-02', 'text', 'x')`).run(ctx.ws, ctx.a, q.id), /Yes, No or Not applicable/);
   assert.equal((await save(ctx.token, { 'GOV-02': { r: 'yes', d: 'left over', ref: 'Org chart' } })).status, 303);
@@ -559,12 +561,12 @@ test('leaving a section saves it first: the section list, the picker, Previous a
 test('leaving a section whose save is refused stays on it with the errors; nothing is saved', async () => {
   const ctx = await linked('Navigation Errors Co');
   const q = await qRow(ctx.a);
-  let res = await save(ctx.token, { 'ORG-02': { r: 'no' }, 'ORG-03': { t: 'Yearly' } }, { section: 2, go: q.sections[3].ids[0] });
+  let res = await save(ctx.token, { 'ORG-02': { r: 'yes', date: '2999-01-01' }, 'ORG-03': { t: 'Yearly' } }, { section: 2, go: q.sections[3].ids[0] });
   assert.equal(res.status, 400);
   assert.match(res.text, /data-vendor-view="section"/);
   assert.match(res.text, /data-vendor-section="Organisational &amp; Personnel Security"/);
-  assert.match(res.text, /data-vendor-errors[\s\S]*?ORG-02<\/a>: Explain your answer/);
-  assert.match(res.text, /id="r-ORG-02-no"[^>]*checked/, 'the refused answers are shown again');
+  assert.match(res.text, /data-vendor-errors[\s\S]*?ORG-02<\/a>: The evidence date must be a real date/);
+  assert.match(res.text, /id="r-ORG-02-yes"[^>]*checked/, 'the refused answers are shown again');
   assert.equal(await answerOf(ctx.a, 'ORG-02'), undefined);
   assert.equal(await answerOf(ctx.a, 'ORG-03'), undefined, 'all or nothing');
   res = await save(ctx.token, { 'ORG-03': { t: 'Yearly' } }, { section: 2, go: 'review', files: [{ field: 'file__ORG-03', filename: 'tool.exe', content: 'MZ' }] });
@@ -814,8 +816,9 @@ test('the vendor pages are branded: the client, a cover with the facts and a con
   const start = (await vget(ctx.token)).text;
   assert.match(start, /data-vendor-brandbar="client"[\s\S]*?data-vendor-client-name>Cover Co Client</);
   assert.match(start, /data-vendor-cover-title>Security questionnaire<\/h1>/);
-  assert.match(start, /data-vendor-reviewer>[^\n]*<\/a>, [^<]+<\/span>/, 'the firm is named on the reviewer line');
-  assert.match(start, /Sent to <span data-vendor-recipient>Asha Vendor</);
+  assert.match(start, /<footer class="vq-footer" data-vendor-footer>\s*<p class="vq-foot-contact" data-vendor-reviewer>Questions\? Write to <a href="mailto:[^"]+">[^<]+<\/a> at [^<]+\.<\/p>/, 'the reviewer and the firm are named in the footer');
+  assert.doesNotMatch(start, /Sent to <span|data-vendor-recipient/, 'the header no longer says who the link was sent to');
+  assert.match(start, /class="vq-band-meta">[\s\S]*?data-vendor-deadline>Due <strong>/, 'the header keeps the due date');
   assert.match(start, /data-vendor-questions-left="36"/, '36 questions left to answer');
   assert.match(start, /data-vendor-reviewer>[\s\S]*?href="mailto:am-consultant@test\.local"/, 'the consultant who issued the link');
   assert.equal((start.match(/am-consultant@test\.local"/g) || []).length, 1, 'the contact shown once');
@@ -850,15 +853,22 @@ test('a questionnaire on a bank without answer types keeps Partially; a reassess
   assert.match(sec.text, /name="r\[GOV-01\]" value="partial"/, 'Partially is offered');
   assert.match(sec.text, /data-kind="legacy"/);
   assert.doesNotMatch((await vget(ctx.token)).text, /data-vendor-reports/, 'no report waiver on the old bank');
-  const refused = await save(ctx.token, { 'GOV-01': { r: 'partial' } });
-  assert.match(refused.text, /Give supporting detail for &#34;Partially&#34;/);
+  const unfinished = await save(ctx.token, { 'GOV-01': { r: 'partial' } });
+  assert.equal(unfinished.status, 303, 'Partially without detail is saved as unfinished, so the supplier can move on');
+  assert.equal((await answerOf(ctx.a, 'GOV-01')).response, 'partial');
+  assert.match((await vsection(ctx, 'GOV-01')).page.text, /Still needed: an explanation of your answer\./, 'the question says what is missing');
+  const early = await submitLink(ctx.token);
+  assert.notEqual((await qRow(ctx.a)).status, 'submitted', 'Submit still waits for the detail');
+  assert.match(early.text, /data-vendor-problem="GOV-01" data-vendor-problem-kind="explain"/);
   assert.equal((await save(ctx.token, { 'GOV-01': { r: 'partial', d: 'Approved, review overdue', ref: 'ISP v3' } })).status, 303);
   assert.equal((await answerOf(ctx.a, 'GOV-01')).response, 'partial');
   const q = await qRow(ctx.a);
   await assert.rejects(db.prepare(`INSERT INTO tp_answers (workspace_id, assessment_id, questionnaire_id, question_id, response, detail)
     VALUES (?, ?, ?, 'GOV-02', 'text', 'x')`).run(ctx.ws, ctx.a, q.id), /no written answers/);
-  await assert.rejects(db.prepare(`INSERT INTO tp_answers (workspace_id, assessment_id, questionnaire_id, question_id, response)
-    VALUES (?, ?, ?, 'GOV-02', 'no')`).run(ctx.ws, ctx.a, q.id), /tp_answers_detail/);
+  const bare = await db.prepare(`INSERT INTO tp_answers (workspace_id, assessment_id, questionnaire_id, question_id, response)
+    VALUES (?, ?, ?, 'GOV-02', 'no') RETURNING id`).get(ctx.ws, ctx.a, q.id);
+  assert.ok(bare.id, 'an unfinished No can be saved before submission');
+  await db.prepare('DELETE FROM tp_answers WHERE id = ?').run(bare.id);
   const answers = {};
   for (const id of idsOf(q)) answers[id] = { r: 'yes', ref: `Doc ${id}` };
   Object.assign(answers, { 'AIS-01': { r: 'no', d: 'None' }, 'ORG-02': { r: 'partial', d: 'Most signed', ref: 'NDA log' },

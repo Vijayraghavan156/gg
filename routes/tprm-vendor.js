@@ -1,5 +1,6 @@
 'use strict';
 
+const welcomeMessage = require('../lib/tprm/welcome');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -12,7 +13,6 @@ const conditionLinks = require('../lib/tprm/condition-links');
 const messages = require('../lib/tprm/messages');
 const issues = require('../lib/tprm/issues');
 const linkAccess = require('../lib/tprm/link-access');
-const contractChecklist = require('../lib/tprm/contract-review');
 const vendorSheet = require('../lib/tprm/vendor-sheet');
 const vendorSession = require('../lib/tprm/vendor-session');
 const vendorPortal = require('../lib/tprm/vendor-portal');
@@ -191,6 +191,7 @@ function limitError(err) {
 
 const firmRoutes = [];
 const FIRM_PATH = '/tprm/clients/:wsId/third-parties/:tpId/assessments/:aid/answer-for-supplier';
+const FIRM_EXTRA_PATH = '/tprm/clients/:wsId/third-parties/:tpId/assessments/:aid/questionnaires/:qid/answer-for-supplier';
 
 function registerFirmRoutes(app, { db, requireAuth, getWorkspace, permissionsFor, listWorkspaces }) {
   const access = require('../lib/tprm/access');
@@ -200,32 +201,39 @@ function registerFirmRoutes(app, { db, requireAuth, getWorkspace, permissionsFor
     try {
       const loaded = await access.loadFirmWorkspace(lookup, req.user, req.params.wsId);
       if (!loaded || !access.can(req.user, loaded.perms, 'tp.manage')) return notFound(res);
-      const t = await questionnaires.firmEntryTarget(db, loaded.ws.id, req.params.tpId, req.params.aid);
+      if (req.params.qid && !questionnaires.questionnaireIdOf(req.params.qid)) return notFound(res);
+      const t = await questionnaires.firmEntryTarget(db, loaded.ws.id, req.params.tpId, req.params.aid, req.params.qid || null);
       if (!t) return notFound(res);
       const back = `/tprm/clients/${loaded.ws.id}/third-parties/${Number(req.params.tpId)}/assessments/${t.assessmentId}`;
+      const qs = req.params.qid ? `&q=${t.questionnaireId}` : '';
       if (['submitted', 'under_review', 'closed'].includes(t.questionnaireStatus)) {
         const message = 'The questionnaire is submitted: its answers are on the review step.';
-        if (req.method === 'GET') return res.redirect(303, `${back}?step=review&toast=${encodeURIComponent(message)}#questionnaire-answers`);
+        if (req.method === 'GET') return res.redirect(303, `${back}?step=review${qs}&toast=${encodeURIComponent(message)}#questionnaire-answers`);
         return res.status(409).render('error', { user: req.user, message });
       }
       if (!t.key) {
         const message = 'The third party has no working link, so answers cannot be entered for them. Make a link first: it need not be emailed.';
-        if (req.method === 'GET') return res.redirect(303, `${back}?step=questionnaire&toast=${encodeURIComponent(message)}&toastKind=error#questionnaire`);
+        if (req.method === 'GET') return res.redirect(303, `${back}?step=questionnaire${qs}&toast=${encodeURIComponent(message)}&toastKind=error#questionnaire`);
         return res.status(409).render('error', { user: req.user, message });
       }
       req.vkey = t.key;
       req.vtoken = null;
-      req.vbase = `${back}/answer-for-supplier`;
+      req.vbase = req.params.qid ? `${back}/questionnaires/${t.questionnaireId}/answer-for-supplier` : `${back}/answer-for-supplier`;
       req.vsession = null;
       req.vsessionLoaded = true;
       req.vperson = null;
       req.vfirm = req.user;
       req.vfirmBack = back;
+      req.vfirmQ = qs;
       return next();
     } catch (err) { return next(err); }
   };
   const firmAllowed = new Set(['get:', 'post:/save', 'post:/submit', 'get:/spreadsheet']);
-  for (const r of firmRoutes) if (firmAllowed.has(`${r.method}:${r.suffix}`)) app[r.method](`${FIRM_PATH}${r.suffix}`, requireAuth, fromFirm, r.handler);
+  for (const r of firmRoutes) {
+    if (!firmAllowed.has(`${r.method}:${r.suffix}`)) continue;
+    app[r.method](`${FIRM_PATH}${r.suffix}`, requireAuth, fromFirm, r.handler);
+    app[r.method](`${FIRM_EXTRA_PATH}${r.suffix}`, requireAuth, fromFirm, r.handler);
+  }
 }
 
 function registerRoutes(app, { db }) {
@@ -262,15 +270,12 @@ function registerRoutes(app, { db }) {
     data.sheetLimitBytes = vendorSheet.LIMITS.fileBytes;
     const aft = aftFor(req, ctx.tokenHash);
     const issueCount = await issues.vendorCount(db, ctx.workspaceId, ctx.assessmentId);
-    const contractInfo = ctx.mode === 'answering' ? await contractChecklist.vendorPage(db, { workspaceId: ctx.workspaceId, assessmentId: ctx.assessmentId,
-      thirdPartyId: ctx.thirdPartyId, assessmentClosed: false }) : null;
     const frame = await vendorPortal.frameFor(db, { firm: data.firm, session: req.vsession, person: req.vperson, workspaceId: ctx.workspaceId,
       thirdPartyId: ctx.thirdPartyId, reviewer: ctx.issuer, active: ctx.mode === 'answering' ? null : 'review',
       review: ctx.mode === 'answering' ? null : { base: req.vbase, issues: issueCount.total > 0, issuesWaiting: issueCount.waiting, group: `Questionnaire for ${ctx.clientName}` },
       linkHome: req.vsession || req.vfirm ? null : { action: `${req.vbase}/home`, aft } });
     return page(res, status, {
       frame,
-      contractInfo: contractInfo && contractInfo.total ? contractInfo : null,
       p: data,
       token: req.vtoken,
       base: req.vbase,
@@ -285,19 +290,21 @@ function registerRoutes(app, { db }) {
       postedComments: postedComments && typeof postedComments === 'object' ? postedComments : null,
       issueCount,
       canSubmit: vendorPortal.canSubmit(req.vperson, ctx.recipientEmail),
-      assigned: req.vperson ? await vendorPeople.assignments(db, ctx.workspaceId, ctx.assessmentId) : null,
+      assigned: req.vperson ? await vendorPeople.assignments(db, ctx.workspaceId, ctx.assessmentId, ctx.questionnaireId) : null,
       colleagues: req.vperson ? await vendorPeople.list(db, ctx.workspaceId, ctx.thirdPartyId) : null,
       mainContact: req.vperson && req.vperson.role !== 'main' ? (await vendorPeople.list(db, ctx.workspaceId, ctx.thirdPartyId)).find(x => x.role === 'main') || null : null,
       tpf: await datesFor(ctx.workspaceId),
       firmEntry: req.vfirm ? { name: req.vfirm.name || req.vfirm.email, back: req.vfirmBack } : null,
       reviewName: await vendorPortal.reviewName(db, ctx.workspaceId, ctx.assessmentId),
       roleLabels: vendorPeople.ROLE_LABELS,
+      welcome: shown === 'start' ? await welcomeMessage.forVendor(db, ctx.workspaceId, { client: ctx.clientName, firm: data.firm && data.firm.name }) : null,
     });
   }
 
   async function renderSubmitted(req, res, done, tpf) {
     const firm = await vendorPortal.firmBrand(db, done.firmId);
-    const shown = { clientName: done.clientName, submittedAt: done.submittedAt, issuesHref: await issuesHrefFor(req), tpf, sheetHref: `${req.vbase}/spreadsheet` };
+    const shown = { clientName: done.clientName, submittedAt: done.submittedAt, issuesHref: await issuesHrefFor(req), tpf, sheetHref: `${req.vbase}/spreadsheet`,
+      title: done.kind === 'extra' ? done.title : null };
     if (req.vsession && req.vperson) {
       const frame = await vendorPortal.frameFor(db, { firm, session: req.vsession, person: req.vperson,
         workspaceId: req.vperson.workspace_id, thirdPartyId: req.vperson.third_party_id });
@@ -346,7 +353,15 @@ function registerRoutes(app, { db }) {
         if (req.method === 'GET') return res.redirect(303, `${PORTAL}sign-in`);
         return await renderState(res, 403, 'signed_out');
       }
-      const a = await vendorPortal.assessmentFor(db, session, req.params.aid);
+      let qid = null;
+      let aid = req.params.aid;
+      if (family === 'qq') {
+        const found = await vendorPortal.questionnaireFor(db, req.params.qid);
+        if (!found) return await invalidPage(res);
+        qid = found.questionnaireId;
+        aid = found.assessmentId;
+      }
+      const a = await vendorPortal.assessmentFor(db, session, aid);
       if (!a) return await invalidPage(res);
       if (family === 'i') {
         req.vkey = null;
@@ -356,11 +371,12 @@ function registerRoutes(app, { db }) {
         req.vassessment = a;
         return next();
       }
-      const key = family === 'c' ? (await vendorPortal.conditionsKey(db, a)) || (await vendorPortal.conditionsDoneKey(db, a)) : await vendorPortal.questionnaireKey(db, a);
+      const key = family === 'c' ? (await vendorPortal.conditionsKey(db, a)) || (await vendorPortal.conditionsDoneKey(db, a))
+        : family === 'qq' ? await questionnaires.questionnaireKeyFor(db, a.workspaceId, a.assessmentId, qid) : await vendorPortal.questionnaireKey(db, a);
       if (!key) return req.method === 'GET' ? res.redirect(303, `${PORTAL}home?notice=closed`) : await invalidPage(res);
       req.vkey = key;
       req.vtoken = null;
-      req.vbase = `${PORTAL}a/${a.assessmentId}${family === 'c' ? '/c' : ''}`;
+      req.vbase = family === 'qq' ? `${PORTAL}q/${qid}` : `${PORTAL}a/${a.assessmentId}${family === 'c' ? '/c' : ''}`;
       req.vperson = a.person;
       return next();
     } catch (err) {
@@ -374,6 +390,7 @@ function registerRoutes(app, { db }) {
     if (family === 'q') firmRoutes.push({ method, suffix, handler });
     app[method](`${family === 'c' ? CONDITIONS_PREFIX : PREFIX}:token${suffix}`, fromToken(family === 'c' ? 'c' : 'q'), handler);
     app[method](`${PORTAL}a/:aid${family === 'c' ? '/c' : ''}${suffix}`, fromSession(family), handler);
+    if (family === 'q') app[method](`${PORTAL}q/:qid${suffix}`, fromSession('qq'), handler);
   }
 
   const guarded = (limit, fn) => async (req, res) => {
@@ -428,6 +445,8 @@ function registerRoutes(app, { db }) {
     if (files.length > vendorAnswers.LIMITS.filesPerRequest) {
       return `Attach at most ${vendorAnswers.LIMITS.filesPerRequest} files each time you save. Nothing was saved: choose fewer files and save again.`;
     }
+    const empty = files.filter(f => f && Number(f.size) === 0).map(f => String(f.originalname || 'A file').slice(0, 120));
+    if (empty.length) return `${empty.join(', ')} ${empty.length === 1 ? 'is' : 'are'} empty. Choose the file again.`;
     for (const file of files) {
       const result = uploadSecurity.validateUpload(file, uploadSecurity.GENERAL_UPLOAD_EXTENSIONS);
       if (!result.ok) return `${String(file.originalname || 'A file').slice(0, 120)}: ${result.message || 'the file did not pass the upload checks.'} Nothing was saved.`;
@@ -491,7 +510,7 @@ function registerRoutes(app, { db }) {
     const notice = result.ai ? `ai_${result.ai}` : 'saved';
     const rawGo = Array.isArray(req.body.go) ? String(req.body.go[0] ?? '') : String(req.body.go ?? '');
     const toQuestion = /^q:/.test(rawGo) ? goTarget(rawGo.slice(2)) : null;
-    const go = toQuestion && !['start', 'review', 'documents', 'issues', 'contract', 'home', 'pissues', 'people', 'files'].includes(toQuestion)
+    const go = toQuestion && !['start', 'review', 'documents', 'issues', 'home', 'pissues', 'people', 'files'].includes(toQuestion)
       ? toQuestion : goTarget(req.body.go === 'jump' ? req.body.jump : req.body.go);
     if (go) {
       const here = `${req.vbase}`;
@@ -499,7 +518,6 @@ function registerRoutes(app, { db }) {
       if (go === 'review') return res.redirect(303, `${here}?view=review&notice=${notice}`);
       if (go === 'documents') return res.redirect(303, `${here}?view=documents&notice=${notice}`);
       if (go === 'issues') return res.redirect(303, `${here}/issues`);
-      if (go === 'contract') return res.redirect(303, `${here}/contract`);
       const portalGo = { home: 'home', pissues: 'issues', people: 'people', files: 'files' }[go];
       if (portalGo) {
         if (req.vsession) return res.redirect(303, `${PORTAL}${portalGo}`);
@@ -613,7 +631,7 @@ function registerRoutes(app, { db }) {
     }
     if (!result) return invalidPage(res);
     if (result.problems) return renderQuestionnaire(req, res, pre.ctx, { status: 409, view: 'confirm' });
-    if (req.vfirm) return res.redirect(303, `${req.vfirmBack}?step=review&toast=${encodeURIComponent('Submitted for the third party. The answers are ready to review')}`);
+    if (req.vfirm) return res.redirect(303, `${req.vfirmBack}?step=review${req.vfirmQ || ''}&toast=${encodeURIComponent('Submitted for the third party. The answers are ready to review')}`);
     await messages.vendorSubmitted(db, result);
     return res.redirect(303, req.vbase);
   }));
@@ -669,6 +687,7 @@ function registerRoutes(app, { db }) {
       if (files.length !== 1 || files[0].fieldname !== 'sheet') return await refuse('Choose one filled-in spreadsheet to upload.');
       const file = files[0];
       if (!/\.xlsx$/i.test(String(file.originalname || ''))) return await refuse('Upload the spreadsheet as an Excel workbook (.xlsx).');
+      if (Number(file.size) === 0) return await refuse(`${String(file.originalname || 'The spreadsheet').slice(0, 120)} is empty. Choose the file again.`);
       if (file.size > vendorSheet.LIMITS.fileBytes) return await refuse(`The spreadsheet is larger than ${vendorSheet.LIMITS.fileBytes / 1048576} MB. Upload the file downloaded from this page.`);
       buffer = fs.readFileSync(file.path);
     } finally {
@@ -715,50 +734,13 @@ function registerRoutes(app, { db }) {
 
   const issueContext = req => (req.vassessment ? issues.vendorContextFor(db, req.vassessment) : issues.vendorContext(db, req.vkey));
 
-  async function renderContract(req, res, vctx, { status = 200, errors = [], notice = null, values = null } = {}) {
-    const c = await contractChecklist.vendorPage(db, vctx);
-    if (!c) return invalidPage(res);
-    const p = await issues.vendorPage(db, vctx);
-    const aft = aftFor(req, vctx.tokenHash);
-    const key = req.vkey || (req.vassessment ? await vendorPortal.questionnaireKey(db, req.vassessment) : null);
-    const qctx = key ? await vendorAnswers.linkContext(db, key) : null;
-    const qp = qctx && qctx.mode === 'answering' && qctx.assessmentId === vctx.assessmentId ? await vendorAnswers.pageData(db, qctx) : null;
-    const frame = await vendorPortal.frameFor(db, { firm: p.firm, session: req.vsession, person: req.vperson, workspaceId: vctx.workspaceId,
-      thirdPartyId: vctx.thirdPartyId, active: null, review: qp ? null : { base: req.vbase, label: 'Contract clauses' },
-      linkHome: req.vsession || req.vfirm ? null : { action: `${req.vbase}/home`, aft } });
-    return renderView(res, status, 'tprm_vendor_contract', {
-      p, c, frame, labels: contractChecklist.VENDOR_STATUS_LABELS, statuses: contractChecklist.VENDOR_STATUSES,
-      token: req.vtoken, base: req.vbase, signedIn: req.vperson || null, aft, errors, notice: c.open ? notice : null, values,
-      qp, issueCount: qp ? await issues.vendorCount(db, vctx.workspaceId, vctx.assessmentId) : null,
-      assigned: qp && req.vperson ? await vendorPeople.assignments(db, vctx.workspaceId, vctx.assessmentId) : null,
-      reviewName: await vendorPortal.reviewName(db, vctx.workspaceId, vctx.assessmentId),
-      reviewer: qctx && qctx.issuer ? qctx.issuer : null,
-      dueAt: qctx ? qctx.expiresAt : null,
-      tpf: await datesFor(vctx.workspaceId),
-    });
-  }
-
   vroute('get', 'i', '/contract', guarded(limiter, async (req, res) => {
     const vctx = await issueContext(req);
     if (!vctx) return invalidPage(res);
-    return renderContract(req, res, vctx, { notice: req.query.notice === 'saved' ? 'Saved. You can change these until you send the questionnaire.' : req.query.notice === 'same' ? 'No changes to save.' : null });
+    return res.redirect(303, req.vbase);
   }));
 
-  vroute('post', 'i', '/contract', guarded(postLimiter, async (req, res) => {
-    if (!sameOrigin(req)) return renderState(res, 403, 'forbidden');
-    const vctx = await issueContext(req);
-    if (!vctx) return invalidPage(res);
-    if (isMultipart(req) || !aftOk(req, vctx.tokenHash)) return renderState(res, 403, 'forbidden');
-    let result;
-    try {
-      result = await contractChecklist.vendorSave(db, vctx, req.body, { person: req.vperson });
-    } catch (err) {
-      if (err instanceof TprmError && (err.status === 400 || err.status === 409)) return renderContract(req, res, vctx, { status: err.status, errors: err.errors || [err.message], values: req.body.rows || null });
-      if (err instanceof TprmError && err.status === 404) return invalidPage(res);
-      throw err;
-    }
-    return res.redirect(303, `${req.vbase}/contract?notice=${result.changed ? 'saved' : 'same'}`);
-  }));
+  vroute('post', 'i', '/contract', guarded(postLimiter, async (_req, res) => invalidPage(res)));
 
   vroute('get', 'i', '/issues', guarded(limiter, async (req, res) => {
     const vctx = await issueContext(req);
@@ -942,7 +924,7 @@ function registerRoutes(app, { db }) {
     return startSession(res, { firmId: link.client.firmId, email: link.email, workspaceId: link.client.workspaceId });
   }));
 
-  const listFilters = req => ({ mine: String(req.query.mine || '') === '1', open: String(req.query.open || '') === '1' });
+  const listFilters = req => ({ open: String(req.query.open || '') === '1' });
 
   async function renderHome(req, res, session, { status = 200, notice = null, errors = [], values = null, pageKey = 'home' } = {}) {
     const h = await vendorPortal.homeData(db, session, pageKey === 'home' ? listFilters(req) : {});
@@ -1040,14 +1022,14 @@ function registerRoutes(app, { db }) {
     return 'details_saved';
   })));
 
-  app.post(`${PORTAL}a/:aid/assign`, fromSession('q'), guarded(postLimiter, async (req, res) => {
+  const assignHandler = guarded(postLimiter, async (req, res) => {
     if (!sameOrigin(req)) return renderState(res, 403, 'forbidden');
     const ctx = await vendorAnswers.linkContext(db, req.vkey);
     if (!ctx || ctx.mode !== 'answering') return invalidPage(res);
     if (isMultipart(req) || !aftOk(req, ctx.tokenHash)) return renderState(res, 403, 'forbidden');
     let result;
     try {
-      result = await vendorPeople.assignSections(db, req.vperson, ctx.assessmentId, (await vendorAnswers.sectionList(db, ctx)).map(s => s.title), req.body);
+      result = await vendorPeople.assignSections(db, req.vperson, ctx.assessmentId, (await vendorAnswers.sectionList(db, ctx)).map(s => s.title), req.body, ctx.questionnaireId);
     } catch (err) {
       if (err instanceof TprmError && [400, 403, 404].includes(err.status)) return renderQuestionnaire(req, res, ctx, { status: err.status === 404 ? 400 : err.status, errors: err.errors || [err.message], view: 'start' });
       throw err;
@@ -1060,10 +1042,12 @@ function registerRoutes(app, { db }) {
     }
     for (const { person, sections } of byPerson.values()) {
       await messages.portalEmail(db, 'vendor_sections_assigned', { workspaceId: ctx.workspaceId, to: person,
-        data: { inviterName: req.vperson.name, sections }, key: `vendor_sections:${ctx.assessmentId}:${person.id}:${sections.join('|').length}:${Date.now()}` });
+        data: { inviterName: req.vperson.name, sections }, key: `vendor_sections:${ctx.assessmentId}:${ctx.questionnaireId}:${person.id}:${sections.join('|').length}:${Date.now()}` });
     }
     return res.redirect(303, `${req.vbase}?notice=assigned#who-answers`);
-  }));
+  });
+  app.post(`${PORTAL}a/:aid/assign`, fromSession('q'), assignHandler);
+  app.post(`${PORTAL}q/:qid/assign`, fromSession('qq'), assignHandler);
 
   app.post(`${PORTAL}sign-out`, guarded(postLimiter, async (req, res) => {
     if (!sameOrigin(req)) return renderState(res, 403, 'forbidden');
@@ -1089,7 +1073,7 @@ function registerRoutes(app, { db }) {
 
 function goTarget(value) {
   const v = Array.isArray(value) ? String(value[0] ?? '') : String(value ?? '');
-  if (['start', 'review', 'documents', 'issues', 'contract', 'home', 'pissues', 'people', 'files'].includes(v)) return v;
+  if (['start', 'review', 'documents', 'issues', 'home', 'pissues', 'people', 'files'].includes(v)) return v;
   return /^[A-Z]{2,6}-[0-9]{1,4}$/.test(v) ? v : null;
 }
 

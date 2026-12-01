@@ -1,5 +1,8 @@
 'use strict';
 
+const welcomeMessage = require('../lib/tprm/welcome');
+const vendorPortal = require('../lib/tprm/vendor-portal');
+const { withFlash } = require('../lib/flash');
 const { withToast, auditCtx } = require('../lib/http-helpers');
 const access = require('../lib/tprm/access');
 const register = require('../lib/tprm/register');
@@ -8,6 +11,7 @@ const decisions = require('../lib/tprm/decisions');
 const tpImport = require('../lib/tprm/import');
 const clientSettings = require('../lib/tprm/client-settings');
 const tpSettings = require('../lib/tprm/settings');
+const clientBrand = require('../lib/tprm/client-brand');
 const placement = require('../lib/tprm/placement');
 const vendorPeople = require('../lib/tprm/vendor-people');
 const team = require('../lib/tprm/team');
@@ -20,7 +24,7 @@ function clientView(ws) {
 }
 
 function registerRoutes(app, deps) {
-  const { db, requireAuth, getWorkspace, permissionsFor, listWorkspaces, logAction, csvUpload } = deps;
+  const { db, requireAuth, getWorkspace, permissionsFor, listWorkspaces, logAction, csvUpload, logoUpload } = deps;
   const lookup = { db, getWorkspace, permissionsFor, listWorkspaces };
   const base = actor => `/tprm/clients/${actor.ws.id}`;
 
@@ -183,7 +187,7 @@ function registerRoutes(app, deps) {
       }
     }
     if (sent) await logAction(req.user.id, actor.ws.id, 'tprm_bulk_reminders_sent', 'workspace', actor.ws.id, { sent, asked: ids.length }, auditCtx(req));
-    return res.redirect(withToast(base(actor), `${sent} reminder${sent === 1 ? '' : 's'} sent` + (went.length ? `: ${went.join('; ')}` : '') + (why.length ? `. Not sent: ${why.join('; ')}` : ''), sent ? undefined : 'error'));
+    return res.redirect(withFlash(req, base(actor), `${sent} reminder${sent === 1 ? '' : 's'} sent` + (went.length ? `: ${went.join('; ')}` : '') + (why.length ? `. Not sent: ${why.join('; ')}` : ''), sent ? undefined : 'error'));
   }, { permission: 'tp.manage' }));
 
   app.post('/tprm/clients/:wsId/third-parties/bulk-lead', requireAuth, handler(async (req, res, actor) => {
@@ -256,7 +260,7 @@ function registerRoutes(app, deps) {
     const thirdParty = await register.getThirdParty(db, actor, req.params.tpId);
     try {
       const person = await vendorPeople.firmAdd(db, actor, thirdParty.id, req.body);
-      return res.redirect(withToast(peopleBack(actor, thirdParty), `${person.name} added${person.role === 'main' ? ' as the main contact' : ''}`));
+      return res.redirect(withFlash(req, peopleBack(actor, thirdParty), `${person.name} added${person.role === 'main' ? ' as the main contact' : ''}`));
     } catch (err) {
       if (err instanceof TprmError && (err.status === 400 || err.status === 409)) {
         return renderThirdParty(req, res, actor, thirdParty, { tab: 'people', peoplePanel: { errors: err.errors || [err.message], values: req.body } }, 400);
@@ -269,7 +273,7 @@ function registerRoutes(app, deps) {
     const thirdParty = await register.getThirdParty(db, actor, req.params.tpId);
     try {
       const person = await vendorPeople.firmUpdate(db, actor, thirdParty.id, req.params.pid, req.body);
-      return res.redirect(withToast(peopleBack(actor, thirdParty), `${person.name} updated${person.emailChanged ? '. Links sent to their old address no longer open.' : ''}`));
+      return res.redirect(withFlash(req, peopleBack(actor, thirdParty), `${person.name} updated${person.emailChanged ? '. Links sent to their old address no longer open.' : ''}`));
     } catch (err) {
       if (err instanceof TprmError && err.status === 400) {
         return renderThirdParty(req, res, actor, thirdParty, { tab: 'people', peoplePanel: { editErrors: { [String(req.params.pid)]: { errors: err.errors || [err.message], values: req.body } } } }, 400);
@@ -284,7 +288,7 @@ function registerRoutes(app, deps) {
       const thirdParty = await register.getThirdParty(db, actor, req.params.tpId);
       try {
         const person = await vendorPeople[fn](db, actor, thirdParty.id, req.params.pid);
-        return res.redirect(withToast(peopleBack(actor, thirdParty), done(person)));
+        return res.redirect(withFlash(req, peopleBack(actor, thirdParty), done(person)));
       } catch (err) {
         if (err instanceof TprmError && (err.status === 409 || err.status === 404)) return res.redirect(withToast(peopleBack(actor, thirdParty), err.message, 'error'));
         throw err;
@@ -341,8 +345,18 @@ function registerRoutes(app, deps) {
     return res.redirect(withToast(`${base(actor)}/third-parties/${thirdParty.id}#services`, 'Service removed'));
   }, { permission: 'tp.manage' }));
 
-  async function renderSettings(req, res, actor, { values = null, errors = [], status = 200 } = {}) {
+  async function logoView(actor) {
+    const current = await clientBrand.currentLogo(db, actor.ws.id);
+    if (!current) return null;
+    const tone = require('../lib/tprm/logo-tone').toneOn(current.bytes, current.mime, '#ffffff');
+    return { source: current.source, name: current.name, size: current.size, uri: current.uri, updatedAt: current.updatedAt, updatedBy: current.updatedBy,
+      hardOnWhite: tone.verdict === 'poor' };
+  }
+
+  async function renderSettings(req, res, actor, { values = null, errors = [], status = 200, logoErrors = [], welcomeInput = null, welcomeErrors = [] } = {}) {
     const settings = await clientSettings.get(db, actor.ws.id);
+    const welcome = await welcomeMessage.forClient(db, actor.ws);
+    const welcomeValues = { client: actor.ws.brand_display_name || actor.ws.client_name, firm: (await vendorPortal.firmBrand(db, actor.ws.firm_id)).name };
     const labels = values
       ? (Array.isArray(values.label) ? values.label : [values.label || '']).map((label, i) => ({
         label, tier: (Array.isArray(values.tier) ? values.tier : [values.tier || ''])[i] || '' }))
@@ -354,8 +368,67 @@ function registerRoutes(app, deps) {
       defaults: (await clientSettings.intervals(db, actor.ws, settings)).firm,
       thirdPartyCount: await tpSettings.thirdPartyCount(db, actor.ws.id),
       hasIsoProgramme: await tpSettings.hasIsoProgramme(db, actor.ws.id),
+      clientLogo: await logoView(actor),
+      clientName: actor.ws.brand_display_name || actor.ws.client_name,
+      logoErrors,
+      welcome,
+      welcomeMax: welcomeMessage.MAX,
+      welcomeValues,
+      welcomeMode: welcomeInput ? (welcomeInput.welcome_mode === 'own' ? 'own' : 'default') : (welcome.own.text ? 'own' : 'default'),
+      welcomeText: welcomeInput ? String(welcomeInput.supplier_welcome || '') : (welcome.own.text || ''),
+      welcomeErrors,
+      welcomePreview: welcomeMessage.render(welcome.text, welcomeValues),
+      firmWelcomePreview: welcomeMessage.render(welcome.firm.text, welcomeValues),
     }, status);
   }
+
+  const clientLogoField = logoUpload ? logoUpload.single('logo') : (req, res, next) => next();
+  function acceptClientLogo(req, res, next) {
+    clientLogoField(req, res, err => {
+      if (!err) return next();
+      if (typeof err.code === 'string' && err.code.startsWith('LIMIT_')) {
+        req.logoUploadError = err.code === 'LIMIT_FILE_SIZE' ? 'The logo must be 1 MB or smaller.' : 'The upload could not be read. Choose the file again.';
+        return next();
+      }
+      return next(err);
+    });
+  }
+
+  app.post('/tprm/clients/:wsId/settings/logo', requireAuth, acceptClientLogo, handler(async (req, res, actor) => {
+    if (req.logoUploadError) return renderSettings(req, res, actor, { status: 400, logoErrors: [req.logoUploadError] });
+    const remove = ['1', 'on', 'true'].includes(String((req.body && req.body.remove_logo) || '').toLowerCase());
+    let result;
+    try {
+      result = await clientBrand.saveLogo(db, { workspaceId: actor.ws.id, userId: req.user.id, file: req.file || null, remove: !req.file && remove });
+    } catch (err) {
+      if (err instanceof TprmError && err.status === 400) return renderSettings(req, res, actor, { status: 400, logoErrors: err.errors || [err.message] });
+      throw err;
+    }
+    if (result.changed) {
+      await logAction(req.user.id, actor.ws.id, 'tprm_client_logo_changed', 'workspace', actor.ws.id,
+        { action: result.action, name: result.name || null, sha256: result.sha256 || null, before_sha256: result.before || null }, auditCtx(req));
+    }
+    const message = !result.changed ? 'No changes to the logo' : result.action === 'removed' ? 'Logo removed' : 'Logo saved';
+    return res.redirect(withToast(`${base(actor)}/settings`, message));
+  }, { permission: 'tp.settings' }));
+
+  app.post('/tprm/clients/:wsId/settings/welcome', requireAuth, handler(async (req, res, actor) => {
+    let result;
+    try {
+      result = await welcomeMessage.saveClient(db, actor, req.body || {});
+    } catch (err) {
+      if (err instanceof TprmError && (err.status === 400 || err.status === 409)) {
+        return renderSettings(req, res, actor, { status: err.status, welcomeInput: req.body || {}, welcomeErrors: err.errors || [err.message] });
+      }
+      throw err;
+    }
+    if (result.changed) {
+      await logAction(req.user.id, actor.ws.id, 'tprm_client_welcome_changed', 'workspace', actor.ws.id,
+        { action: result.text ? (result.before ? 'changed' : 'own_message') : 'firm_default', length: result.text ? result.text.length : 0 }, auditCtx(req));
+    }
+    const message = !result.changed ? 'No changes to the welcome message' : result.text ? 'Welcome message saved for this client' : 'This client now uses the firm\'s welcome message';
+    return res.redirect(withToast(`${base(actor)}/settings#welcome`, message));
+  }, { permission: 'tp.settings' }));
 
   app.get('/tprm/clients/:wsId/settings', requireAuth, handler(async (req, res, actor) =>
     renderSettings(req, res, actor), { permission: 'tp.settings' }));

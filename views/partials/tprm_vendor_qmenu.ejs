@@ -5,7 +5,6 @@
    const onSection = !!locals.formId;
    const FORM_ID = locals.formId;
    const section = locals.section || null;
-   const contractInfo = locals.contractInfo || null;
    const issueCount = locals.issueCount || null;
    const signedIn = locals.signedIn || null;
    const navOpen = (kind, cls, go, href, cur, extra) => onSection
@@ -20,7 +19,6 @@
      sectionNav += '<p class="vq-menu-group">Before you start</p><div class="vq-menu-sub">';
      sectionNav += navOpen('start', 'vq-menu-item' + (view === 'start' ? ' is-current' : ''), 'start', base, view === 'start', ' data-vq-mark="page"') + '<span>Overview</span>' + navClose;
      sectionNav += navOpen('documents', 'vq-menu-item' + (view === 'documents' ? ' is-current' : ''), 'documents', base + '?view=documents', view === 'documents', mark(p.shelf.length > 0, false)) + '<span>Your documents</span><span class="vq-menu-state">' + p.shelf.length + ' added</span>' + navClose;
-     if (contractInfo) sectionNav += navOpen('contract', 'vq-menu-item' + (view === 'contract' ? ' is-current' : ''), 'contract', base + '/contract', view === 'contract', mark(contractInfo.total && contractInfo.answered >= contractInfo.total, contractInfo.answered > 0)) + '<span>Contract clauses</span>' + (contractInfo.answered >= contractInfo.total ? '<span class="vq-menu-state"><span class="sr-only">All marked</span></span>' : frac(contractInfo.answered, contractInfo.total, 'marked')) + navClose;
      sectionNav += '</div><p class="vq-menu-group">Questions</p><div class="vq-menu-sub">';
      p.sections.forEach(s => {
        const cur = view === 'section' && section && section.index === s.index;

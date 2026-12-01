@@ -1,0 +1,117 @@
+<%
+  const qlBase = '/tprm/clients/' + tpClient.id + '/third-parties/' + thirdParty.id + '/assessments/' + assessment.id;
+  const qlCsrf = typeof csrfToken !== 'undefined' ? csrfToken : '';
+  const qlDay = d => tpf.day(d) || '-';
+  const qlActionBase = it => it.extra ? qlBase + '/questionnaires/' + it.id : qlBase + '/questionnaire';
+  const qlOpen = it => it.extra ? qlBase + '?step=questionnaire&q=' + it.id + '#questionnaire' : qlBase + '?step=questionnaire#questionnaire';
+  const qlReview = it => qlBase + '?step=review' + (it.extra ? '&q=' + it.id : '') + '#questionnaire-answers';
+  const qlNew = typeof newLink !== 'undefined' && newLink && newLink.added ? newLink : null;
+%>
+<div class="panel" id="questionnaire-list" data-tprm-questionnaire-list>
+  <div class="panel-head"><h2>Questionnaires on this assessment</h2><span class="meta"><%= ql.items.length %></span></div>
+
+  <% if (qlNew) { %>
+    <div class="callout tprm-inset" role="status" data-tprm-new-link data-tprm-new-links-added>
+      <div class="callout-title"><%= qlNew.also && qlNew.also.length ? 'Copy these links now: they are shown only once' : 'Copy this link now: it is shown only once' %></div>
+      <div class="meta tpu-mb-8">For <%= qlNew.recipientName %> (<%= qlNew.recipientEmail %>). They are not stored anywhere: if one is lost, issue a new link.</div>
+      <% [{ url: qlNew.url, title: qlNew.title, expiresAt: qlNew.expiresAt }].concat(qlNew.also || []).forEach(l => { %>
+        <div class="tprm-sub" data-tprm-new-link-title><%= l.title %> <span class="meta text-xs">valid until <%= qlDay(l.expiresAt) %></span></div>
+        <div class="tprm-copy-row tpu-mb-8">
+          <input class="input mono" type="text" readonly value="<%= l.url %>" data-tprm-link-url aria-label="Link for <%= l.title %>" onclick="this.select();">
+        </div>
+      <% }) %>
+      <% if (qlNew.emailed) { %>
+        <div class="meta text-xs tpu-mt-8" data-tprm-link-emailed><%= qlNew.emailed.ok ? 'Emailed to ' + qlNew.recipientEmail + ' in one email.' : 'The email could not be sent (' + qlNew.emailed.error + '). Copy the links and send them yourself.' %></div>
+      <% } %>
+    </div>
+  <% } %>
+
+  <% if (!ql.items.length) { %>
+    <div class="panel-pad meta" data-tprm-questionnaire-list-empty>No questionnaire has been prepared or sent yet.</div>
+  <% } else { %>
+    <div class="table-scroll"><table class="t" data-tprm-questionnaire-rows>
+      <thead><tr><th scope="col">Questionnaire</th><th scope="col">Status</th><th scope="col">Answered</th><th scope="col">Link</th><th scope="col" class="tprm-right">Actions</th></tr></thead>
+      <tbody>
+      <% ql.items.forEach(it => { %>
+        <tr data-tprm-questionnaire-row="<%= it.id %>" data-tprm-questionnaire-kind="<%= it.kind %>" data-tprm-questionnaire-row-status="<%= it.status %>">
+          <td><a class="tprm-link" href="<%= qlOpen(it) %>" data-tprm-questionnaire-open="<%= it.id %>"><%= it.title %></a>
+            <div class="meta text-xs"><%= it.extra ? 'Added questionnaire, ' : 'Main questionnaire, ' %><%= it.questionCount %> question<%= it.questionCount === 1 ? '' : 's' %></div></td>
+          <td class="tprm-nowrap"><%= it.notReturned ? 'Not returned' : it.statusLabel %></td>
+          <td class="tprm-nowrap" data-tprm-questionnaire-progress><%= it.progress ? it.progress.answered + ' of ' + it.progress.total : '-' %></td>
+          <td><% if (it.lastLink) { %><%= it.lastLink.recipient_name %><div class="meta text-xs"><%= it.activeLink ? 'Valid until ' + qlDay(it.activeLink.expires_at) : it.lastLinkLabel %></div><% } else { %><span class="meta">No link yet</span><% } %></td>
+          <td class="tprm-right">
+            <div class="tprm-row-actions">
+              <% if (['submitted', 'under_review', 'closed'].includes(it.status) && !it.notReturned) { %><a class="btn btn-secondary btn-xs" href="<%= qlReview(it) %>" data-tprm-questionnaire-review="<%= it.id %>">Review answers</a><% } %>
+              <% if (it.canRevoke && it.remindTo) { %>
+                <form method="POST" action="<%= qlActionBase(it) %>/remind" class="tpu-inline" data-tprm-questionnaire-remind="<%= it.id %>">
+                  <input type="hidden" name="_csrf" value="<%= qlCsrf %>">
+                  <button class="btn btn-secondary btn-xs" type="submit">Remind</button>
+                </form>
+              <% } %>
+              <% if (it.canEnter) { %><a class="btn btn-secondary btn-xs" href="<%= qlActionBase(it).replace(/\/questionnaire$/, '') %>/answer-for-supplier" data-tprm-questionnaire-enter="<%= it.id %>">Answer for the supplier</a><% } %>
+              <% if (it.canRevoke && it.activeLink) { %>
+                <details class="tpu-inline" data-tprm-questionnaire-revoke="<%= it.id %>">
+                  <summary class="btn btn-secondary btn-xs">Revoke</summary>
+                  <form method="POST" action="<%= qlActionBase(it) %>/links/<%= it.activeLink.id %>/revoke" class="tprm-form-stack tprm-mt">
+                    <input type="hidden" name="_csrf" value="<%= qlCsrf %>"><%- include('partials/tprm_confirm_fields', { title: 'Revoke this link?', body: 'The third party can no longer open this questionnaire with it. Answers already saved are kept.', action: 'Revoke link' }) %>
+                    <input type="hidden" name="row_version" value="<%= it.activeLink.row_version %>">
+                    <input class="input" name="reason" placeholder="Reason (optional)" aria-label="Reason for revoking" maxlength="<%= ql.limits.reason %>">
+                    <button class="btn btn-secondary btn-xs" type="submit">Revoke link</button>
+                  </form>
+                </details>
+              <% } %>
+              <% if (it.canLink && !it.activeLink && it.lastLink) { %>
+                <form method="POST" action="<%= qlActionBase(it) %>/links" class="tpu-inline" data-tprm-questionnaire-reopen="<%= it.id %>">
+                  <input type="hidden" name="_csrf" value="<%= qlCsrf %>">
+                  <input type="hidden" name="row_version" value="<%= it.rowVersion %>">
+                  <input type="hidden" name="recipient_name" value="<%= it.lastLink.recipient_name %>">
+                  <input type="hidden" name="recipient_email" value="<%= it.lastLink.recipient_email %>">
+                  <input type="hidden" name="expires_in_days" value="<%= ql.defaultExpiryDays %>">
+                  <input type="hidden" name="send_email" value="1">
+                  <button class="btn btn-secondary btn-xs" type="submit">Reopen</button>
+                </form>
+              <% } %>
+              <% if (it.canCloseNotReturned) { %>
+                <details class="tpu-inline" data-tprm-questionnaire-cancel="<%= it.id %>">
+                  <summary class="btn btn-secondary btn-xs">Cancel</summary>
+                  <form method="POST" action="<%= qlActionBase(it) %>/not-returned" class="tprm-form-stack tprm-mt">
+                    <input type="hidden" name="_csrf" value="<%= qlCsrf %>"><%- include('partials/tprm_confirm_fields', { title: 'Cancel this questionnaire?', body: 'The link stops working and it is closed as not returned. The reason is kept with the assessment.', action: 'Cancel questionnaire' }) %>
+                    <input type="hidden" name="row_version" value="<%= it.rowVersion %>">
+                    <input class="input" name="reason" placeholder="Reason" aria-label="Why the questionnaire is cancelled" maxlength="<%= ql.limits.reason %>" required>
+                    <button class="btn btn-secondary btn-xs" type="submit">Cancel questionnaire</button>
+                  </form>
+                </details>
+              <% } %>
+            </div>
+          </td>
+        </tr>
+      <% }) %>
+      </tbody>
+    </table></div>
+  <% } %>
+
+  <% if (ql.canAdd && ql.templates.length) { %>
+    <form method="POST" action="<%= qlBase %>/questionnaires" class="panel-pad tprm-divide tprm-form-stack" data-tprm-add-questionnaires-form>
+      <input type="hidden" name="_csrf" value="<%= qlCsrf %>">
+      <div class="tprm-sub">Add questionnaires</div>
+      <div class="meta text-xs">Each one you tick is sent as its own questionnaire, with its own link, due date and Submit. It can be sent at any time, also after the recommendation; its answers do not change the recommendation or the client's decision.</div>
+      <fieldset class="tprm-fieldset" data-tprm-add-templates>
+        <legend>Your questionnaires</legend>
+        <% ql.templates.forEach(t => { %>
+          <label class="tprm-check"><input type="checkbox" name="template_ids" value="<%= t.id %>"> <span><%= t.name %> <span class="meta text-xs">version <%= t.version %>, <%= t.questionCount %> question<%= t.questionCount === 1 ? '' : 's' %></span></span></label>
+        <% }) %>
+      </fieldset>
+      <div class="tprm-form-grid">
+        <div><label class="label" for="add-q-name">Recipient at the third party</label><input class="input" id="add-q-name" name="recipient_name" maxlength="<%= ql.limits.name %>" value="<%= ql.recipient ? ql.recipient.name : '' %>" required></div>
+        <div><label class="label" for="add-q-email">Their email</label><input class="input" id="add-q-email" type="email" name="recipient_email" maxlength="<%= ql.limits.email %>" value="<%= ql.recipient ? ql.recipient.email : '' %>" required></div>
+        <div><label class="label" for="add-q-days">Valid for (days)</label><input class="input" id="add-q-days" type="number" name="expires_in_days" min="<%= ql.limits.expiryDaysMin %>" max="<%= ql.limits.expiryDaysMax %>" value="<%= ql.defaultExpiryDays %>" required></div>
+        <div><label class="tprm-check"><input type="checkbox" name="send_email" value="1" checked> <span>Email the links to them, in one email</span></label></div>
+      </div>
+      <div class="tprm-actions"><button class="btn btn-primary" type="submit" data-tprm-add-questionnaires>Send</button></div>
+    </form>
+  <% } else if (ql.canAdd && ql.allTemplatesUsed) { %>
+    <div class="panel-pad meta text-xs tprm-divide" data-tprm-add-questionnaires-all-used>Each of your questionnaires is already on this assessment. To send one again, cancel it first.</div>
+  <% } else if (ql.canAdd) { %>
+    <div class="panel-pad meta text-xs tprm-divide" data-tprm-add-questionnaires-none>To send more questionnaires, publish one of yours first in the questionnaire settings.</div>
+  <% } %>
+</div>

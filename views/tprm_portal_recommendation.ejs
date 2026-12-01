@@ -52,7 +52,7 @@
     <% } else { %>
       <ol class="tprm-brief-list">
         <% p.findings.forEach(f => { %>
-          <li data-tprm-portal-finding="<%= f.id %>"><p><span class="tpa-strong"><%= f.title %></span> <span class="tpa-meta-inline"><%= fd.SEVERITY_LABELS[f.severity] %><% if (f.control_ref) { %> · <%= f.control_ref %><% } %> · <%= fd.STATUS_LABELS[f.status] %></span></p>
+          <li data-tprm-portal-finding="<%= f.id %>"><p><span class="tpa-strong"><%= f.title %></span> <span class="tpa-meta-inline"><%= fd.SEVERITY_LABELS[f.severity] %><% if (f.control_ref) { %> · <%= f.control_ref %><% } %> · <%= fd.STATUS_LABELS[f.status] %><% if (f.after_recommendation_id) { %> · <span data-tprm-portal-finding-after>Found after the recommendation</span><% } %></span></p>
             <% if (f.description) { %><p class="tpa-pre"><%= f.description %></p><% } %>
             <% if (f.impact) { %><p class="tpa-pre"><span class="tpa-strong">Why it matters:</span> <%= f.impact %></p><% } %></li>
         <% }) %>
@@ -114,6 +114,8 @@
       <% if (d.diverges && d.accepts_risk) { %><div class="tpu-mt-6" data-tprm-portal-risk-accepted><%- include('partials/tprm_status', { text: 'Less cautious than the recommendation. Risk accepted until ' + day(d.risk_acceptance_until) + '.', tone: 'attention' }) %></div>
       <% } else if (d.diverges) { %><div class="tpu-mt-6" data-tprm-portal-stricter><%- include('partials/tprm_status', { text: 'Stricter than the recommendation (' + r.outcome_label + ').', tone: 'quiet' }) %></div><% } %>
       <% if (d.rationale) { %><div class="tpu-pre tpu-mt-6"><%= d.rationale %></div><% } %>
+      <% if (d.replaced_by_version) { %><div class="meta tpu-mt-6" data-tprm-portal-decision-replaced>Replaced by the decision on version <%= d.replaced_by_version %></div>
+      <% } else if (p.revisingDecided) { %><div class="meta tpu-mt-6" data-tprm-portal-revising-decided>Your consultants are revising this recommendation after your decision. Your decision stands until you decide on the revised version.</div><% } %>
     </div>
   <% } else if (p.canDecide) { %>
     <form method="POST" action="<%= base %>/recommendations/<%= r.id %>/decision" class="panel-pad tpu-form" data-tprm-decision-form data-recommended="<%= r.outcome %>" data-more="<%= D.MORE_INFORMATION %>">
@@ -195,7 +197,7 @@
   <% p.otherVersions.forEach(x => { const d = p.decisions.find(y => Number(y.recommendation_id) === Number(x.id)); %>
     <div class="panel-pad tpu-rule-top">
       <a href="<%= base %>/recommendations/<%= x.id %>">Version <%= x.version %></a> · <%= p.labels[x.outcome] %>
-      <span class="meta text-xs">issued <%= day(x.issued_at) %><%= d ? ' · your decision: ' + p.labels[d.outcome] : '' %></span>
+      <span class="meta text-xs">issued <%= day(x.issued_at) %><%= d ? ' · your decision: ' + p.labels[d.outcome] : '' %><%= d && d.replaced_by_version ? ' (replaced by the decision on version ' + d.replaced_by_version + ')' : '' %></span>
     </div>
   <% }) %>
 </div>

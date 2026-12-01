@@ -415,8 +415,8 @@ test('the third party\'s questionnaire page never shows the checklist; only the 
   assert.equal(vendorPage.status, 200);
   assert.doesNotMatch(vendorPage.text, new RegExp(`${SECRET}|Contract checklist|data-tprm-contract`));
   const vendorChecklist = await anon.get(`/vendor/q/${token}/contract`);
-  assert.equal(vendorChecklist.status, 200, 'the third party marks the clauses on its own page');
-  assert.doesNotMatch(vendorChecklist.text, new RegExp(SECRET), 'the reviewer\'s comment never reaches the third party');
+  assert.equal(vendorChecklist.status, 303, 'the supplier has no contract clauses page: it goes back to the questionnaire');
+  assert.equal(vendorChecklist.location, `/vendor/q/${token}`);
 
   const offenders = [];
   const walk = dir => {

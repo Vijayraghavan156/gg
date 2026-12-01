@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const bcrypt = require('bcrypt');
-const { bootClient, makeClient } = require('./helpers');
+const { bootClient, makeClient, flashOf } = require('./helpers');
 
 const PASSWORD = 'client-team-tests-password-1234';
 const LINK = /\/invite\/[0-9a-f]{64}/;
@@ -77,7 +77,7 @@ const tpAccount = ws => `/workspaces/${ws}/client-portal/third-party-risk/accoun
 const isoAccount = ws => `/workspaces/${ws}/client-portal/account`;
 const inviteRow = async email => db.prepare(`SELECT * FROM user_invitations WHERE email=? ORDER BY id DESC LIMIT 1`).get(email);
 const memberRole = async (ws, userId) => ((await db.prepare('SELECT role FROM workspace_members WHERE workspace_id=? AND user_id=?').get(ws, userId)) || {}).role || null;
-const said = res => decodeURIComponent(String(res.location || '').replace(/\+/g, ' '));
+const said = async (session, res) => flashOf(session, res);
 
 test.before(async () => {
   env = await bootClient();
@@ -159,8 +159,9 @@ test('an invitation is emailed, never shown, and accepting it joins the client w
   const sent = [];
   const res = await withProvider(200, sent, () => s.post(`${isoAccount(A.id)}/team/invite`, { email: 'New.Colleague@test.local', name: 'New Colleague', role: 'isms_manager' }));
   assert.equal(res.status, 302);
-  assert.doesNotMatch(said(res), LINK);
-  assert.match(said(res), /Invitation sent to new\.colleague@test\.local/);
+  assert.doesNotMatch(await said(s, res), LINK);
+  assert.match(await said(s, res), /Invitation sent to New Colleague\./);
+  assert.doesNotMatch(String(res.location), /@|%40/, 'no email address travels in the redirect');
   const row = await inviteRow('new.colleague@test.local');
   assert.equal(Number(row.workspace_id), A.id);
   assert.equal(Number(row.firm_id), firmId);
@@ -190,14 +191,14 @@ test('the owner cannot invite another sponsor, a bad address, or someone already
   await withProvider(200, [], async () => {
     const owner = await s.post(`${tpAccount(A.id)}/team/invite`, { email: 'would-be-owner@test.local', role: 'client_owner' });
     assert.equal(owner.status, 302);
-    assert.match(said(owner), /Choose Contributor or Client coordinator/);
+    assert.match(await said(s, owner), /Choose Contributor or Client coordinator/);
     const bad = await s.post(`${tpAccount(A.id)}/team/invite`, { email: 'not-an-email', role: 'contributor' });
-    assert.match(said(bad), /valid email/);
+    assert.match(await said(s, bad), /valid email/);
     const dup = await s.post(`${tpAccount(A.id)}/team/invite`, { email: A.contributor.email, role: 'contributor' });
-    assert.match(said(dup), /already on your team/);
+    assert.match(await said(s, dup), /already on your team/);
     const elsewhere = await s.post(`${tpAccount(A.id)}/team/invite`, { email: B.contributor.email, role: 'contributor' });
-    assert.match(said(elsewhere), /already has an account/);
-    assert.doesNotMatch(said(elsewhere), /Team Client B/);
+    assert.match(await said(s, elsewhere), /already has an account/);
+    assert.doesNotMatch(await said(s, elsewhere), /Team Client B/);
   });
   assert.equal(await inviteRow('would-be-owner@test.local'), undefined);
   assert.equal(await inviteRow(A.contributor.email), undefined);
@@ -208,10 +209,11 @@ test('a failed invitation email says it did not send, shows no link, and Resend 
   const failed = [];
   const res = await withProvider(500, failed, () => s.post(`${tpAccount(A.id)}/team/invite`, { email: 'bounce@test.local', role: 'contributor' }));
   assert.equal(res.status, 302);
-  assert.doesNotMatch(said(res), LINK);
-  assert.match(said(res), /did not send\. Try again/);
+  assert.doesNotMatch(await said(s, res), LINK);
+  assert.match(await said(s, res), /did not send\. Try again/);
+  assert.doesNotMatch(String(res.location), /@|%40|bounce/, 'nothing personal in the address bar');
   const page = await s.get(res.location);
-  assert.match(page.text, /did not send/);
+  assert.doesNotMatch(page.text, /data-tprm-cv-notice/, 'the message shows once');
   assert.doesNotMatch(page.text, LINK);
   assert.doesNotMatch(page.text, /Single-use link to share/);
   const first = await inviteRow('bounce@test.local');
@@ -222,8 +224,8 @@ test('a failed invitation email says it did not send, shows no link, and Resend 
   const sent = [];
   const again = await withProvider(200, sent, () => s.post(`${tpAccount(A.id)}/team/invites/${first.id}/resend`, {}));
   assert.equal(again.status, 302);
-  assert.match(said(again), /sent again/);
-  assert.doesNotMatch(said(again), LINK);
+  assert.match(await said(s, again), /sent again/);
+  assert.doesNotMatch(await said(s, again), LINK);
   const newToken = (sent[0].html.match(/\/invite\/([0-9a-f]{64})/) || [])[1];
   assert.notEqual(newToken, oldToken);
   const guest = makeClient(env.app);
@@ -235,7 +237,7 @@ test('a failed invitation email says it did not send, shows no link, and Resend 
   const current = await inviteRow('bounce@test.local');
   const revoke = await s.post(`${tpAccount(A.id)}/team/invites/${current.id}/revoke`, { _tp_confirmed: '1' });
   assert.equal(revoke.status, 302);
-  assert.match(said(revoke), /withdrawn/);
+  assert.match(await said(s, revoke), /withdrawn/);
   assert.equal((await guest.get(`/invite/${newToken}`)).status, 400, 'a withdrawn link stops working');
 });
 
@@ -245,12 +247,12 @@ test('the owner removes a colleague but never a consultant, themselves, or the l
   const removeAt = (base, id) => s.post(`${base}/team/members/${id}/remove`, { _tp_confirmed: '1' });
   const ok = await removeAt(tpAccount(A.id), extra.id);
   assert.equal(ok.status, 302);
-  assert.match(said(ok), /no longer has access/);
+  assert.match(await said(s, ok), /no longer has access/);
   assert.equal(await memberRole(A.id, extra.id), null);
   assert.equal((await removeAt(isoAccount(A.id), consultant.id)).status, 404);
   assert.equal(await memberRole(A.id, consultant.id), 'consultant');
   const self = await removeAt(isoAccount(A.id), A.owner.id);
-  assert.match(said(self), /cannot remove yourself/);
+  assert.match(await said(s, self), /cannot remove yourself/);
   assert.equal(await memberRole(A.id, A.owner.id), 'client_owner');
 
   const team = require('../lib/client-team');
@@ -293,10 +295,10 @@ test('a sponsor invitation sent by the consultants cannot be resent, withdrawn o
   const sent = [];
   await withProvider(200, sent, async () => {
     for (const base of [tpAccount(A.id), isoAccount(A.id)]) {
-      assert.match(said(await s.post(`${base}/team/invites/${sponsor}/resend`, {})), /Your consultants sent this invitation/);
-      assert.match(said(await s.post(`${base}/team/invites/${alias}/revoke`, { _tp_confirmed: '1' })), /Your consultants sent this invitation/);
+      assert.match(await said(s, await s.post(`${base}/team/invites/${sponsor}/resend`, {})), /Your consultants sent this invitation/);
+      assert.match(await said(s, await s.post(`${base}/team/invites/${alias}/revoke`, { _tp_confirmed: '1' })), /Your consultants sent this invitation/);
       const replaced = await s.post(`${base}/team/invite`, { email: 'CISO@test.local', role: 'contributor' });
-      assert.match(said(replaced), /Your consultants have already invited ciso@test\.local as Client sponsor/);
+      assert.match(await said(s, replaced), /Your consultants have already invited that person as Client sponsor/);
     }
   });
   assert.equal(sent.length, 0, 'no email goes out');
@@ -331,12 +333,12 @@ test('a sponsor can send a limited number of invitations a day, and the limit li
   const sent = [];
   await withProvider(200, sent, async () => {
     const last = await s.post(`${tpAccount(C.id)}/team/invite`, { email: 'capped-last@test.local', role: 'contributor' });
-    assert.match(said(last), /Invitation sent to capped-last@test\.local/);
+    assert.match(await said(s, last), /Invitation sent\. The link expires in 7 days/);
     const over = await s.post(`${isoAccount(C.id)}/team/invite`, { email: 'capped-over@test.local', role: 'contributor' });
-    assert.match(said(over), new RegExp(`You have sent ${lib.INVITES_PER_DAY} invitations in the last 24 hours`));
+    assert.match(await said(s, over), new RegExp(`You have sent ${lib.INVITES_PER_DAY} invitations in the last 24 hours`));
     const pending = await inviteRow('capped-last@test.local');
     const again = await s.post(`${tpAccount(C.id)}/team/invites/${pending.id}/resend`, {});
-    assert.match(said(again), /in the last 24 hours/);
+    assert.match(await said(s, again), /in the last 24 hours/);
     assert.equal((await db.prepare('SELECT revoked_at FROM user_invitations WHERE id=?').get(pending.id)).revoked_at, null);
   });
   assert.equal(sent.length, 1, 'only the invitation under the limit is emailed');
@@ -349,7 +351,7 @@ test('a sponsor can send a limited number of invitations a day, and the limit li
   await db.prepare(`UPDATE user_invitations SET created_at = to_char((statement_timestamp() AT TIME ZONE 'UTC') - interval '25 hours', 'YYYY-MM-DD HH24:MI:SS')
     WHERE invited_by = ?`).run(C.owner.id);
   const later = await withProvider(200, [], () => s.post(`${tpAccount(C.id)}/team/invite`, { email: 'capped-later@test.local', role: 'contributor' }));
-  assert.match(said(later), /Invitation sent to capped-later@test\.local/);
+  assert.match(await said(s, later), /Invitation sent\. The link expires in 7 days/);
 });
 
 test('another client, another firm and the firm itself are refused', async () => {
@@ -424,11 +426,11 @@ test('the portal account page asks before removing someone, and the question wor
   assert.equal(await memberRole(A.id, extra.id), 'contributor', 'nothing changes until they confirm');
   const self = await s.post(`${isoAccount(A.id)}/team/members/${A.owner.id}/remove`, {});
   assert.equal(self.status, 302);
-  assert.match(said(self), /cannot remove yourself/);
+  assert.match(await said(s, self), /cannot remove yourself/);
   assert.equal((await s.post(`${isoAccount(A.id)}/team/members/${consultant.id}/remove`, {})).status, 404);
   const done = await s.post(`${isoAccount(A.id)}/team/members/${extra.id}/remove`, { confirmed: '1' });
   assert.equal(done.status, 302);
-  assert.match(said(done), /no longer has access/);
+  assert.match(await said(s, done), /no longer has access/);
   assert.equal(await memberRole(A.id, extra.id), null);
 });
 
@@ -512,10 +514,10 @@ test('inviting an address with a pending invitation says it replaces it and name
   const s = await signIn(A.owner);
   await withProvider(200, [], async () => {
     const first = await s.post(`${tpAccount(A.id)}/team/invite`, { email: 'twice@test.local', role: 'isms_manager' });
-    assert.doesNotMatch(said(first), /replaces/);
+    assert.doesNotMatch(await said(s, first), /replaces/);
     const again = await s.post(`${tpAccount(A.id)}/team/invite`, { email: 'twice@test.local', role: 'contributor' });
-    assert.match(said(again), /It replaces the earlier invitation as Client coordinator, whose link no longer works: they now join as Contributor\./);
+    assert.match(await said(s, again), /It replaces the earlier invitation as Client coordinator, whose link no longer works: they now join as Contributor\./);
     const same = await s.post(`${tpAccount(A.id)}/team/invite`, { email: 'twice@test.local', role: 'contributor' });
-    assert.match(said(same), /It replaces the earlier invitation as Contributor, whose link no longer works\./);
+    assert.match(await said(s, same), /It replaces the earlier invitation as Contributor, whose link no longer works\./);
   });
 });

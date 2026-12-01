@@ -473,11 +473,11 @@ test('letterhead: managers only; CSRF; the logo is a PNG or JPEG by its bytes, 1
   assert.equal((await db.prepare('SELECT display_name FROM tp_letterheads WHERE firm_id=?').get(firmId)).display_name, 'Northwind Assurance LLP', 'nothing saved');
 
   const light = multipart([['_csrf', client.getCsrfToken()], ['row_version', String(row.row_version)], ['display_name', 'Northwind Assurance LLP'],
-    ['address_lines', row.address_lines], ['contact_line', row.contact_line || ''], ['footer_text', row.footer_text || ''], ['brand_colour', '#7dd3fc']]);
+    ['address_lines', row.address_lines], ['contact_line', row.contact_line || ''], ['footer_text', row.footer_text || ''], ['brand_colour', '#7dd3f']]);
   const lightRes = await request('POST', '/tprm/settings/letterhead', { body: light.body, headers: { ...light.headers, cookie: client.getCookies() } });
   assert.equal(lightRes.status, 400);
-  assert.match(lightRes.text, /too light for white text/);
-  assert.match(lightRes.text, /name="brand_colour"[^>]*value="#7dd3fc"[^>]*aria-invalid="true"/);
+  assert.match(lightRes.text, /The brand colour must be a hex colour such as #1f3a5f\./, 'the hex format is still checked');
+  assert.match(lightRes.text, /name="brand_colour"[^>]*value="#7dd3f"[^>]*aria-invalid="true"/);
 
   const res = await consultant.session.get(firmReport(full, full.rid));
   assert.equal(res.status, 200);
@@ -495,6 +495,12 @@ test('letterhead: managers only; CSRF; the logo is a PNG or JPEG by its bytes, 1
   assert.equal((await db.prepare('SELECT logo FROM tp_letterheads WHERE firm_id=?').get(firmId)).logo, null);
   await consultant.session.get(firmReport(full, full.rid));
   assert.doesNotMatch(lastHtml(), /<img/);
+
+  const orange = await postLetterhead(client, { display_name: 'Northwind Assurance LLP', address_lines: row.address_lines,
+    contact_line: row.contact_line, footer_text: row.footer_text, brand_colour: '#f39118' });
+  assert.equal(orange.status, 302, 'a light brand colour such as #f39118 saves');
+  assert.equal((await db.prepare('SELECT brand_colour FROM tp_letterheads WHERE firm_id=?').get(firmId)).brand_colour, '#f39118');
+  assert.doesNotMatch((await client.get('/tprm/settings/letterhead')).text, /dark enough for white text|too light for white text/);
 });
 
 test('the real renderer: an A4 PDF from the report HTML (skipped when no browser can start)', async t => {

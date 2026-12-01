@@ -1,6 +1,7 @@
 'use strict';
 
-const { withToast, auditCtx } = require('../lib/http-helpers');
+const { withFlash } = require('../lib/flash');
+const { withToast, auditCtx, withoutAddresses } = require('../lib/http-helpers');
 const access = require('../lib/tprm/access');
 const register = require('../lib/tprm/register');
 const placement = require('../lib/tprm/placement');
@@ -79,21 +80,27 @@ function registerRoutes(app, deps) {
     }
   }, { permission: 'tp.manage' });
 
-  app.post('/tprm/clients/:wsId/questionnaires-out/:aid/remind', requireAuth, outAction(async (req, res, actor) => {
-    const r = await require('../lib/tprm/messages').manualReminder(db, { workspaceId: actor.ws.id, assessmentId: Number(req.params.aid) || 0, actorId: req.user.id, actorName: req.user.name });
-    return res.redirect(withToast(outBack(req), r.sent ? `Reminder sent to ${r.recipient || 'the third party'}${r.recipientEmail ? ` at ${r.recipientEmail}` : ''}, and recorded in the assessment history` : `No reminder sent: ${r.reason}`, r.sent ? undefined : 'error'));
+  const outPost = (suffix, fn) => {
+    app.post(`/tprm/clients/:wsId/questionnaires-out/:aid${suffix}`, requireAuth, fn);
+    app.post(`/tprm/clients/:wsId/questionnaires-out/:aid/q/:qid${suffix}`, requireAuth, fn);
+  };
+
+  outPost('/remind', outAction(async (req, res, actor) => {
+    const r = await require('../lib/tprm/messages').manualReminder(db, { workspaceId: actor.ws.id, assessmentId: Number(req.params.aid) || 0,
+      questionnaireId: Number(req.params.qid) || null, actorId: req.user.id, actorName: req.user.name });
+    return res.redirect(withFlash(req, outBack(req), r.sent ? `Reminder sent to ${r.recipient || 'the third party'}, and recorded in the assessment history` : `No reminder sent: ${r.reason}`, r.sent ? undefined : 'error'));
   }));
 
-  app.post('/tprm/clients/:wsId/questionnaires-out/:aid/reopen', requireAuth, outAction(async (req, res, actor) => {
-    const r = await tracker.reopen(db, actor, req.params.aid);
+  outPost('/reopen', outAction(async (req, res, actor) => {
+    const r = await tracker.reopen(db, actor, req.params.aid, Number(req.params.qid) || null);
     const until = tpFormat.forZone(tpFormat.zoneOf(actor.ws)).day(r.expiresAt);
-    return res.redirect(withToast(outBack(req), r.emailed && r.emailed.ok
+    return res.redirect(withFlash(req, outBack(req), r.emailed && r.emailed.ok
       ? `A new link was emailed to ${r.recipient}. It works until ${until}`
-      : `A new link was made for ${r.recipient}, working until ${until}, but the email was not sent: ${(r.emailed && r.emailed.error) || 'unknown error'}. Copy the link from the assessment`, r.emailed && r.emailed.ok ? undefined : 'warn'));
+      : `A new link was made for ${r.recipient}, working until ${until}, but the email was not sent: ${withoutAddresses((r.emailed && r.emailed.error) || 'unknown error')}. Copy the link from the assessment`, r.emailed && r.emailed.ok ? undefined : 'warn'));
   }));
 
-  app.post('/tprm/clients/:wsId/questionnaires-out/:aid/cancel', requireAuth, outAction(async (req, res, actor) => {
-    const r = await tracker.cancel(db, actor, req.params.aid, req.body);
+  outPost('/cancel', outAction(async (req, res, actor) => {
+    const r = await tracker.cancel(db, actor, req.params.aid, req.body, Number(req.params.qid) || null);
     return res.redirect(withToast(outBack(req), `Questionnaire closed as not returned${r.revoked.length ? ': the link no longer works' : ''}. The review carries on without the answers`));
   }));
 

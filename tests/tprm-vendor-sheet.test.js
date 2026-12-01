@@ -524,8 +524,8 @@ test('two people saving the same section keep each other\'s answers, and a real 
   assert.match(clash.text, /data-vendor-clash="[A-Z]+-\d+"[\s\S]*?Not saved\.[\s\S]*?Priya Vendor changed this answer at [\s\S]*?Priya Vendor's answer: <span class="vq-pre">Not applicable\. We do not do this\./);
   assert.match(clash.text, /B disagrees\./, 'B\'s text stays in the form');
   assert.equal((await answerOf(ctx.a, id1)).detail, 'We do not do this.');
-  const invalidB = await saveWith(ctx.token, { ...blank, [id2]: { r: 'na', d: '' } }, vB, aftOf(pageB.text));
-  assert.equal(invalidB.status, 400, 'an explanation is missing');
+  const invalidB = await saveWith(ctx.token, { ...blank, [id2]: { r: 'na', d: 'x'.repeat(4001) } }, vB, aftOf(pageB.text));
+  assert.equal(invalidB.status, 400, 'the explanation is too long');
   assert.equal(versionsIn(invalidB.text)[id1], vB[id1], 'the form B sees again still carries what B loaded, so B cannot later overwrite A by accident');
   const again = await saveWith(ctx.token, { ...blank, [id1]: { r: 'na', d: 'B disagrees.' } }, versionsIn(clash.text), aftOf(clash.text));
   assert.equal(again.status, 303, 'saving again from the refreshed form replaces it on purpose');

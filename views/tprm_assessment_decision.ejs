@@ -5,6 +5,34 @@
   const dBase = '/tprm/clients/' + tpClient.id + '/third-parties/' + thirdParty.id + '/assessments/' + assessment.id + '/recommendations';
 %>
 <div id="client-decision" data-tprm-decision-step>
+<% if ((dp.afterFindings || []).length) { %>
+  <div class="panel" id="after-recommendation" data-tprm-after-recommendation>
+    <div class="panel-head"><h2>Found after the recommendation</h2><span class="meta"><%= dp.afterFindings.length %></span></div>
+    <ul class="panel-pad tprm-plain-list">
+      <% dp.afterFindings.forEach(f => { %><li data-tprm-after-finding="<%= f.id %>"><strong><%= f.title %></strong> <span class="meta text-xs">recorded <%= dWhen(f.created_at) %></span></li><% }) %>
+    </ul>
+    <div class="panel-pad meta tprm-divide">These findings came from the answers to added questionnaires after version <%= dp.live.version %> was issued. Version <%= dp.live.version %> has not changed and the client decision owner was told.</div>
+    <% if (dp.nextStep === 'new_version' && dp.canNewVersion) { %>
+      <form method="POST" action="<%= dBase %>/new-version" class="panel-pad tprm-divide tprm-form-stack" data-tprm-after-new-version-form>
+        <input type="hidden" name="_csrf" value="<%= dcsrf %>">
+        <label class="label" for="after-new-version-reason">Reason for the new version</label>
+        <textarea class="input" id="after-new-version-reason" name="reason" rows="2" maxlength="1000" required>New findings were raised after version <%= dp.live.version %> was issued.</textarea>
+        <div class="tprm-actions"><button class="btn btn-primary" type="submit" data-tprm-after-new-version>Issue a new version of the recommendation</button></div>
+      </form>
+    <% } else if (dp.nextStep === 'revise' && dp.canRevise) { %>
+      <form method="POST" action="<%= dBase %>/revise" class="panel-pad tprm-divide tprm-form-stack" data-tprm-after-revise-form>
+        <input type="hidden" name="_csrf" value="<%= dcsrf %>">
+        <label class="label" for="after-revise-reason">Reason for revising the recommendation</label>
+        <textarea class="input" id="after-revise-reason" name="reason" rows="2" maxlength="1000" required>New findings were raised after the client decided on version <%= dp.live.version %>.</textarea>
+        <div class="tprm-actions"><button class="btn btn-primary" type="submit" data-tprm-after-revise>Revise the recommendation</button></div>
+      </form>
+    <% } else if (dp.nextStep === 'revision') { %>
+      <div class="panel-pad meta tprm-divide" data-tprm-after-next="revision">Next step: start the revised recommendation the client asked for, and take these findings into it.</div>
+    <% } else if (dp.nextStep) { %>
+      <div class="panel-pad meta tprm-divide" data-tprm-after-next="<%= dp.nextStep %>">Next step: <%= dp.nextStep === 'revise' ? 'a senior consultant or a manager revises the recommendation' : 'a consultant issues a new version of the recommendation' %>.<% if (dp.reviseProblem) { %> <%= dp.reviseProblem %><% } %></div>
+    <% } %>
+  </div>
+<% } %>
 <% if (dp.informationRequest) { const q = dp.informationRequest; %>
   <div class="panel" data-tprm-information-requested>
     <div class="panel-head"><h2>Client requested more information</h2><span class="meta">Version <%= q.version %></span></div>
@@ -48,8 +76,21 @@
           <div class="tpu-mt-6"><%- include('partials/tprm_status', { text: d.accepts_risk ? 'Less cautious than the recommendation (' + dp.labels[d.recommended_outcome] + '). Risk accepted until ' + (tpf.day(d.risk_acceptance_until) || '-') + '.' : 'Stricter than the recommendation (' + dp.labels[d.recommended_outcome] + '). No risk is accepted.', tone: 'attention', attrs: 'data-tprm-decision-diverges' }) %></div>
         <% } %>
         <% if (d.rationale) { %><div class="tpu-pre tpu-mt-6"><%= d.rationale %></div><% } %>
+        <% if (d.replaced_by_version) { %><div class="meta tpu-mt-6" data-tprm-decision-replaced>Replaced by the decision on version <%= d.replaced_by_version %></div><% } %>
       </div>
     <% }) %>
+  <% } %>
+  <% if (dp.canRevise && dp.nextStep !== 'revise') { %>
+    <details class="panel-pad tprm-divide" data-tprm-revise-panel>
+      <summary class="tprm-summary">Revise the recommendation</summary>
+      <form method="POST" action="<%= dBase %>/revise" class="tprm-form-stack tpu-mt-10" data-tprm-revise-form>
+        <input type="hidden" name="_csrf" value="<%= dcsrf %>">
+        <div class="meta text-xs">Starts version <%= dp.live.version + 1 %> as a draft on this assessment. The client's decision on version <%= dp.live.version %> stands until they decide on the new version, which they are asked to do when it is issued. Links for the conditions of version <%= dp.live.version %> stop working.</div>
+        <label class="label" for="revise-reason">Why the recommendation is revised</label>
+        <textarea class="input" id="revise-reason" name="reason" rows="2" maxlength="1000" required></textarea>
+        <div class="tprm-actions"><button class="btn btn-secondary" type="submit" data-tprm-revise>Revise the recommendation</button></div>
+      </form>
+    </details>
   <% } %>
 </div>
 </div>

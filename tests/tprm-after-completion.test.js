@@ -234,6 +234,16 @@ test('the firm\'s issue panel writes the agreed fix with its date in brackets, a
   assert.doesNotMatch(firm, /December\., by/);
 });
 
+test('issuing the recommendation tells the supplier once that the review is complete, with what is still waiting', async () => {
+  const ctx = await flow();
+  const sent = await mails(ctx.ws, 'vendor_review_complete');
+  assert.equal(sent.length, 1, 'exactly one email');
+  assert.equal(sent[0].to_email, 'priya@thirdparty.example.net');
+  assert.match(sent[0].subject, /^Your security review for .+ is complete$/);
+  assert.match(sent[0].body_text, /1 issue from the review still needs your reply or a fix/);
+  assert.doesNotMatch(sent[0].body_text, /approve|recommendation|decision/i, 'the outcome stays with the client');
+});
+
 test('after completion the supplier can still answer the firm on an open issue and is emailed, but cannot propose a new fix', async () => {
   const ctx = await flow();
   const page = await issuesPage(ctx);
@@ -521,3 +531,22 @@ test('the supplier\'s Issues page and proof pages use the portal look with the c
   assert.doesNotMatch(cpage, /<aside class="vq-side"/);
 });
 
+
+test('a firm message on the supplier\'s Issues page is signed with the person and the firm, or the firm alone, never "The reviewers"', async () => {
+  const ctx = await flow();
+  const firmName = (await require('../lib/tprm/vendor-portal').firmBrand(db, firmId)).name;
+  const row = await db.prepare(`SELECT id, author_name FROM tp_issue_messages WHERE issue_id = ? AND author_kind = 'firm' AND body = 'Which terminal models are in the pilot?'`).get(ctx.issueId);
+  assert.ok(row && row.author_name, 'the reply stored its author');
+  const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  let page = (await issuesPage(ctx)).text;
+  assert.match(page, new RegExp(`data-vendor-issue-message="firm">\\s*<p class="vq-ithread-by"><strong>${esc(`${row.author_name}, ${firmName}`)}</strong>`));
+  assert.doesNotMatch(page, /<strong>The reviewers<\/strong>/);
+  await db.transaction(async () => {
+    await db.exec('ALTER TABLE tp_issue_messages DISABLE TRIGGER USER');
+    await db.prepare('UPDATE tp_issue_messages SET author_name = NULL WHERE id = ?').run(row.id);
+    await db.exec('ALTER TABLE tp_issue_messages ENABLE TRIGGER USER');
+  })();
+  page = (await issuesPage(ctx)).text;
+  assert.match(page, new RegExp(`data-vendor-issue-message="firm">\\s*<p class="vq-ithread-by"><strong>${esc(firmName)}</strong>`), 'no stored author: the firm alone');
+  assert.doesNotMatch(page, /<strong>The reviewers<\/strong>/);
+});

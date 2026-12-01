@@ -19,6 +19,7 @@ const reqOpts = require('../lib/requirement-options');
 const auditChecklists = require('../lib/audit-checklists');
 const reports = require('../lib/reports');
 const handoverExport = require('../lib/handover-export');
+const docxLogo = require('../lib/docx-logo');
 const reportTemplateAccess = require('../lib/report-template-access');
 const { isWorkspacePerson, notOnClient } = require('../lib/workspace-people');
 const assessmentPassQuality = require('../lib/assessment-pass-quality');
@@ -39,7 +40,7 @@ function register(app, deps) {
           getActiveFirmId, isFirmUser, isFirmOwner, getOrCreateState,
           getActiveMethodology, methodologyBand, activeEntityFilter,
           resolveUploadPath, upload, csvUpload, computeClientStage, permissionsFor,
-          verifyAuditChain, listWorkspaces, workspaceProgress } = deps;
+          verifyAuditChain, listWorkspaces, workspaceProgress, tprmHandover } = deps;
   const requireReadinessService = outcomeScope.requirePostGapService(
     'Certification readiness is outside this gap-assessment-only engagement. Use the assessment findings and controlled report instead.');
   const requireInternalAuditService = outcomeScope.requirePostGapService(
@@ -301,14 +302,13 @@ function register(app, deps) {
 
   function deliverableCoverHtml(title, ws) {
     const accent = brandColor(ws);
-    const logo = brandLogoDataUri(ws);
     const initials = brandInitials(ws);
     const clientName = escHtml(ws.brand_display_name || ws.client_name || '');
     const sector = ws.sector ? escHtml(ws.sector) : (ws.industry ? escHtml(ws.industry) : '');
     const today = new Date().toISOString().slice(0, 10);
 
-    const logoLine = logo
-      ? `<p style="margin:0 0 22pt 0;"><img src="${logo}" alt="" style="width:64pt;height:64pt;"></p>`
+    const logoLine = ws.coverLogo
+      ? `<p style="margin:0 0 22pt 0;">${docxLogo.MARKER}</p>`
       : `<p style="margin:0 0 18pt 0;font-size:14pt;font-weight:700;color:#FFFFFF;letter-spacing:0.05em;">${escHtml(initials)}</p>`;
 
     const metaCells = [];
@@ -376,9 +376,12 @@ function register(app, deps) {
       </body></html>`;
   }
 
-  async function brandedDocx(ws, title, bodyHtml) {
+  async function brandedDocx(workspace, title, bodyHtml) {
+    const uploadedLogo = await require('../lib/client-logo').uploadedDataUri(db, workspace.id).catch(() => null);
+    const picture = await docxLogo.fromDataUri(uploadedLogo || brandLogoDataUri(workspace));
+    const ws = { ...workspace, coverLogo: !!picture };
     const html = deliverableHtmlShell(title, ws, bodyHtml);
-    return await require('../lib/workers').htmlToDocxPooled(
+    const docx = await require('../lib/workers').htmlToDocxPooled(
       html,
       deliverableHeaderHtml(title, ws),
       {
@@ -393,6 +396,7 @@ function register(app, deps) {
       },
       deliverableFooterHtml(ws)
     );
+    return picture ? await docxLogo.embed(docx, picture) : docx;
   }
   function statusTag(s) {
     if (!s) return '<span class="tag tag-na">-</span>';
@@ -1344,6 +1348,12 @@ function register(app, deps) {
     zip.on('error', err => { console.error(err); res.status(500).end(); });
     zip.pipe(res);
 
+    const manifest = { generated_at: new Date().toISOString(), workspace_id: Number(ws.id), client: ws.client_name, complete: true, tables: [], files: [], failures: [] };
+    const fileHash = file => new Promise((resolve, reject) => {
+      const hash = crypto.createHash('sha256');
+      fs.createReadStream(file).on('error', reject).on('data', chunk => hash.update(chunk)).on('end', () => resolve(hash.digest('hex')));
+    });
+
     for (const t of handoverExport.handoverTableNames()) {
       try {
         const rows = await handoverExport.loadHandoverRows(db, t, ws.id);
@@ -1355,36 +1365,83 @@ function register(app, deps) {
           });
         });
         zip.append(JSON.stringify(rows, null, 2), { name: `data/${t}.json` });
-      } catch (e) { }
+        manifest.tables.push({ file: `data/${t}.json`, rows: rows.length });
+      } catch (e) {
+        manifest.failures.push(`data/${t}.json could not be exported`);
+      }
     }
 
-    const evidence = await db.prepare(`SELECT * FROM evidence WHERE workspace_id=?`).all(ws.id);
+    const evidence = await db.prepare(`SELECT * FROM evidence WHERE workspace_id=? ORDER BY id`).all(ws.id);
+    let evidenceFiles = 0;
     for (const e of evidence) {
+      const name = `evidence/${e.id}_${e.filename}`;
       const fp = await resolveUploadPath(e.stored_path, ws.firm_id, ws.id);
-      if (fp && fs.existsSync(fp)) zip.file(fp, { name: `evidence/${e.id}_${e.filename}` });
+      const sha256 = fp && fs.existsSync(fp) ? await fileHash(fp).catch(() => null) : null;
+      if (!sha256) { manifest.failures.push(`evidence ${e.id}: the file ${e.filename} is missing from storage`); continue; }
+      zip.file(fp, { name });
+      manifest.files.push({ file: name, sha256 });
+      evidenceFiles++;
     }
 
-    const readme = `ISMS handover package - ${ws.client_name}
-  ==========================================================
+    const logo = await require('../lib/client-logo').uploadedRow(db, ws.id, true);
+    if (logo && logo.logo) {
+      const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/svg+xml': 'svg' }[logo.logo_mime] || 'bin';
+      const bytes = Buffer.from(logo.logo);
+      zip.append(bytes, { name: `branding/client-logo.${ext}` });
+      manifest.files.push({ file: `branding/client-logo.${ext}`, sha256: crypto.createHash('sha256').update(bytes).digest('hex') });
+    }
 
-  Generated: ${new Date().toISOString()}
-  Workspace ID: ${ws.id}
-  Client: ${ws.client_name}
+    const tprm = tprmHandover
+      ? await tprmHandover.collect(db, { user: req.user, ws, perms: await permissionsFor(req.user, ws), resolveUploadPath })
+      : null;
+    if (tprm) {
+      tprm.entries.forEach(entry => zip.append(entry.content, { name: entry.name }));
+      tprm.tables.forEach(t => manifest.tables.push({ file: t.file, rows: t.rows }));
+      tprm.files.forEach(f => { zip.file(f.path, { name: f.name }); manifest.files.push({ file: f.name, sha256: f.sha256 }); });
+      manifest.failures.push(...tprm.failures);
+      if (tprm.present && !tprm.included) manifest.failures.push(`Third-party risk records were not included: ${tprm.reason}.`);
+    }
+    manifest.complete = manifest.failures.length === 0;
 
-  Contents:
-    data/*.json     - every database row scoped to this workspace, decrypted for portability
-    evidence/       - every evidence file uploaded against any control
-
-  To import this elsewhere:
-    1. Stand up an ISMS instance (any version >= today's).
-    2. Restore the JSON files into the corresponding tables - preserving primary keys
-       where possible. \`workspaces\` first, then everything keyed off workspace_id.
-    3. Place evidence/* into the new instance's uploads/ directory
-       using the same filenames.
-    4. Re-encrypt sensitive fields under the new instance's master key (or run the
-       /workspaces/:id/handover/import migration helper if available).
-    5. Verify the audit-log hash chain at /workspaces/<id>/activity-log/verify.
-  `;
+    const isoTables = manifest.tables.filter(t => t.file.startsWith('data/'));
+    const tprmLines = tprm ? tprmHandover.readme(tprm) : ['Third-party risk: not available in this installation, so none are included.'];
+    const readme = [
+      `ISMS handover package - ${ws.client_name}`,
+      '==========================================================',
+      '',
+      manifest.complete
+        ? 'Status: COMPLETE. Every table and file listed below was exported.'
+        : `Status: INCOMPLETE. ${manifest.failures.length} item${manifest.failures.length === 1 ? ' was' : 's were'} not exported; see "Not exported" below and manifest.json.`,
+      '',
+      `Generated: ${manifest.generated_at}`,
+      `Workspace ID: ${ws.id}`,
+      `Client: ${ws.client_name}`,
+      '',
+      'Contents:',
+      '  manifest.json   - every table with its row count, every file with its SHA-256, and anything that failed',
+      '  ISO programme tables (data/), decrypted for portability:',
+      ...isoTables.map(t => `    ${t.file} (${t.rows} row${t.rows === 1 ? '' : 's'})`),
+      `  evidence/       - ${evidenceFiles} ISO evidence file${evidenceFiles === 1 ? '' : 's'}`,
+      ...(logo && logo.logo ? ['  branding/       - the client logo'] : []),
+      '',
+      ...tprmLines.map(l => `  ${l}`),
+      '',
+      'Not included:',
+      '  user accounts, passwords, sign-in sessions, MFA secrets and invitation or reset links',
+      '  firm-wide settings and templates shared with other clients',
+      '  generated deliverables (Word and PDF files); generate them again from the data',
+      ...(manifest.failures.length ? ['', 'Not exported:', ...manifest.failures.map(f => `  ${f}`)] : []),
+      '',
+      'To import this elsewhere:',
+      '  1. Stand up an ISMS instance (any version >= today\'s).',
+      '  2. Restore the JSON files into the corresponding tables - preserving primary keys',
+      '     where possible. `workspaces` first, then everything keyed off workspace_id.',
+      '  3. Place evidence/* and third-party-risk/files/* into the new instance\'s uploads/ directory.',
+      '  4. Re-encrypt sensitive fields under the new instance\'s master key.',
+      '  5. Verify the audit-log hash chain at /workspaces/<id>/activity-log/verify.',
+      '',
+    ].join('\n');
+    zip.append(JSON.stringify(manifest, null, 2), { name: 'manifest.json' });
     zip.append(readme, { name: 'README.txt' });
     await zip.finalize();
     await logAction(req.user.id, ws.id, 'handover_export', 'workspace', ws.id, null, auditCtx(req));

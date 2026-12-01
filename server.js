@@ -323,6 +323,7 @@ if (process.env.DISABLE_CSRF !== '1') {
 } else {
   app.use((_req, res, next) => { res.locals.csrfToken = ''; next(); });
 }
+app.use(require('./lib/flash').flashOnRender);
 
 const GENERAL_UPLOAD_EXTENSIONS = uploadSecurity.GENERAL_UPLOAD_EXTENSIONS;
 const rawUpload = multer({
@@ -338,8 +339,7 @@ const rawUpload = multer({
       cb(null, dir);
     },
     filename: function (_req, file, cb) {
-      const rand = require('crypto').randomBytes(8).toString('hex');
-      cb(null, `${Date.now()}-${rand}-${file.originalname.replace(/[^\w.\-]/g, '_')}`);
+      cb(null, uploadSecurity.diskName(file.originalname));
     }
   }),
   limits: { fileSize: 50 * 1024 * 1024 }
@@ -414,6 +414,15 @@ const rawCsvUpload = multer({
 const CSV_UPLOAD_EXTENSIONS = new Set(['csv']);
 const csvUpload = {
   single: field => inspectedUpload(rawCsvUpload.single(field),CSV_UPLOAD_EXTENSIONS)
+};
+const rawLogoUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024, files: 2 }
+});
+const LOGO_UPLOAD_EXTENSIONS = new Set([...GENERAL_UPLOAD_EXTENSIONS, 'svg']);
+const logoUpload = {
+  single: field => inspectedUpload(rawLogoUpload.single(field), LOGO_UPLOAD_EXTENSIONS),
+  fields: fields => inspectedUpload(rawLogoUpload.fields(fields), LOGO_UPLOAD_EXTENSIONS)
 };
 const xlsxUpload = {
   single: field => inspectedUpload(rawCsvUpload.single(field), new Set(['xlsx']))
@@ -888,7 +897,7 @@ require('./routes/third-party-risk').register(app, { db, requireAuth, requireWor
 require('./routes/tprm-vendor').registerFirm(app, { db, requireAuth, getWorkspace, permissionsFor, listWorkspaces });
 require('./routes/tprm-rulebooks').register(app, { db, requireAuth, getWorkspace, permissionsFor, listWorkspaces, logAction });
 require('./routes/tprm-relationships').register(app, { db, requireAuth, getWorkspace, permissionsFor, listWorkspaces });
-require('./routes/tprm-register').register(app, { db, requireAuth, getWorkspace, permissionsFor, listWorkspaces, logAction, csvUpload });
+require('./routes/tprm-register').register(app, { db, requireAuth, getWorkspace, permissionsFor, listWorkspaces, logAction, csvUpload, logoUpload });
 require('./routes/tprm-settings').register(app, { db, requireAuth, logAction, xlsxUpload });
 require('./routes/tprm-q-templates').register(app, { db, requireAuth, logAction, xlsxUpload });
 require('./routes/tprm-conditions').register(app, { db, requireAuth, requireWorkspace, getWorkspace, permissionsFor, listWorkspaces, upload, resolveUploadPath, logAction });
@@ -896,7 +905,7 @@ for (const r of ['tprm-reassessment', 'tprm-contract-review']) require(`./routes
 require('./routes/tprm-assessments').register(app, { db, requireAuth, getWorkspace, permissionsFor, listWorkspaces });
 require('./routes/tprm-evidence').register(app, { db, requireAuth, getWorkspace, permissionsFor, listWorkspaces, upload, resolveUploadPath, logAction });
 require('./routes/tprm-recommendations').register(app, { db, requireAuth, getWorkspace, permissionsFor, listWorkspaces });
-require('./routes/tprm-report').register(app, { db, requireAuth, requireWorkspace, getWorkspace, permissionsFor, listWorkspaces, logAction, upload });
+require('./routes/tprm-report').register(app, { db, requireAuth, requireWorkspace, getWorkspace, permissionsFor, listWorkspaces, logAction, upload, logoUpload });
 require('./routes/client-team').register(app, { db, requireAuth, requireWorkspace, logAction });
 require('./lib/tprm/ai-review').configure({ resolveUploadPath });
 jobs.registerJob('tprmAiReviews', async () => `${await require('./lib/tprm/ai-review').processQueue(db)} AI review(s) run`);
@@ -910,7 +919,8 @@ require('./routes/notifications').register(app, { db, requireAuth, requireWorksp
 require('./routes/engagement-ops').register(app, { db, requireAuth, requireWorkspace, requirePermission,
   logAction, getActiveFirmId, isFirmUser, isFirmOwner, getOrCreateState, getActiveMethodology,
   methodologyBand, activeEntityFilter, resolveUploadPath, upload, csvUpload,
-  computeClientStage, permissionsFor, verifyAuditChain, listWorkspaces, workspaceProgress });
+  computeClientStage, permissionsFor, verifyAuditChain, listWorkspaces, workspaceProgress,
+  tprmHandover: require('./lib/tprm/handover-export') });
 
 require('./routes/engagement').register(app, {
   db, requireAuth, requireWorkspace, requirePermission, withToast, logAction, auditCtx,

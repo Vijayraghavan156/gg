@@ -76,6 +76,7 @@
 </div>
 
 <div class="toast-stack" id="toastStack" role="status" aria-live="polite" aria-atomic="true"></div>
+<% if (typeof flash !== 'undefined' && flash && flash.message) { %><div hidden data-app-flash="<%= flash.kind %>"><%= flash.message %></div><% } %>
 
 <div id="appConfirmModal" class="app-confirm-backdrop" role="dialog" aria-modal="true" aria-labelledby="appConfirmKind" aria-describedby="appConfirmBody" aria-hidden="true" hidden style="position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:1100;align-items:center;justify-content:center;">
   <div class="app-confirm-sheet" style="background:var(--bg);border:1px solid var(--border);border-radius:8px;width:440px;max-width:92vw;box-shadow:0 24px 48px rgba(0,0,0,0.25);overflow:hidden;">
@@ -831,6 +832,15 @@ function toast(msg, kind) {
 (function() {
   const p = new URLSearchParams(location.search);
   const key = p.has('toast') ? 'toast' : (p.has('notice') ? 'notice' : (p.has('error') ? 'error' : ''));
+  const flashEl = document.querySelector('[data-app-flash]');
+  let held = null;
+  try { held = JSON.parse(sessionStorage.getItem('appFlashToast') || 'null'); sessionStorage.removeItem('appFlashToast'); } catch (_) {}
+  const flashed = flashEl ? { message: flashEl.textContent, kind: flashEl.getAttribute('data-app-flash') || 'success', flash: true }
+    : (held && held.message ? { message: String(held.message), kind: String(held.kind || 'success'), flash: true } : null);
+  if (!key && flashed) {
+    window.appPageToast = flashed;
+    setTimeout(() => toast(flashed.message, flashed.kind), 50);
+  }
   if (key) {
     const msg = decodeURIComponent(p.get(key));
     const kind = p.get('toastKind') || (key === 'error' ? 'error' : 'success');

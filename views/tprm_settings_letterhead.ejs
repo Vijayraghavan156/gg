@@ -42,21 +42,93 @@
     <div>
       <label class="label" for="lh-colour">Brand colour</label>
       <input class="input" id="lh-colour" name="brand_colour" maxlength="7" value="<%= v.brand_colour || '' %>" placeholder="#1f3a5f" pattern="#?[0-9a-fA-F]{6}" aria-describedby="lh-colour-hint"<%- locals.errorField === 'brand_colour' ? ' aria-invalid="true" autofocus' : '' %> data-tprm-letterhead-colour>
-      <div class="meta text-xs" id="lh-colour-hint">The accent on third-party risk screens, the third party's pages and the report, as a hex colour. Left empty: deep navy (#1f3a5f). It must be dark enough for white text on it.</div>
+      <div class="meta text-xs" id="lh-colour-hint">The accent on third-party risk screens, the third party's pages and the report, as a hex colour. Left empty: deep navy (#1f3a5f).</div>
     </div>
     <div>
-      <label class="label" for="lh-logo">Logo</label>
+      <label class="label" for="lh-logo">Logo for white backgrounds</label>
       <% if (lh.logo) { %>
         <div class="tprm-letterhead-logo-row" data-tprm-letterhead-logo>
-          <% if (logoUri) { %><img src="<%= logoUri %>" alt="Current logo" class="tprm-letterhead-logo-img"><% } %>
-          <span class="meta text-xs"><%= lh.logo.name %> · <%= Math.max(1, Math.round(lh.logo.size / 1024)) %> KB</span>
-          <label class="text-xs tprm-letterhead-remove"><input type="checkbox" name="remove_logo" value="1" data-tprm-letterhead-remove-logo> Remove the logo</label>
+          <% if (logoUri) { %><img src="<%= logoUri %>" alt="Current logo for white backgrounds" class="tprm-letterhead-logo-img"><% } %>
+          <span class="meta text-xs" data-logo-file="white"><%= lh.logo.name %> · <%= Math.max(1, Math.round(lh.logo.size / 1024)) %> KB</span>
+          <label class="text-xs tprm-letterhead-remove"><input type="checkbox" name="remove_logo" value="1" data-tprm-letterhead-remove-logo> Remove</label>
         </div>
       <% } %>
-      <div data-tp-file><input class="input" id="lh-logo" type="file" name="logo" accept=".png,.jpg,.jpeg,image/png,image/jpeg"<%- locals.errorField === 'logo' ? ' aria-invalid="true" autofocus' : '' %>></div>
-      <div class="meta text-xs">PNG or JPEG, at most 1 MB and <%= limits.logoDimension.toLocaleString('en-GB') %> pixels a side. Choosing a file replaces the current logo.</div>
+      <div data-tp-file><input class="input" id="lh-logo" type="file" name="logo" accept=".png,.jpg,.jpeg,image/png,image/jpeg" data-logo-input="white"<%- locals.errorField === 'logo' ? ' aria-invalid="true" autofocus' : '' %>></div>
+      <div class="meta text-xs">Used on the recommendation report. PNG or JPEG, at most 1 MB and <%= limits.logoDimension.toLocaleString('en-GB') %> pixels a side. Choosing a file replaces the current logo.</div>
+    </div>
+    <div>
+      <label class="label" for="lh-logo-dark">Logo for dark backgrounds <span class="meta text-xs">optional</span></label>
+      <% if (lh.darkLogo) { %>
+        <div class="tprm-letterhead-logo-row" data-tprm-letterhead-dark-logo>
+          <% if (locals.darkLogoUri) { %><img src="<%= darkLogoUri %>" alt="Current logo for dark backgrounds" class="tprm-letterhead-logo-img tprm-letterhead-logo-img--dark"><% } %>
+          <span class="meta text-xs" data-logo-file="dark"><%= lh.darkLogo.name %> · <%= Math.max(1, Math.round(lh.darkLogo.size / 1024)) %> KB</span>
+          <label class="text-xs tprm-letterhead-remove"><input type="checkbox" name="remove_logo_dark" value="1" data-tprm-letterhead-remove-dark> Remove</label>
+        </div>
+      <% } %>
+      <div data-tp-file><input class="input" id="lh-logo-dark" type="file" name="logo_dark" accept=".png,.jpg,.jpeg,image/png,image/jpeg" data-logo-input="dark"<%- locals.errorField === 'logo_dark' ? ' aria-invalid="true" autofocus' : '' %>></div>
+      <div class="meta text-xs">Used in the small dark chip at the foot of the supplier pages. Same limits.</div>
+    </div>
+    <% const t = locals.tone || { onWhite: 'none', onDark: 'none', chipLight: false };
+       const chipUri = locals.darkLogoUri || logoUri;
+       const firmShown = lh.displayName || lh.firmName;
+       const whiteTexts = { ok: 'On white: looks right', poor: 'On white: part of the logo is hard to see', unknown: 'On white: check the preview', none: 'No logo yet: the report prints the firm name.' };
+       const darkTexts = { ok: 'On dark: looks right', poor: 'On dark: part of the logo is hard to see', light: 'On dark: shown on a white chip, because this logo is hard to see on dark. Add a logo for dark backgrounds to use the dark chip.', none: 'No logo yet: the footer names the firm only.' }; %>
+    <div class="tprm-lh-look" data-tprm-letterhead-look>
+      <h3 class="label">How your logo will look</h3>
+      <div class="meta text-xs">Updates as soon as you choose a file, before you save. Check each place; if it does not look right, choose another file.</div>
+      <% if (t.onWhite === 'poor') { %><p class="tprm-logo-warn" data-tprm-letterhead-white-warning><strong>Check this:</strong> most of this logo is white, so on white pages such as the report part of it disappears. Upload a version with dark lettering for white pages.</p><% } %>
+      <div class="tprm-lh-previews tpu-mt-6">
+        <div>
+          <p class="tprm-lh-preview-title">Recommendation report</p>
+          <div class="tprm-lh-report" style="--lh-accent: <%= lh.accent %>;" data-tprm-preview-report>
+            <div class="tprm-lh-report-head">
+              <img class="tprm-lh-report-logo" alt="Logo for white backgrounds" data-logo-img="white"<% if (logoUri) { %> src="<%= logoUri %>"<% } else { %> hidden<% } %>>
+              <span class="tprm-lh-report-firm"><%= firmShown %><br>Private and confidential</span>
+            </div>
+            <p class="tprm-lh-report-title">Recommendation report</p>
+            <div class="tprm-lh-line" style="width: 86%"></div><div class="tprm-lh-line" style="width: 72%"></div><div class="tprm-lh-line" style="width: 78%"></div>
+          </div>
+          <p class="tprm-lh-verdict" data-logo-check="white" data-bg="#ffffff" data-ok-text="<%= whiteTexts.ok %>" data-poor-text="<%= whiteTexts.poor %>" data-tprm-verdict-white="<%= t.onWhite %>"><%= whiteTexts[t.onWhite] || whiteTexts.unknown %></p>
+        </div>
+        <div>
+          <p class="tprm-lh-preview-title">Supplier portal footer</p>
+          <div class="tprm-lh-footer" data-tprm-preview-footer>
+            <div class="tprm-lh-line" style="width: 70%"></div><div class="tprm-lh-line" style="width: 90%"></div>
+            <div class="tprm-lh-footer-row">
+              <span class="tprm-lh-chip<%= t.chipLight ? ' is-light' : '' %>" data-logo-chip data-tprm-preview-chip="<%= t.chipLight ? 'light' : 'dark' %>"<% if (!chipUri) { %> hidden<% } %>><img alt="Logo in the footer" data-logo-img="dark"<% if (!locals.darkLogoUri) { %> data-logo-img-also="white" data-logo-follow="white"<% } %><% if (chipUri) { %> src="<%= chipUri %>"<% } %>></span>
+              <span>Run by <%= firmShown %> on behalf of the client.</span>
+            </div>
+          </div>
+          <p class="tprm-lh-verdict" data-logo-check-chip data-ok-text="<%= darkTexts.ok %>" data-poor-text="<%= darkTexts.poor %>" data-light-text="<%= darkTexts.light %>" data-tprm-verdict-dark="<%= t.onDark %>"><%= darkTexts[t.onDark] || darkTexts.ok %></p>
+        </div>
+      </div>
     </div>
     <div class="tpu-end"><button class="btn btn-primary" type="submit" data-tprm-letterhead-save>Save</button></div>
+  </form>
+</div>
+
+<div class="panel tpu-narrow tpu-mt-14" id="welcome" data-tprm-welcome-firm>
+  <div class="panel-head"><h2>Supplier welcome message</h2><% if (welcome.updatedAt) { %><span class="meta text-xs" data-tprm-welcome-changed>Last saved <%= tpf.dayTime(welcome.updatedAt) %><%= welcome.updatedBy ? ' by ' + welcome.updatedBy : '' %></span><% } %></div>
+  <% if (welcomeErrors && welcomeErrors.length) { %>
+    <div class="panel-pad"><div class="callout tpu-problem-edge" role="alert" data-tprm-welcome-errors>
+      <div class="callout-title tpu-problem-text">The welcome message was not saved</div>
+      <ul class="tpu-list-6"><% welcomeErrors.forEach(e => { %><li><%= e %></li><% }) %></ul>
+    </div></div>
+  <% } %>
+  <form method="POST" action="/tprm/settings/letterhead/welcome" class="panel-pad tpu-form" data-tprm-welcome-form>
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <input type="hidden" name="welcome_version" value="<%= welcome.version %>">
+    <div>
+      <label class="label" for="welcome-text">Message at the top of every questionnaire Overview <span class="meta text-xs">optional</span></label>
+      <textarea class="input tprm-welcome-text" id="welcome-text" name="supplier_welcome" rows="7" maxlength="<%= welcomeMax %>" aria-describedby="welcome-hint"<%- welcomeErrors && welcomeErrors.length ? ' aria-invalid="true"' : '' %> data-tprm-welcome-text data-welcome-client="<%= welcomeSample %>" data-welcome-firm="<%= lh.displayName %>"><%= welcomeValue %></textarea>
+      <div class="meta text-xs" id="welcome-hint">Suppliers of every client see this before the questions, unless the client has its own message on its Settings tab. Plain text, up to <%= welcomeMax.toLocaleString('en-GB') %> characters. Leave an empty line between paragraphs, and start a line with "- " for a list. {client} is the client's name and {firm} is <%= lh.displayName %>. Left empty, no message shows.</div>
+    </div>
+    <div class="tprm-welcome-preview" data-tprm-welcome-preview-wrap>
+      <div class="meta text-xs">Preview, with {client} as <%= welcomeSample %></div>
+      <div data-tprm-welcome-live hidden></div>
+      <div data-tprm-welcome-saved><% if (welcomePreview) { %><%- include('partials/tprm_welcome', { welcome: welcomePreview, attr: 'data-tprm-welcome-preview' }) %><% } else { %><p class="meta" data-tprm-welcome-none>No message: suppliers see the Overview without one.</p><% } %></div>
+    </div>
+    <div class="tpu-end"><button class="btn btn-primary" type="submit" data-tprm-welcome-save>Save welcome message</button></div>
   </form>
 </div>
 

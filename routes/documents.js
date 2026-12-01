@@ -1,6 +1,7 @@
 'use strict';
 const { filterAsync } = require('../lib/async-array');
 
+const { withFlash } = require('../lib/flash');
 const path = require('path');
 const rbac = require('../lib/rbac');
 const fs = require('fs');
@@ -680,7 +681,7 @@ function register(app, deps) {
       await sendAckEmails(req, doc, version, link.campaignId, [link], null);
       if (req.session) req.session.ackLinks = { documentId: Number(req.params.id), links: [link] };
       await logAction(req.user.id, req.workspace.id, 'reissue_doc_ack_link', 'document', Number(req.params.id), { recipient_id: Number(req.params.rid) }, auditCtx(req));
-      return res.redirect(withToast(back, `New link issued for ${link.name}`));
+      return res.redirect(withFlash(req, back, `New link issued for ${link.name}`));
     } catch (e) {
       if (e instanceof acks.AckError) return res.redirect(withToast(back, e.message, 'error'));
       throw e;
@@ -1194,7 +1195,7 @@ function register(app, deps) {
 
       await logAction(req.user.id, req.workspace.id, 'resend_external_approver_link', 'document', doc.id,
         { external_approver_id: ea.id, email: ea.email }, auditCtx(req));
-      res.redirect(withToast('/workspaces/' + req.workspace.id + '/documents/' + doc.id, `Magic link resent to ${ea.email}`));
+      res.redirect(withFlash(req, '/workspaces/' + req.workspace.id + '/documents/' + doc.id, `Approval link resent${ea.name ? ` to ${ea.name}` : ''}`));
     });
 
   app.post('/workspaces/:wsId/documents/:id/external-approvers/:eaId/revoke',
@@ -1209,7 +1210,7 @@ function register(app, deps) {
       await db.prepare(`UPDATE external_approvers SET revoked_at=utc_now_text() WHERE id=?`).run(ea.id);
       await logAction(req.user.id, req.workspace.id, 'revoke_external_approver', 'document', doc.id,
         { external_approver_id: ea.id, email: ea.email }, auditCtx(req));
-      res.redirect(withToast('/workspaces/' + req.workspace.id + '/documents/' + doc.id, `Revoked ${ea.email} - link no longer works`));
+      res.redirect(withFlash(req, '/workspaces/' + req.workspace.id + '/documents/' + doc.id, `Approval link revoked${ea.name ? ` for ${ea.name}` : ''}: it no longer works`));
     });
 
   app.post('/workspaces/:wsId/documents/:id/sign', requireAuth, requireWorkspace, requireDocumentImplementation, requirePermission('document.sign'), async (req, res) => {

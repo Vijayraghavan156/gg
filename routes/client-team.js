@@ -1,5 +1,6 @@
 'use strict';
 
+const { withFlash, takeFlash } = require('../lib/flash');
 const { withToast, auditCtx } = require('../lib/http-helpers');
 const clientTeam = require('../lib/client-team');
 const notificationDelivery = require('../lib/notification-delivery');
@@ -22,7 +23,9 @@ function register(app, deps) {
       if (!isClient(req)) return notFound(req, res);
       if (res.locals.tpOnlyClient === true) return res.redirect(tpAccount(req.workspace));
       const q = req.query || {};
-      const message = typeof q.msg === 'string' && q.msg ? { text: q.msg.slice(0, 300), kind: q.msgKind === 'error' ? 'error' : 'ok' } : null;
+      const flash = takeFlash(req, res);
+      const message = typeof q.msg === 'string' && q.msg ? { text: q.msg.slice(0, 300), kind: q.msgKind === 'error' ? 'error' : 'ok' }
+        : flash ? { text: flash.message.slice(0, 300), kind: flash.kind === 'error' ? 'error' : 'ok' } : null;
       res.render('client_account', {
         user: req.user, ws: req.workspace, active: 'client-portal', portalView: 'account',
         team: await clientTeam.team(db, req.workspace),
@@ -42,9 +45,7 @@ function register(app, deps) {
         const tp = prefix === TP;
         if (tp && res.locals.tpPortalEnabled !== true) return notFound(req, res);
         const back = tp ? tpAccount(req.workspace) : isoAccount(req.workspace);
-        const say = (text, kind) => res.redirect(tp
-          ? withToast(back, text, kind)
-          : `${back}?msg=${encodeURIComponent(text)}${kind === 'error' ? '&msgKind=error' : ''}`);
+        const say = (text, kind) => res.redirect(withFlash(req, back, text, kind));
         if (!clientTeam.isOwner(req.user, req.workspace)) {
           return res.status(403).render('error', { user: req.user, ws: req.workspace, message: 'Only a client sponsor can change who is on your team.' });
         }
@@ -68,7 +69,7 @@ function register(app, deps) {
     } catch (err) { return next(err); }
   });
 
-  const unsent = email => `The invitation email to ${email} did not send. Try again with Resend.`;
+  const unsent = name => `The invitation email${name ? ` to ${name}` : ''} did not send. Try again with Resend.`;
 
   for (const prefix of [ISO, TP]) {
     action(prefix, '/team/invite', async (req, say) => {
@@ -78,20 +79,20 @@ function register(app, deps) {
       const replaced = !r.replaced ? ''
         : r.replaced.role === r.role ? ` It replaces the earlier invitation as ${r.roleLabel}, whose link no longer works.`
         : ` It replaces the earlier invitation as ${r.replaced.roleLabel}, whose link no longer works: they now join as ${r.roleLabel}.`;
-      return r.sent ? say(`Invitation sent to ${r.email}.${replaced} The link expires in 7 days.`) : say(`${unsent(r.email)}${replaced}`, 'error');
+      return r.sent ? say(`Invitation sent${r.name ? ` to ${r.name}` : ''}.${replaced} The link expires in 7 days.`) : say(`${unsent(r.name)}${replaced}`, 'error');
     });
 
     action(prefix, '/team/invites/:invId/resend', async (req, say) => {
       const r = await clientTeam.resend(db, req.workspace, req.user, req.params.invId);
       await logAction(req.user.id, req.workspace.id, 'client_team_invite_resent', 'user_invitation', r.id,
         { email: r.email, sent: r.sent }, auditCtx(req));
-      return r.sent ? say(`Invitation sent again to ${r.email}. The earlier link no longer works.`) : say(unsent(r.email), 'error');
+      return r.sent ? say(`Invitation sent again${r.name ? ` to ${r.name}` : ''}. The earlier link no longer works.`) : say(unsent(r.name), 'error');
     });
 
     action(prefix, '/team/invites/:invId/revoke', async (req, say) => {
       const r = await clientTeam.revoke(db, req.workspace, req.user, req.params.invId);
       await logAction(req.user.id, req.workspace.id, 'client_team_invite_revoked', 'user_invitation', r.id, { email: r.email }, auditCtx(req));
-      return say(`Invitation to ${r.email} withdrawn.`);
+      return say(`Invitation${r.name ? ` to ${r.name}` : ''} withdrawn.`);
     });
 
     action(prefix, '/team/members/:userId/remove', async (req, say, res) => {

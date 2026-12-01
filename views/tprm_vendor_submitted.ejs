@@ -18,7 +18,7 @@
       <section class="vq-page vq-card" aria-labelledby="submitted-title">
         <header class="vq-card-head">
           <p class="vq-section-where">Finish</p>
-          <h2 class="vq-section-title" id="submitted-title">Questionnaire submitted</h2>
+          <h2 class="vq-section-title" id="submitted-title" data-vendor-submitted-title><%= locals.title ? title + ' submitted' : 'Questionnaire submitted' %></h2>
         </header>
         <div class="vq-card-body">
           <p data-vendor-submitted>Submitted on <%= tpf.dayTime(submittedAt, { zone: true }) %>.</p>

@@ -37,13 +37,14 @@
   const daysText = daysLeft == null ? '' : daysLeft > 1 ? daysLeft + ' days left' : daysLeft === 1 ? '1 day left' : daysLeft === 0 ? 'last day' : '';
   const ready = !p.problems.length;
   const reviewerName = ctx.issuer ? (ctx.issuer.name || ctx.issuer.email) : null;
-  const askerOf = c => c.asked_by_name || (p.firm.name ? 'The reviewers at ' + p.firm.name : 'The reviewers');
+  const askerOf = c => (c.asked_by_name ? [c.asked_by_name, brandName].filter(Boolean).join(', ') : (brandName || 'The reviewer'));
+  const commentBy = c => (c.kind === 'firm' ? (c.authorName ? [c.authorName, brandName].filter(Boolean).join(', ') : (brandName || 'The reviewer')) : c.name);
   const firstName = n => String(n || '').split(' ')[0];
   const extOf = name => { const m = /\.([A-Za-z0-9]{1,5})$/.exec(String(name || '')); return m ? m[1].toUpperCase() : 'FILE'; };
   const usedIn = (qid, fid) => allQuestions.filter(x => x.id !== qid && x.files.some(f => f.id === fid)).map(x => x.id);
   const onShelf = fid => p.shelf.some(d => d.id === fid);
   const isOpenQ = q => q.asked && q.rules.required !== false && !(q.answer && q.answer.response);
-  const guidanceHtml = g => { const m = /^A good answer includes:?\s*([\s\S]*)$/.exec(g || ''); return m ? '<b>A good answer includes</b> ' + attrText(m[1]) : attrText(g); };
+  const guidanceHtml = g => { const m = /^Include details on\s+([\s\S]*)$/.exec(g || ''); return m ? '<b>Include details on</b> ' + attrText(m[1]) : attrText(g); };
   function attrText(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
   const infoIcon = '<svg class="vq-i" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M17 22v-8h-4v2h2v6h-3v2h8v-2zM16 8a1.5 1.5 0 101.5 1.5A1.5 1.5 0 0016 8z"/><path d="M16 30a14 14 0 1114-14 14 14 0 01-14 14zm0-26a12 12 0 1012 12A12 12 0 0016 4z"/></svg>';
   const downloadIcon = '<svg class="vq-i" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M26 24v4H6v-4H4v4a2 2 0 002 2h20a2 2 0 002-2v-4zM26 14l-1.41-1.41L17 20.17V2h-2v18.17l-7.59-7.58L6 14l10 10 10-10z"/></svg>';
@@ -61,16 +62,17 @@
   <a class="vq-skip" href="#main">Skip to the content</a>
   <% if (locals.firmEntry) { %><div class="vq-firm-entry" role="note" data-vendor-firm-entry>You are entering answers for the third party, as <%= firmEntry.name %>. Each answer you save shows that you entered it. <a href="<%= firmEntry.back %>?step=questionnaire#questionnaire">Back to the assessment</a></div><% } %>
   <% const attr = v => String(v).replace(/&/g, '&amp;').replace(/"/g, '&#34;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-     const sectionNav = answering ? include('partials/tprm_vendor_qmenu', { p, ctx, base, view, section, formId: onSection ? FORM_ID : null, contractInfo: locals.contractInfo || null, issueCount: locals.issueCount || null, assigned: locals.assigned || null, signedIn: locals.signedIn || null }) : '';
+     const sectionNav = answering ? include('partials/tprm_vendor_qmenu', { p, ctx, base, view, section, formId: onSection ? FORM_ID : null, issueCount: locals.issueCount || null, assigned: locals.assigned || null, signedIn: locals.signedIn || null }) : '';
      const meta = [];
-     if (ctx.expiresAt) meta.push('<span class="vq-due" data-vendor-deadline>Due <strong>' + attr(fmtDay(ctx.expiresAt)) + '</strong>' + (daysText ? ' · ' + daysText : '') + '</span>');
-     if (ctx.issuer) meta.push('<span data-vendor-reviewer>Reviewer <a href="mailto:' + attr(ctx.issuer.email) + '"><strong>' + attr(reviewerName) + '</strong></a>' + (brandName ? ', ' + attr(brandName) : '') + '</span>');
-     if (view === 'start' && ctx.recipientName && !(frame && frame.me)) meta.push('<span>Sent to <span data-vendor-recipient>' + attr(ctx.recipientName) + '</span></span>');
+     if (locals.reviewName) meta.push('<span data-vendor-review-name>' + attr(locals.reviewName) + '</span>');
+     if (ctx.expiresAt) meta.push('<span class="vq-due" data-vendor-deadline>Due <strong>' + attr(fmtDay(ctx.expiresAt)) + '</strong>' + (daysText ? ', ' + daysText : '') + '</span>');
      let actions = '';
      if (answering) {
        actions += '<a class="vq-btn vq-btn--band" href="' + attr(base) + '/spreadsheet" data-vendor-toolbar-excel>' + downloadIcon + 'Excel</a>';
        if (view !== 'confirm') {
-         if (!ready) actions += '<button class="vq-btn vq-btn--band-main" type="button" disabled title="Submit opens once every required answer is in" aria-describedby="vq-submit-why" data-vendor-toolbar-submit>Submit</button><span class="sr-only" id="vq-submit-why">Submit opens once every required answer is in.</span>';
+         const why = 'Some answers are still needed. See what is missing.';
+         if (!ready && onSection) actions += '<button class="vq-btn vq-btn--band" type="submit" form="' + FORM_ID + '" name="go" value="review" formnovalidate title="' + why + '" aria-describedby="vq-submit-why" data-vendor-toolbar-submit="not-ready">Submit</button><span class="sr-only" id="vq-submit-why">' + why + '</span>';
+         else if (!ready) actions += '<a class="vq-btn vq-btn--band" href="' + attr(base) + '?view=review" title="' + why + '" aria-describedby="vq-submit-why" data-vendor-toolbar-submit="not-ready">Submit</a><span class="sr-only" id="vq-submit-why">' + why + '</span>';
          else if (onSection) actions += '<button class="vq-btn vq-btn--band-main" type="submit" form="' + FORM_ID + '" name="go" value="review" formnovalidate data-vendor-toolbar-submit>Submit</button>';
          else actions += '<a class="vq-btn vq-btn--band-main" href="' + attr(base) + '?view=review" data-vendor-toolbar-submit>Submit</a>';
        }
@@ -83,9 +85,9 @@
     <button type="submit" form="<%= FORM_ID %>" name="intent" value="save" class="vq-default-submit" tabindex="-1" aria-hidden="true" data-vendor-default-submit>Save</button>
   <% } %>
   <%- include('partials/tprm_vq_top', { frame, band: {
-        eyebrow: [frame && frame.orgName, locals.reviewName].filter(Boolean).join(' · '),
+        eyebrow: '',
         h1Attrs: ' data-vendor-cover-title',
-        titleHtml: 'Security questionnaire',
+        titleHtml: ctx.kind === 'extra' ? attr(ctx.title) : 'Security questionnaire',
         metaHtml: meta,
         progress: answering ? { answered: p.answered, total: p.total } : null,
         actionsHtml: actions,
@@ -123,7 +125,7 @@
               <p class="vq-item-text"><%= c.question %></p>
               <% if (c.answer && c.answer.response) { %><p class="vq-item-sub vq-pre" data-vendor-clarify-answer>Your answer: <%= c.answerText ? c.answerText : p.responseLabels[c.answer.response] + (c.answer.detail ? ': ' + c.answer.detail : '') %></p><% } %>
               <div class="vq-thread">
-                <p class="vq-thread-head"><strong><%= askerOf(c) %></strong> <span class="vq-thread-when"><%= c.asked_by_name && brandName ? brandName + ' reviewer · ' : '' %>asked on <%= fmtDay(c.asked_at) %></span><span class="vq-thread-tag">Awaiting your reply</span></p>
+                <p class="vq-thread-head"><strong><%= askerOf(c) %></strong> <span class="vq-thread-when">asked on <%= fmtDay(c.asked_at) %></span><span class="vq-thread-tag">Awaiting your reply</span></p>
                 <p class="vq-item-quote vq-pre vq-thread-body"><%= c.body %></p>
                 <div class="vq-field">
                   <label class="vq-label" for="cr-<%= c.id %>">Your response</label>
@@ -142,7 +144,7 @@
               <p class="vq-item-ref">Question <%= c.question_id %>. Response sent; waiting for the reviewers.</p>
               <p class="vq-item-text"><%= c.question %></p>
               <div class="vq-thread vq-thread--done">
-                <p class="vq-item-label">The reviewers asked</p>
+                <p class="vq-item-label"><%= askerOf(c) %> asked</p>
                 <p class="vq-item-quote vq-pre"><%= c.body %></p>
                 <p class="vq-item-label">You responded on <%= fmtDay(c.responded_at) %></p>
                 <p class="vq-item-quote vq-pre"><%= c.response %></p>
@@ -166,6 +168,7 @@
         <div class="vq-card vq-card--start">
         <section class="vq-start" aria-labelledby="start-title" data-vendor-start-page>
           <header class="vq-card-head"><p class="vq-section-where">Before you start</p><h2 class="vq-section-title" id="start-title">Overview</h2></header>
+          <% if (locals.welcome) { %><%- include('partials/tprm_welcome', { welcome, attr: 'data-vendor-welcome' }) %><% } %>
           <p class="vq-start-lead" data-vendor-start-count><%= plural(p.total, 'question') %> in <%= plural(p.sections.length, 'section') %>. Answer them in any order, then submit once every required answer is in.</p>
           <% const asked = ['iso27001', 'soc2_type2'].filter(k => p.reports.inQuestions[k]); if (asked.length && !p.coveredDocuments) { const sIdx = p.reports.questionSection[asked[0]];
                const soaWhere = p.reports.soaOnExtra ? 'as a second file on ASR-01, or on ASR-02' : 'as a second file on ASR-01';
@@ -174,7 +177,6 @@
                  : 'a current SOC 2 Type II report, answer ASR-03 with the report attached and its period end date: it covers the documents for ' + plural(p.reports.others[k], 'other question'); %><p class="vq-start-note" data-vendor-report-hint>If you hold <%= asked.map(tipFor).join('. If you hold ') %>. Answer <%= asked.length > 1 ? 'them' : 'it' %> first in <a href="<%= sectionHref(sIdx) %>"><%= p.sections[sIdx - 1].title %></a>. Naming a document is not enough here: the files are needed.</p><% } %>
           <% if (p.coveredDocuments) { %><p data-vendor-report-covered>Your certificate or report covers the documents for <%= plural(p.coveredDocuments, 'question') %>, so they need none of their own.</p><% } %>
           <% if (p.lastTime) { %><p class="vq-start-note" data-vendor-last-time-note>Some answers are filled in from your answers of <%= fmtDay(p.lastTime) %>, marked "From last time". Confirm each one is still correct, or change it.</p><% } %>
-          <% if (locals.contractInfo && contractInfo) { %><p class="vq-start-note" data-vendor-contract-note>Also tell us which <a href="<%= base %>/contract">contract clauses</a> your contract with <%= ctx.clientName %> has: <%= contractInfo.answered %> of <%= contractInfo.total %> marked so far.</p><% } %>
           <% if (locals.signedIn && locals.colleagues && !locals.firmEntry) { %><p class="vq-start-note" data-vendor-invite-line><% if (signedIn.role === 'main') { %>Need help answering? <a href="/vendor/p/people#people-<%= signedIn.third_party_id %>" data-vendor-invite>Invite a colleague</a>.<% } else { %>Need help answering? Your main contact can invite a colleague: <a href="/vendor/p/people#people-<%= signedIn.third_party_id %>" data-vendor-invite>see who that is</a>.<% } %></p><% } %>
           <% if (p.aiAddedByAnswer) { %><p class="vq-start-note" id="ai-services">An <strong>AI Services</strong> section has been added because you answered Yes to AIS-01.</p><% } %>
           <% if (p.sections.length) { %>
@@ -239,7 +241,7 @@
         <% if (p.sections.length) { %>
           <section class="vq-page vq-page--follow vq-card-part" id="spreadsheet" aria-labelledby="sheet-title" data-vendor-spreadsheet>
             <h2 class="vq-h2" id="sheet-title">Answer in a spreadsheet <span class="vq-optional">optional</span></h2>
-            <p class="vq-lead">Download the questions with your saved answers, fill them in and upload the file. Empty rows keep what is saved. Nothing is submitted. Documents are added on this site, not in the spreadsheet.</p>
+            <p class="vq-lead">Download the questions with your saved answers, fill them in and upload the file. Leave an answer blank in the spreadsheet to keep the answer you already saved. Nothing is submitted. Documents are added on this site, not in the spreadsheet.</p>
             <p><a class="vq-btn vq-btn--secondary" href="<%= base %>/spreadsheet" data-vendor-sheet-download>Download the spreadsheet</a></p>
             <% if (!locals.firmEntry) { %>
             <form method="POST" action="<%= base %>/spreadsheet" enctype="multipart/form-data" class="vq-sheet-form" data-vendor-sheet-upload>
@@ -440,7 +442,7 @@
                 <% if (covered) { %>
                   <p class="vq-doc-line"><span data-vendor-evidence-covered><%= q.badge.label %></span>, so no document is needed here.</p>
                 <% } else if (q.evidence) { %>
-                  <p class="vq-doc-line"<% if (required) { %> data-vendor-evidence-required<% } %>><%= required ? 'Document for this answer' : 'Document, if you have one' %>: <%= q.evidence %><%= /[.!?]$/.test(q.evidence) ? '' : '.' %></p>
+                  <p class="vq-doc-line"<% if (required) { %> data-vendor-evidence-required<% } %>><%= q.evidenceAsk ? (required ? q.evidenceAsk.required : q.evidenceAsk.optional) : '' %></p>
                 <% } else if (required) { %>
                   <p class="vq-doc-line" data-vendor-evidence-required>This answer needs a supporting document.</p>
                 <% } %>
@@ -484,7 +486,7 @@
               <% } %>
               <% if (q.comments.length) { %>
                 <ul class="vq-comments" data-vendor-comments="<%= q.id %>">
-                  <% q.comments.forEach(c => { %><li><span class="vq-comment-by"><%= c.name %>, <%= fmtWhen(c.at) %></span><span class="vq-pre"><%= c.body %></span></li><% }) %>
+                  <% q.comments.forEach(c => { %><li><span class="vq-comment-by"><%= commentBy(c) %> · <%= fmtWhen(c.at) %></span><span class="vq-pre"><%= c.body %></span></li><% }) %>
                 </ul>
               <% } %>
               <% const cv = locals.postedComments && typeof postedComments[q.id] === 'string' ? postedComments[q.id] : ''; %>
@@ -634,7 +636,7 @@
 
   <div class="vq-pagefoot">
     <% if (answering) { %><p class="vq-phone-excel"><a href="<%= base %>/spreadsheet">Download as Excel</a></p><% } %>
-    <%- include('partials/tprm_vendor_footer', { firm: p.firm, expiresAt: null, note: locals.signedIn ? '' : 'Do not share this link.', runBy: brandName ? { firm: brandName, client: ctx.clientName, logo: frame && frame.firm ? frame.firm.logo : null, logoOnDark: !!(frame && frame.firm && frame.firm.logoOnDark) } : null }) %>
+    <%- include('partials/tprm_vendor_footer', { firm: p.firm, expiresAt: null, note: locals.signedIn ? '' : 'Do not share this link.', contact: ctx.issuer ? { name: reviewerName, email: ctx.issuer.email, firm: brandName } : null, runBy: brandName ? { firm: brandName, client: ctx.clientName, logo: frame && frame.firm ? frame.firm.logo : null, logoOnDark: !!(frame && frame.firm && frame.firm.logoOnDark) } : null }) %>
   </div>
 </body>
 </html>

@@ -1,6 +1,7 @@
 'use strict';
 
-const { withToast } = require('../lib/http-helpers');
+const { withFlash } = require('../lib/flash');
+const { withToast, withoutAddresses } = require('../lib/http-helpers');
 const register = require('../lib/tprm/register');
 const assessments = require('../lib/tprm/assessments');
 const questionnaires = require('../lib/tprm/questionnaires');
@@ -10,19 +11,32 @@ const answerRules = require('../lib/tprm/answer-rules');
 const { TprmError } = require('../lib/tprm/errors');
 const tpf = require('../lib/tprm/format');
 
-const BASE = '/tprm/clients/:wsId/third-parties/:tpId/assessments/:aid/questionnaire';
+const A_BASE = '/tprm/clients/:wsId/third-parties/:tpId/assessments/:aid';
+const BASE = `${A_BASE}/questionnaire`;
+const EXTRA = `${A_BASE}/questionnaires/:qid`;
 
 function registerRoutes(app, { db, requireAuth, handler, renderAssessment }) {
-  const stepUrl = (actor, tpId, aid) => `/tprm/clients/${actor.ws.id}/third-parties/${Number(tpId)}/assessments/${Number(aid)}?step=questionnaire#questionnaire`;
-  const answersUrl = (actor, tpId, aid, body, anchor = 'questionnaire-answers') => {
+  const qPart = req => (req.params.qid ? `&q=${Number(req.params.qid)}` : '');
+  const stepUrl = (actor, tpId, aid, req = null) => `/tprm/clients/${actor.ws.id}/third-parties/${Number(tpId)}/assessments/${Number(aid)}?step=questionnaire${req ? qPart(req) : ''}#questionnaire`;
+  const answersUrl = (actor, tpId, aid, body, anchor = 'questionnaire-answers', req = null) => {
     const filter = review.FILTERS.includes(String(body && body.answers_filter)) ? `&answers=${body.answers_filter}` : '';
     const stepKey = anchor === 'questionnaire' ? 'questionnaire' : 'review';
-    return `/tprm/clients/${actor.ws.id}/third-parties/${Number(tpId)}/assessments/${Number(aid)}?step=${stepKey}${filter}#${anchor}`;
+    return `/tprm/clients/${actor.ws.id}/third-parties/${Number(tpId)}/assessments/${Number(aid)}?step=${stepKey}${filter}${req ? qPart(req) : ''}#${anchor}`;
+  };
+  const scoped = (req, _res, next) => {
+    req.body = req.body && typeof req.body === 'object' ? req.body : {};
+    if (req.params.qid) req.body.questionnaire_id = String(Number(req.params.qid) || '');
+    else delete req.body.questionnaire_id;
+    return next();
+  };
+  const post = (suffix, ...fns) => {
+    app.post(`${BASE}${suffix}`, requireAuth, scoped, ...fns);
+    app.post(`${EXTRA}${suffix}`, requireAuth, scoped, ...fns);
   };
 
   const step = fn => async (req, res, actor) => {
     const thirdParty = await register.getThirdParty(db, actor, req.params.tpId);
-    const back = stepUrl(actor, thirdParty.id, req.params.aid);
+    const back = stepUrl(actor, thirdParty.id, req.params.aid, req);
     try {
       return await fn(req, res, actor, thirdParty, back);
     } catch (err) {
@@ -31,21 +45,38 @@ function registerRoutes(app, { db, requireAuth, handler, renderAssessment }) {
     }
   };
 
-  app.post(BASE, requireAuth, handler(step(async (req, res, actor, thirdParty, back) => {
+  app.post(BASE, requireAuth, scoped, handler(step(async (req, res, actor, thirdParty, back) => {
     const q = await questionnaires.prepare(db, actor, thirdParty.id, req.params.aid, req.body);
-    return res.redirect(withToast(back, `Questionnaire prepared: ${q.vendor_question_count} questions for the third party`));
+    const extras = (await questionnaires.listForAssessment(db, actor.ws.id, q.assessment_id)).filter(x => questionnaires.isExtra(x) && x.status === 'draft').length;
+    return res.redirect(withToast(back, `Questionnaire prepared: ${q.vendor_question_count} questions for the third party`
+      + (extras ? `, and ${extras} more questionnaire${extras === 1 ? '' : 's'} prepared with it, sent with its link` : '')));
   }), { permission: 'tp.manage' }));
 
-  app.post(`${BASE}/modules`, requireAuth, handler(step(async (req, res, actor, thirdParty, back) => {
+  app.post(`${A_BASE}/questionnaires`, requireAuth, scoped, handler(step(async (req, res, actor, thirdParty) => {
+    const added = await questionnaires.addQuestionnaires(db, actor, thirdParty.id, req.params.aid, req.body);
+    let emailed = null;
+    if (req.body.send_email === '1') emailed = await questionnaires.emailLinks(db, actor, added.assessment, added.created);
+    const assessment = await assessments.getAssessment(db, actor, thirdParty.id, req.params.aid);
+    const first = added.created[0].request;
+    return renderAssessment(req, res, actor, thirdParty, assessment, {
+      newLink: {
+        url: added.created[0].url, title: added.created[0].title,
+        recipientName: first.recipient_name, recipientEmail: first.recipient_email, expiresAt: first.expires_at,
+        replaced: false, emailed, added: true, also: added.created.slice(1).map(c => ({ url: c.url, title: c.title, expiresAt: c.request.expires_at })),
+      },
+    });
+  }), { permission: 'tp.manage' }));
+
+  post('/modules', handler(step(async (req, res, actor, thirdParty, back) => {
     const result = await questionnaires.changeModule(db, actor, thirdParty.id, req.params.aid, req.body);
     return res.redirect(withToast(back, `${result.module} ${result.op === 'add' ? 'added' : 'removed'}: `
       + `${result.questionnaire.vendor_question_count} questions for the third party`));
   }), { permission: 'tp.manage' }));
 
-  app.post(`${BASE}/links`, requireAuth, handler(step(async (req, res, actor, thirdParty) => {
+  post('/links', handler(step(async (req, res, actor, thirdParty) => {
     const created = await questionnaires.createLink(db, actor, thirdParty.id, req.params.aid, req.body);
     let emailed = null;
-    if (req.body.send_email === '1') emailed = await questionnaires.emailLink(db, actor, created.assessment, created.request, created.url);
+    if (req.body.send_email === '1') emailed = await questionnaires.emailLinks(db, actor, created.assessment, [created, ...created.also]);
     const assessment = await assessments.getAssessment(db, actor, thirdParty.id, req.params.aid);
     return renderAssessment(req, res, actor, thirdParty, assessment, {
       newLink: {
@@ -55,22 +86,24 @@ function registerRoutes(app, { db, requireAuth, handler, renderAssessment }) {
         expiresAt: created.request.expires_at,
         replaced: created.replaced.length > 0,
         emailed,
+        title: req.params.qid ? created.title : null,
+        also: created.also.map(c => ({ url: c.url, title: c.title, expiresAt: c.request.expires_at })),
       },
     });
   }), { permission: 'tp.manage' }));
 
-  app.post(`${BASE}/not-returned`, requireAuth, handler(step(async (req, res, actor, thirdParty, back) => {
+  post('/not-returned', handler(step(async (req, res, actor, thirdParty, back) => {
     const result = await questionnaires.closeNotReturned(db, actor, thirdParty.id, req.params.aid, req.body);
     return res.redirect(withToast(back, `Questionnaire closed as not returned${result.revoked.length ? ': the link no longer works' : ''}`));
   }), { permission: 'tp.manage' }));
 
-  app.post(`${BASE}/remind`, requireAuth, handler(step(async (req, res, actor, thirdParty, back) => {
+  post('/remind', handler(step(async (req, res, actor, thirdParty, back) => {
     const a = await require('../lib/tprm/assessments').getAssessment(db, actor, thirdParty.id, req.params.aid);
-    const r = await require('../lib/tprm/messages').manualReminder(db, { workspaceId: actor.ws.id, assessmentId: a.id, actorId: req.user.id, actorName: req.user.name });
-    return res.redirect(withToast(back, r.sent ? `Reminder sent to ${r.recipient || 'the third party'}${r.recipientEmail ? ` at ${r.recipientEmail}` : ''}, and recorded in the assessment history` : `No reminder sent: ${r.reason}`, r.sent ? undefined : 'error'));
+    const r = await require('../lib/tprm/messages').manualReminder(db, { workspaceId: actor.ws.id, assessmentId: a.id, questionnaireId: req.params.qid || null, actorId: req.user.id, actorName: req.user.name });
+    return res.redirect(withFlash(req, back, r.sent ? `Reminder sent to ${r.recipient || 'the third party'}, and recorded in the assessment history` : `No reminder sent: ${r.reason}`, r.sent ? undefined : 'error'));
   }), { permission: 'tp.manage' }));
 
-  app.post(`${BASE}/links/:lid/revoke`, requireAuth, handler(step(async (req, res, actor, thirdParty, back) => {
+  post('/links/:lid/revoke', handler(step(async (req, res, actor, thirdParty, back) => {
     await questionnaires.revokeLink(db, actor, thirdParty.id, req.params.aid, req.params.lid, req.body);
     return res.redirect(withToast(back, 'Link revoked: it no longer opens the questionnaire'));
   }), { permission: 'tp.manage' }));
@@ -87,10 +120,10 @@ function registerRoutes(app, { db, requireAuth, handler, renderAssessment }) {
   };
   const acceptedMessage = r => `${r.count} plain answer${r.count === 1 ? '' : 's'} accepted as Satisfactory (${r.scope})`;
 
-  app.post(`${BASE}/answers/:ansId/conclusion.json`, requireAuth, handler(json(async (req, actor, thirdParty) => {
+  post('/answers/:ansId/conclusion.json', handler(json(async (req, actor, thirdParty) => {
     const result = await review.setConclusion(db, actor, thirdParty.id, req.params.aid, req.params.ansId, req.body || {});
     const state = await review.reviewState(db, actor, result.questionnaireId);
-    const filterCounts = await review.filterCounts(db, actor, thirdParty.id, req.params.aid);
+    const filterCounts = await review.filterCounts(db, actor, thirdParty.id, req.params.aid, req.params.qid || null);
     const a = result.answer;
     return {
       unchanged: !!result.unchanged,
@@ -103,13 +136,13 @@ function registerRoutes(app, { db, requireAuth, handler, renderAssessment }) {
     };
   })));
 
-  app.post(`${BASE}/accept-plain.json`, requireAuth, handler(json(async (req, actor, thirdParty) => {
+  post('/accept-plain.json', handler(json(async (req, actor, thirdParty) => {
     const result = await review.acceptPlain(db, actor, thirdParty.id, req.params.aid, req.body || {});
     return { accepted: result.count, scope: result.scope, message: acceptedMessage(result) };
   })));
 
-  app.post(`${BASE}/accept-plain`, requireAuth, handler(step(async (req, res, actor, thirdParty) => {
-    const back = answersUrl(actor, thirdParty.id, req.params.aid, req.body);
+  post('/accept-plain', handler(step(async (req, res, actor, thirdParty) => {
+    const back = answersUrl(actor, thirdParty.id, req.params.aid, req.body, undefined, req);
     try {
       return res.redirect(withToast(back, acceptedMessage(await review.acceptPlain(db, actor, thirdParty.id, req.params.aid, req.body))));
     } catch (err) {
@@ -118,32 +151,32 @@ function registerRoutes(app, { db, requireAuth, handler, renderAssessment }) {
     }
   }), { permission: 'tp.manage' }));
 
-  app.post(`${BASE}/answers/:ansId/review`, requireAuth, handler(step(async (req, res, actor, thirdParty) => {
+  post('/answers/:ansId/review', handler(step(async (req, res, actor, thirdParty) => {
     const result = await review.setConclusion(db, actor, thirdParty.id, req.params.aid, req.params.ansId, req.body);
-    return res.redirect(withToast(answersUrl(actor, thirdParty.id, req.params.aid, req.body, `answer-${Number(req.params.ansId)}`),
+    return res.redirect(withToast(answersUrl(actor, thirdParty.id, req.params.aid, req.body, `answer-${Number(req.params.ansId)}`, req),
       result.unchanged ? 'No changes to save' : `Conclusion saved for ${result.answer.question_id}: ${review.CONCLUSION_LABELS[result.answer.review_conclusion]}`));
   }), { permission: 'tp.manage' }));
 
-  app.post(`${BASE}/clarifications`, requireAuth, handler(step(async (req, res, actor, thirdParty) => {
+  post('/clarifications', handler(step(async (req, res, actor, thirdParty) => {
     const result = await review.askClarification(db, actor, thirdParty.id, req.params.aid, req.body);
-    return res.redirect(withToast(answersUrl(actor, thirdParty.id, req.params.aid, req.body),
+    return res.redirect(withToast(answersUrl(actor, thirdParty.id, req.params.aid, req.body, undefined, req),
       `Follow-up on ${result.questionId} saved, not sent yet. ${result.waiting} waiting: send them together from the top of the review`));
   }), { permission: 'tp.manage' }));
 
-  app.post(`${BASE}/clarifications/drafts/:did/remove`, requireAuth, handler(step(async (req, res, actor, thirdParty) => {
-    const result = await review.removeDraftClarification(db, actor, thirdParty.id, req.params.aid, req.params.did);
-    return res.redirect(withToast(answersUrl(actor, thirdParty.id, req.params.aid, req.body), `Follow-up on ${result.questionId} removed`));
+  post('/clarifications/drafts/:did/remove', handler(step(async (req, res, actor, thirdParty) => {
+    const result = await review.removeDraftClarification(db, actor, thirdParty.id, req.params.aid, req.params.did, req.body);
+    return res.redirect(withToast(answersUrl(actor, thirdParty.id, req.params.aid, req.body, undefined, req), `Follow-up on ${result.questionId} removed`));
   }), { permission: 'tp.manage' }));
 
-  app.post(`${BASE}/clarifications/send`, requireAuth, handler(step(async (req, res, actor, thirdParty) => {
-    const sent = await review.sendClarifications(db, actor, thirdParty.id, req.params.aid);
+  post('/clarifications/send', handler(step(async (req, res, actor, thirdParty) => {
+    const sent = await review.sendClarifications(db, actor, thirdParty.id, req.params.aid, req.body);
     const n = `${sent.count} follow-up${sent.count === 1 ? '' : 's'}`;
     let message;
     let kind;
     if (sent.needsLink) {
       try {
-        const r = await require('../lib/tprm/questionnaire-tracker').reopen(db, actor, req.params.aid);
-        message = r.emailed && r.emailed.ok ? `${n} sent to ${r.recipient} in one email, with a new link` : `${n} recorded and a new link made for ${r.recipient}, but the email was not sent: ${(r.emailed && r.emailed.error) || 'unknown error'}. Copy the link from the questionnaire step`;
+        const r = await require('../lib/tprm/questionnaire-tracker').reopen(db, actor, req.params.aid, req.params.qid || null);
+        message = r.emailed && r.emailed.ok ? `${n} sent to ${r.recipient} in one email, with a new link` : `${n} recorded and a new link made for ${r.recipient}, but the email was not sent: ${withoutAddresses((r.emailed && r.emailed.error) || 'unknown error')}. Copy the link from the questionnaire step`;
         if (!(r.emailed && r.emailed.ok)) kind = 'warn';
       } catch (err) {
         if (!(err instanceof TprmError)) throw err;
@@ -155,25 +188,25 @@ function registerRoutes(app, { db, requireAuth, handler, renderAssessment }) {
       message = r && r.ok ? `${n} sent to the third party in one email` : `${n} recorded: the third party sees them on its link, but the email was not sent${r && r.skipped === 'disabled' ? ' (email is switched off on this server)' : ''}`;
       if (!(r && r.ok)) kind = 'warn';
     }
-    return res.redirect(withToast(answersUrl(actor, thirdParty.id, req.params.aid, req.body), message, kind));
+    return res.redirect(withFlash(req, answersUrl(actor, thirdParty.id, req.params.aid, req.body, undefined, req), message, kind));
   }), { permission: 'tp.manage' }));
 
-  app.post(`${BASE}/clarifications/:cid/close`, requireAuth, handler(step(async (req, res, actor, thirdParty) => {
+  post('/clarifications/:cid/close', handler(step(async (req, res, actor, thirdParty) => {
     const result = await review.closeClarification(db, actor, thirdParty.id, req.params.aid, req.params.cid, req.body);
-    return res.redirect(withToast(answersUrl(actor, thirdParty.id, req.params.aid, req.body), `Clarification on ${result.questionId} closed`));
+    return res.redirect(withToast(answersUrl(actor, thirdParty.id, req.params.aid, req.body, undefined, req), `Clarification on ${result.questionId} closed`));
   }), { permission: 'tp.manage' }));
 
-  app.post(`${BASE}/reports/:rid/check`, requireAuth, handler(step(async (req, res, actor, thirdParty) => {
+  post('/reports/:rid/check', handler(step(async (req, res, actor, thirdParty) => {
     const result = await reports.checkReport(db, actor, thirdParty.id, req.params.aid, req.params.rid, req.body);
     const label = answerRules.KIND_LABELS[result.report.kind];
     const raised = result.raised.length;
     const asked = raised ? ` Evidence is asked for again on ${raised} question${raised === 1 ? '' : 's'}`
       + (result.needsLink ? ': issue a new link so the third party can answer.' : ': the third party sees it on its link.') : '';
-    return res.redirect(withToast(answersUrl(actor, thirdParty.id, req.params.aid, req.body, raised && result.needsLink ? 'questionnaire' : 'questionnaire-reports'),
+    return res.redirect(withToast(answersUrl(actor, thirdParty.id, req.params.aid, req.body, raised && result.needsLink ? 'questionnaire' : 'questionnaire-reports', req),
       `${label} ${result.status}.${asked}`));
   }), { permission: 'tp.manage' }));
 
-  app.post(`${BASE}/close`, requireAuth, handler(step(async (req, res, actor, thirdParty, back) => {
+  post('/close', handler(step(async (req, res, actor, thirdParty, back) => {
     await review.closeReview(db, actor, thirdParty.id, req.params.aid, req.body);
     return res.redirect(withToast(back, 'Review of the answers closed'));
   }), { permission: 'tp.manage' }));

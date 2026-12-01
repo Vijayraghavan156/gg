@@ -1,5 +1,6 @@
 'use strict';
 
+const { withFlash, takeFlash } = require('../lib/flash');
 const fs = require('fs');
 const crypto = require('crypto');
 const bcrypt = require('bcrypt');
@@ -9,7 +10,7 @@ const email = require('../lib/email');
 const { hashToken, INVITE_TTL_MS } = require('./auth');
 const { ALLOWED_FRAMEWORKS } = require('../lib/frameworks');
 const { clientSetup, needsSetup } = require('../lib/client-setup');
-const { withToast, redirectBack, auditCtx } = require('../lib/http-helpers');
+const { withToast, redirectBack, auditCtx, withoutAddresses } = require('../lib/http-helpers');
 const { buildWorkspaceTruth } = require('../lib/grc-truth');
 const { deleteWorkspace, workspaceStoredPaths } = require('../lib/workspace-deletion');
 const engagementDelivery = require('../lib/engagement-delivery');
@@ -360,7 +361,7 @@ function register(app, deps) {
   app.post('/workspaces/:wsId/update', requireAuth, requireWorkspace, requirePermission('workspace.update'), async (req, res) => {
     const {
       client_name, industry, scope, target_cert_date, stage, lead_consultant_id,
-      brand_display_name, brand_primary_color, brand_logo_path, sector,
+      brand_display_name, brand_primary_color, sector,
       updated_at_snapshot,
     } = req.body;
     const currentLeadId = parseInt(req.workspace.lead_consultant_id, 10) || null;
@@ -437,12 +438,12 @@ function register(app, deps) {
     const sql = usingCAS
       ? `UPDATE workspaces
            SET client_name=?, industry=?, scope=?, target_cert_date=?, stage=?, lead_consultant_id=?, engagement_outcome=?,
-               brand_display_name=?, brand_primary_color=?, brand_logo_path=?, sector=?, frameworks=?,
+               brand_display_name=?, brand_primary_color=?, sector=?, frameworks=?,
                updated_at=utc_now_text()
          WHERE id=? AND updated_at=?`
       : `UPDATE workspaces
            SET client_name=?, industry=?, scope=?, target_cert_date=?, stage=?, lead_consultant_id=?, engagement_outcome=?,
-               brand_display_name=?, brand_primary_color=?, brand_logo_path=?, sector=?, frameworks=?,
+               brand_display_name=?, brand_primary_color=?, sector=?, frameworks=?,
                updated_at=utc_now_text()
          WHERE id=?`;
     const args = [
@@ -450,7 +451,6 @@ function register(app, deps) {
       stage || 'gap_assessment', requestedLeadId, requestedOutcome,
       (brand_display_name || '').trim() || null,
       safeColor,
-      (brand_logo_path || '').trim() || null,
       (sector || '').trim() || null,
       JSON.stringify(frameworks),
       req.workspace.id,
@@ -598,12 +598,14 @@ function register(app, deps) {
        WHERE workspace_id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > utc_now_text()
        ORDER BY created_at DESC NULLS LAST`).all(ws.id);
 
+    const flash = takeFlash(req, res);
+    if (flash) res.locals.flash = flash;
     res.render('team_setup', {
       user: req.user, ws, active: 'team',
       firmPool, leadConsultant, firmMembers, clientMembers, pendingInvites,
       scopeConfirmed: !!ws.scope_confirmed_at,
-      notice: req.query.notice || null,
-      error: req.query.error || null
+      notice: req.query.notice || (flash && flash.kind !== 'error' ? flash.message : null),
+      error: req.query.error || (flash && flash.kind === 'error' ? flash.message : null)
     });
   });
 
@@ -662,7 +664,7 @@ function register(app, deps) {
     if (existing) {
       const which = existing.active ? 'active' : 'deactivated';
       return res.redirect('/workspaces/' + req.workspace.id + '/team?error=' + encodeURIComponent(
-        `An ${which} account already exists for ${email}. Open Admin → Users & access to reactivate, reset password, or add them to this workspace.`));
+        `An ${which} account already exists for that email address. Open Admin → Users & access to reactivate, reset password, or add them to this workspace.`));
     }
     await db.prepare(`UPDATE user_invitations SET revoked_at = utc_now_text()
        WHERE firm_id = ? AND workspace_id = ? AND email = ?
@@ -692,10 +694,9 @@ function register(app, deps) {
 
     if (sendError) {
       return res.redirect('/workspaces/' + req.workspace.id + '/team?error=' +
-        encodeURIComponent(`The invitation email did not send (${sendError}). Check the email settings under Admin, then invite them again.`));
+        encodeURIComponent(`The invitation email did not send (${withoutAddresses(sendError)}). Check the email settings under Admin, then invite them again.`));
     }
-    res.redirect('/workspaces/' + req.workspace.id + '/team?notice=' +
-      encodeURIComponent(`Invitation sent to ${email}. Link expires in 7 days.`));
+    res.redirect(withFlash(req, '/workspaces/' + req.workspace.id + '/team', `Invitation sent${name ? ` to ${name}` : ''}. Link expires in 7 days.`));
   });
 
   app.post('/workspaces/:wsId/team/revoke-invite/:invId', requireAuth, requireWorkspace, requirePermission('members.remove'), async (req, res) => {

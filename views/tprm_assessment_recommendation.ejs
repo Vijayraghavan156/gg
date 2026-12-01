@@ -17,7 +17,11 @@
   const issued = rd.issued;
 %>
 <div id="recommendation" class="tpa tpr" data-tprm-recommendation-step>
+<% function extrasWarning(where) { const xo = rd.extrasOut || []; if (!xo.length) return; %>
+  <p class="tpa-meta tprm-warn-text" data-tprm-rec-extras-out="<%= where %>"><%= xo.length === 1 ? '1 added questionnaire is' : xo.length + ' added questionnaires are' %> still with the supplier: <%= xo.map(x => x.title + ' (sent ' + rDay(x.sentAt) + ')').join(', ') %>. <%= xo.length === 1 ? 'Its answers' : 'Their answers' %> will not be part of this recommendation.</p>
+<% } %>
 <% function findingsList() { %>
+  <% extrasWarning('page') %>
   <% if (rd.questionnaireNotReturned) { %>
   <div class="tpr-block" data-tprm-rec-not-returned>
     <p class="tpa-label">Questionnaire for the third party</p>
@@ -33,7 +37,7 @@
         <% rd.findings.forEach((f, fi) => { %>
           <li data-tprm-rec-finding="<%= f.id %>"><span class="tpr-n"><%= fi + 1 %></span>
             <span><span class="tpr-finding-title"><%= f.title %></span>
-              <span class="tpa-meta"><%- include('partials/tprm_status', { text: rd.findingSeverityLabels[f.severity], tone: sevTone(f.severity) }) %><% if (f.control_ref) { %> · <%= f.control_ref %><% } %> · <%= rd.findingStatusLabels[f.status] %></span></span></li>
+              <span class="tpa-meta"><%- include('partials/tprm_status', { text: rd.findingSeverityLabels[f.severity], tone: sevTone(f.severity) }) %><% if (f.control_ref) { %> · <%= f.control_ref %><% } %> · <%= rd.findingStatusLabels[f.status] %><% if (f.after_recommendation_id) { %> · <span data-tprm-finding-after>Found after the recommendation</span><% } %></span></span></li>
         <% }) %>
       </ol>
     <% } %>
@@ -154,6 +158,8 @@
           <div data-tprm-rec-condition-rows class="tpr-conds">
             <% rows.forEach((c, i) => { %>
               <div data-tprm-rec-condition-row class="tpr-cond">
+                <% if (c.carried_from_condition_id) { %><input type="hidden" name="conditions[<%= i %>][carried_from]" value="<%= c.carried_from_condition_id %>">
+                  <p class="tpa-meta" data-tprm-rec-condition-carried="<%= c.id %>">Met on an earlier version<%= c.verified_by_name ? ', verified by ' + c.verified_by_name : '' %><%= c.verified_at ? ' on ' + rDay(c.verified_at) : '' %>. It stays met on this version unless you change it or its owner or due date.</p><% } %>
                 <div><label class="tpa-label" for="cond-<%= i %>-description">Condition <%= i + 1 %></label>
                   <textarea class="tpa-input" id="cond-<%= i %>-description" name="conditions[<%= i %>][description]" rows="2" maxlength="<%= R.LIMITS.condition %>"><%= c.description %></textarea></div>
                 <div class="tpr-row">
@@ -184,6 +190,7 @@
               <% if (rd.questionnaireBlocked) { %><li data-tprm-rec-questionnaire-blocked><%= rd.questionnaireBlocked %> <a href="?step=questionnaire">Go to the questionnaire</a></li><% } %></ul>
           </div>
         <% } %>
+        <% extrasWarning('submit') %>
         <div class="tpr-actions">
           <button class="tpa-btn" type="submit" name="intent" value="save" data-tprm-rec-save>Save draft</button>
           <button class="tpa-btn tpa-btn--primary" type="submit" name="intent" value="submit" data-tprm-rec-submit>Submit for review</button>
@@ -237,6 +244,7 @@
           <% } %>
           <div><label class="tpa-label" for="rec-issue-comment">Comment <span class="tpa-meta-inline">optional</span></label>
           <textarea class="tpa-input" id="rec-issue-comment" name="comment" rows="2" maxlength="<%= R.LIMITS.comment %>"></textarea></div>
+          <% extrasWarning('issue') %>
           <div class="tpr-actions tpr-actions--split">
             <span class="tpa-meta">Issuing fixes version <%= open.version %>: it cannot be changed afterwards.</span>
             <button class="tpa-btn tpa-btn--primary" type="submit" data-tprm-rec-issue>Approve and issue</button>
@@ -267,6 +275,7 @@
           <p class="tpa-meta">You wrote this recommendation: to issue it yourself, give a written reason. It is recorded and shown to the firm ("Self-issued by ..."); the client sees only when it was issued and by whom. Otherwise a second person issues it from the review queue.</p>
           <div><label class="tpa-label" for="rec-self-issue-reason">Self-issue reason</label>
           <textarea class="tpa-input" id="rec-self-issue-reason" name="self_issue_reason" rows="2" maxlength="1000" required></textarea></div>
+          <% extrasWarning('issue') %>
           <div class="tpr-actions"><button class="tpa-btn tpa-btn--primary" type="submit" data-tprm-rec-self-issue>Issue my own recommendation</button></div>
         </form>
         <% } else { %>

@@ -11,7 +11,7 @@ const path = require('node:path');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const bcrypt = require('bcrypt');
-const { completeAnswer, answerFormFields, bootClient, makeClient } = require('./helpers');
+const { completeAnswer, answerFormFields, bootClient, makeClient, flashOf } = require('./helpers');
 
 const ROOT = path.join(__dirname, '..');
 const BANK = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'tprm-question-bank.json'), 'utf8'));
@@ -100,6 +100,7 @@ async function tprmClient(name) {
 
 const idIn = (location, pattern) => Number((String(location).match(pattern) || [])[1]);
 const toast = res => decodeURIComponent(String(res.location || '').replace(/\+/g, ' '));
+const seen = async res => (/[?&]toast=/.test(String(res.location)) ? toast(res) : flashOf(consultant.session, res));
 const aBase = (ws, tp, a) => `/tprm/clients/${ws}/third-parties/${tp}/assessments/${a}`;
 const qBase = ctx => `${aBase(ctx.ws, ctx.tp, ctx.a)}/questionnaire`;
 const rBase = (ws, tp, a) => `${aBase(ws, tp, a)}/recommendations`;
@@ -316,7 +317,7 @@ test('4. follow-ups: saved while reviewing, sent together in one email with a ne
   assert.equal((await db.prepare('SELECT COUNT(*)::int AS n FROM tp_clarifications WHERE assessment_id=?').get(ctx.a)).n, 0, 'the third party sees nothing yet');
   const before = (await mails(c.id, 'tp_vendor_request')).length;
   res = await consultant.session.post(`${qBase(ctx)}/clarifications/send`, {});
-  assert.match(toast(res), /2 follow-ups sent to Priya Vendor in one email, with a new link/);
+  assert.match(await seen(res), /2 follow-ups sent to Priya Vendor in one email, with a new link/);
   const links = (await mails(c.id, 'tp_vendor_request')).slice(before);
   assert.equal(links.length, 1, 'one email');
   let m = links[0];
@@ -330,14 +331,14 @@ test('4. follow-ups: saved while reviewing, sent together in one email with a ne
   res = await consultant.session.post(`${qBase(ctx)}/clarifications`, { question_id: 'AIS-01', body: 'Is the register reviewed monthly?' });
   assert.match(toast(res), /saved, not sent yet/, toast(res));
   res = await consultant.session.post(`${qBase(ctx)}/clarifications/send`, {});
-  assert.match(toast(res), /1 follow-up sent to the third party in one email/);
+  assert.match(await seen(res), /1 follow-up sent to the third party in one email/);
   [m] = await mails(c.id, 'tprm:vendor_clarification');
   assert.equal(m.to_email, VENDOR);
   assert.match(m.subject, /^A question about your answers for /);
   assert.match(m.body_text, /about AIS-01:\s+Is the register reviewed monthly\?/);
   assert.match(m.body_text, /Answer it with the button below/);
   assert.ok(fs.readFileSync(process.env.EMAIL_DEV_OUTBOX, 'utf8').includes(`/vendor/q/${token}`), 'the same link');
-  assert.match(toast(await consultant.session.post(`${qBase(ctx)}/clarifications/send`, {})), /no follow-ups waiting/);
+  assert.match(await seen(await consultant.session.post(`${qBase(ctx)}/clarifications/send`, {})), /no follow-ups waiting/);
 
   const cl = await db.prepare("SELECT id FROM tp_clarifications WHERE assessment_id=? AND question_id='GOV-01'").get(ctx.a);
   const answered = await vpost('/vendor/q/', token, `/clarifications/${cl.id}`, [['response', 'Minutes attached.']]);
@@ -599,12 +600,13 @@ test('11. questionnaires out: listed until submitted; remind, reopen with a new 
   const act = `/tprm/clients/${c.id}/questionnaires-out/${ctx.a}`;
   const reminded = await consultant.session.post(`${act}/remind`, { show: 'all' });
   assert.equal(reminded.status, 302);
-  assert.match(toast(reminded), /Reminder sent to Priya Vendor/);
+  assert.match(await seen(reminded), /Reminder sent to Priya Vendor/);
+  assert.doesNotMatch(String(reminded.location), /@|%40/, 'the reminder redirect carries no email address');
 
   const before = (await vlinks(ctx.a)).length;
   const reopened = await consultant.session.post(`${act}/reopen`, {});
   assert.equal(reopened.status, 302);
-  assert.match(toast(reopened), /new link was emailed to Priya Vendor/);
+  assert.match(await seen(reopened), /new link was emailed to Priya Vendor/);
   const links = await vlinks(ctx.a);
   assert.equal(links.length, before + 1);
   assert.deepEqual(links.slice(0, -1).map(l => l.status), links.slice(0, -1).map(() => 'revoked'), 'the old link stops working');
@@ -638,12 +640,14 @@ test('12. a reminder that goes is confirmed and recorded with who sent it; one t
   try {
     failed = await consultant.session.post(`${act}/remind`, {});
   } finally { email.sendEmail = real; }
-  assert.match(toast(failed), /No reminder sent: the email to priya@thirdparty\.example\.net could not be sent \(mailbox unavailable\)/);
+  assert.match(await seen(failed), /No reminder sent: the email to Priya Vendor could not be sent \(mailbox unavailable\)/);
+  assert.doesNotMatch(String(failed.location), /@|%40/, 'no email address travels in the redirect');
   const retried = await consultant.session.post(`${act}/remind`, {});
-  assert.match(toast(retried), /Reminder sent to Priya Vendor at priya@thirdparty\.example\.net, and recorded in the assessment history/,
+  assert.match(await seen(retried), /Reminder sent to Priya Vendor, and recorded in the assessment history/,
     'a failed send does not count as the reminder for today');
+  assert.doesNotMatch(String(retried.location), /@|%40/, 'nor when it goes');
   const again = await consultant.session.post(`${act}/remind`, {});
-  assert.match(toast(again), /No reminder sent: a reminder already went today/);
+  assert.match(await seen(again), /No reminder sent: a reminder already went today/);
   const history = await consultant.session.get(`${aBase(c.id, ctx.tp, ctx.a)}?step=history`);
   assert.match(history.text, new RegExp(`${consultant.name || 'Consultant'}[^<]* sent a reminder to the third party \\(Priya Vendor\\) by email|sent a reminder to the third party \\(Priya Vendor\\) by email`));
   assert.match(history.text, /Email to the third party \(Priya Vendor\) not sent/);
@@ -667,7 +671,7 @@ test('12b. nothing is emailed to an exited third party, and the reminder button 
   const before = (await db.prepare('SELECT COUNT(*)::int AS n FROM email_outbox WHERE workspace_id=?').get(c.id)).n;
   const act = `/tprm/clients/${c.id}/questionnaires-out/${ctx.a}`;
   const reminded = await consultant.session.post(`${act}/remind`, {});
-  assert.match(toast(reminded), /No reminder sent: the third party has exited, so its links no longer open and nothing is emailed to it/);
+  assert.match(await seen(reminded), /No reminder sent: the third party has exited, so its links no longer open and nothing is emailed to it/);
   const r = await messages.manualReminder(db, { workspaceId: c.id, assessmentId: ctx.a });
   assert.deepEqual(r, { sent: false, reason: 'the third party has exited, so its links no longer open and nothing is emailed to it' });
   const a = await db.prepare('SELECT a.*, t.name AS third_party_name FROM tp_assessments a JOIN tp_third_parties t ON t.id = a.third_party_id WHERE a.id = ?').get(ctx.a);

@@ -24,6 +24,7 @@
     <% } %>
     <% if (typeof fromDataLocation !== 'undefined' && fromDataLocation) { %><div class="callout tpu-span-all" role="status" data-tprm-finding-from-data-location="<%= fromDataLocation.kind %>">Raised from a data-location flag: the client's rulebooks require its data to stay in <strong><%= fromDataLocation.country_name %></strong>. Check every field before you add the finding.</div><% } %>
     <% if (typeof fromAnswer !== 'undefined' && fromAnswer) { %>
+      <input type="hidden" name="source_answer_id" value="<%= fromAnswer.id %>">
       <div class="callout tpu-span-all" role="status" data-tprm-finding-from-answer="<%= fromAnswer.question_id %>">
         Raised from the third party's answer to <strong><%= fromAnswer.question_id %></strong>. The control, severity (from the tier), title (from the question's theme), description and the third party's files are filled in: check them before you add the finding.
       </div>

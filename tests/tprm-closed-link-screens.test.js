@@ -11,7 +11,7 @@ const path = require('node:path');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const bcrypt = require('bcrypt');
-const { completeAnswer, answerFormFields, bootClient, makeClient, allSteps } = require('./helpers');
+const { completeAnswer, answerFormFields, bootClient, makeClient, allSteps, flashOf } = require('./helpers');
 
 const ROOT = path.join(__dirname, '..');
 const BANK = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'tprm-question-bank.json'), 'utf8'));
@@ -93,6 +93,7 @@ async function tprmClient(name, { firm = firmId } = {}) {
 
 const idIn = (location, pattern) => Number((String(location).match(pattern) || [])[1]);
 const toast = res => decodeURIComponent(String(res.location || '').replace(/\+/g, ' '));
+const seen = async res => (/[?&]toast=/.test(String(res.location)) ? toast(res) : flashOf(consultant.session, res));
 const aBase = (ws, tp, a) => `/tprm/clients/${ws}/third-parties/${tp}/assessments/${a}`;
 const qBase = ctx => `${aBase(ctx.ws, ctx.tp, ctx.a)}/questionnaire`;
 const assessmentRow = async id => db.prepare('SELECT * FROM tp_assessments WHERE id=?').get(id);
@@ -115,7 +116,7 @@ async function addThirdParty(ws, name) {
 
 async function startAssessment(ws, tp, answers) {
   const started = await consultant.session.post(`/tprm/clients/${ws}/third-parties/${tp}/assessments`, {});
-  assert.equal(started.status, 302, toast(started));
+  assert.equal(started.status, 302, await seen(started));
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
   const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
@@ -239,7 +240,7 @@ const peopleOf = async (ws, tp) => db.prepare(`SELECT * FROM tp_vendor_people WH
 
 async function addPerson(ws, tp, name, email, role) {
   const res = await consultant.session.post(`${tpBase(ws, tp)}/people`, { name, email, ...(role ? { role } : {}) });
-  assert.equal(res.status, 302, toast(res));
+  assert.equal(res.status, 302, await seen(res));
   return (await peopleOf(ws, tp)).find(p => p.email === email.toLowerCase());
 }
 
@@ -291,8 +292,8 @@ async function linkedTo(name, email, recipientName = 'Dan Roy') {
 async function danLeaves(ctx, domain) {
   const dan = await addPerson(ctx.ws, ctx.tp, 'Dan Roy', ctx.email);
   const eve = await addPerson(ctx.ws, ctx.tp, 'Eve Lal', `eve@${domain}`);
-  assert.match(toast(await consultant.session.post(`${tpBase(ctx.ws, ctx.tp)}/people/${eve.id}/main`, {})), /Eve Lal is now the main contact/);
-  assert.match(toast(await consultant.session.post(`${tpBase(ctx.ws, ctx.tp)}/people/${dan.id}/remove`, {})), /Dan Roy removed/);
+  assert.match(await seen(await consultant.session.post(`${tpBase(ctx.ws, ctx.tp)}/people/${eve.id}/main`, {})), /Eve Lal is now the main contact/);
+  assert.match(await seen(await consultant.session.post(`${tpBase(ctx.ws, ctx.tp)}/people/${dan.id}/remove`, {})), /Dan Roy removed/);
   return { dan, eve };
 }
 
@@ -360,7 +361,8 @@ test('the questionnaire step offers the reminder for a link that no longer opens
   assert.match(page, /data-tprm-remind-form/);
   assert.match(page, /data-tprm-remind-to="main">The link sent to Dan Roy no longer opens, so a reminder goes to Eve Lal, the main contact, at eve@remindmoved\.example, with a button to sign in\./);
   const sent = await consultant.session.post(`${qBase(ctx)}/remind`, {});
-  assert.match(toast(sent), /Reminder sent to Eve Lal at eve@remindmoved\.example/);
+  assert.match(await seen(sent), /Reminder sent to Eve Lal, and recorded/);
+  assert.doesNotMatch(String(sent.location), /remindmoved\.example|%40/, 'no email address travels in the redirect');
   assert.match(JSON.stringify(await lastMail('vendor_reminder_7')), /eve@remindmoved\.example/);
 
   const other = await linkedTo('Remind Bulk Co', 'ravi@remindbulk.example', 'Ravi Shah');
@@ -368,7 +370,7 @@ test('the questionnaire step offers the reminder for a link that no longer opens
   const live = (await firmPage(other)).text;
   assert.match(live, /data-tprm-remind-to="recipient">A reminder goes to Ravi Shah at ravi@remindbulk\.example\./);
   const bulk = await consultant.session.post(`/tprm/clients/${other.ws}/third-parties/bulk-remind`, { ids: String(other.tp), _tp_confirmed: '1' });
-  assert.match(toast(bulk), /1 reminder sent: Remind Bulk Co to Ravi Shah/);
+  assert.match(await seen(bulk), /1 reminder sent: Remind Bulk Co to Ravi Shah/);
   assert.doesNotMatch(String(bulk.location), /remindbulk\.example|%40/, 'no email address travels in the redirect');
   const email = require('../lib/email');
   const real = email.sendEmail;
@@ -379,7 +381,7 @@ test('the questionnaire step offers the reminder for a link that no longer opens
   try {
     failed = await consultant.session.post(`/tprm/clients/${failing.ws}/third-parties/bulk-remind`, { ids: String(failing.tp), _tp_confirmed: '1' });
   } finally { email.sendEmail = real; }
-  assert.match(toast(failed), /Remind Fail Co: the email to Ravi Shah could not be sent \(mailbox unavailable\)/);
+  assert.match(await seen(failed), /Remind Fail Co: the email to Ravi Shah could not be sent \(mailbox unavailable\)/);
   assert.doesNotMatch(String(failed.location), /remindfail\.example|%40/, 'nor when it fails');
 });
 
@@ -406,7 +408,7 @@ test('after an email change the link panel gives that reason, and the edit form 
 
   const row = await db.prepare('SELECT row_version FROM tp_vendor_people WHERE id=?').get(raj.id);
   const moved = await consultant.session.post(`${tpBase(ctx.ws, ctx.tp)}/people/${raj.id}`, { name: 'Raj K. Iyer', email: 'raj.iyer@emailreason.example', job_title: '', phone: '', row_version: String(row.row_version) });
-  assert.match(toast(moved), /Links sent to their old address no longer open/);
+  assert.match(await seen(moved), /Links sent to their old address no longer open/);
   const link = (await linksOf(ctx.a))[0];
   const panel = linkRow((await firmPage(ctx)).text, link.id);
   assert.match(panel, /data-tprm-link-status="closed"/);
@@ -445,7 +447,7 @@ test('the sign-in page does not promise that an emailed link works, and tells a 
   assert.equal((await get('/vendor/p/home', signedIn.cookie)).status, 200);
   const again = (await peopleOf(ctx.ws, ctx.tp)).find(p => p.email === ctx.email);
   assert.notEqual(Number(again.id), Number(dan.id));
-  assert.match(toast(await consultant.session.post(`${tpBase(ctx.ws, ctx.tp)}/people/${again.id}/remove`, {})), /Dan Roy removed/);
+  assert.match(await seen(await consultant.session.post(`${tpBase(ctx.ws, ctx.tp)}/people/${again.id}/remove`, {})), /Dan Roy removed/);
   const home = await get('/vendor/p/home', signedIn.cookie);
   assert.equal(home.status, 303);
   const ended = await get(home.location, signedIn.cookie);

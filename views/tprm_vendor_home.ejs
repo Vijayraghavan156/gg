@@ -11,7 +11,7 @@
   const companies = h.companies.join(' and ');
   const isList = pageKey === 'home';
   const f = h.filters || {};
-  const query = [f.mine ? 'mine=1' : '', f.open ? 'open=1' : ''].filter(Boolean).join('&');
+  const query = f.open ? 'open=1' : '';
   const issuesNone = 'None. If the reviewer finds something you need to fix, it shows here and we email you.';
 %><!doctype html>
 <html lang="en" class="page-standalone" data-theme="light">
@@ -54,7 +54,6 @@
       <% } else { %>
         <form method="GET" action="/vendor/p/home" class="vq-list-bar" data-vendor-list-filters>
           <span class="vq-list-count" data-vendor-list-count><%= plural(h.shown.length, 'questionnaire', 'questionnaires') %></span>
-          <label class="vq-list-check"><input type="checkbox" name="mine" value="1"<%= f.mine ? ' checked' : '' %> data-vendor-filter="mine"> Sent to me</label>
           <label class="vq-list-check"><input type="checkbox" name="open" value="1"<%= f.open ? ' checked' : '' %> data-vendor-filter="open"> Open only</label>
           <button class="vq-btn vq-btn--quiet vq-list-apply" type="submit" data-vendor-list-apply>Apply</button>
           <a class="vq-btn vq-btn--secondary" href="/vendor/p/home/export<%= query ? '?' + query : '' %>" data-vendor-list-export>Export</a>
@@ -66,7 +65,7 @@
           <thead><tr><th scope="col">Questionnaire</th><% if (h.manyOrgs) { %><th scope="col">Company</th><% } %><th scope="col">Status</th><th scope="col">Completion</th><th scope="col">Due date</th><th scope="col">Sent on</th><th scope="col">Sent by</th><th scope="col">Sent to</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
           <tbody>
             <% h.shown.forEach(x => { %>
-              <tr data-vendor-home-review="<%= x.id %>">
+              <tr data-vendor-home-questionnaire="<%= x.questionnaireId || '' %>" data-vendor-home-review="<%= x.id %>">
                 <td class="vq-list-q"><% if (x.action) { %><a href="<%= x.href %>"<%- x.action === 'Continue' || x.action === 'Start' ? ' data-vendor-home-open' : '' %>><%= x.title %></a><% } else { %><span class="vq-list-qname"><%= x.title %></span><% } %><span class="vq-list-sub"><%= x.review %></span></td>
                 <% if (h.manyOrgs) { %><td data-label="Company"><%= x.thirdPartyName %></td><% } %>
                 <td data-label="Status" data-vendor-review-status<%- x.open ? '' : ' class="vq-list-muted"' %>><%= x.status %></td>

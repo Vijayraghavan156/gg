@@ -516,7 +516,7 @@ async function seed({ app, db, publicBase = PUBLIC_BASE, log = console.log }) {
     const aBase = (tp, a) => `${tpBase(tp)}/assessments/${a}`;
     const qBase = (tp, a) => `${aBase(tp, a)}/questionnaire`;
     const assessment = async a => db.prepare('SELECT * FROM tp_assessments WHERE id = ?').get(a);
-    const questionnaire = async a => db.prepare('SELECT * FROM tp_questionnaires WHERE assessment_id = ?').get(a);
+    const questionnaire = async a => db.prepare("SELECT * FROM tp_questionnaires WHERE assessment_id = ? AND kind = 'primary'").get(a);
     const idsOf = q => q.sections.flatMap(s => s.ids);
     const expectStatus = async (a, want, what) => {
       const row = await assessment(a);

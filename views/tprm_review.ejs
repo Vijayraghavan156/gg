@@ -136,7 +136,7 @@
       <tbody>
       <% L.rows(questionnaireQueue, txt).forEach(r => { %>
         <tr <%- L.row(r, txt) %> data-tprm-review-questionnaire="<%= r.id %>">
-          <td><a href="/tprm/clients/<%= r.workspace_id %>/third-parties/<%= r.third_party_id %>/assessments/<%= r.assessment_id %>?step=review#questionnaire-answers"><strong><%= r.third_party_name %></strong></a></td>
+          <td><a href="/tprm/clients/<%= r.workspace_id %>/third-parties/<%= r.third_party_id %>/assessments/<%= r.assessment_id %>?step=review<%= r.kind === 'extra' ? '&q=' + r.id : '' %>#questionnaire-answers"><strong><%= r.third_party_name %></strong></a><% if (r.kind === 'extra') { %><div class="meta text-xs" data-tprm-queue-questionnaire-title><%= r.title %></div><% } %></td>
           <td><%= r.client_name %></td>
           <td><%= typeLabels.get(Number(r.assessment_id)) || at.TYPE_LABELS[r.type] %><% if (r.final_tier) { %> <span class="meta text-xs"><%= tp.TIER_LABELS[r.final_tier] %></span><% } %></td>
           <td><%- include('partials/tprm_status', { text: qStatusLabels[r.status] }) %></td>

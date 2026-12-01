@@ -96,7 +96,7 @@ function register(app, deps) {
     await logAction(req.user.id, null, 'send_test_email', 'firm', firmId,
       { to, ok: !!result.ok, provider: result.provider || null }, auditCtx(req));
     const msg = result.ok
-      ? `Test email sent to ${to}` + (result.provider === 'devnull' ? ' (dev fallback - check data/email-dev-outbox.log)' : '')
+      ? 'Test email sent' + (result.provider === 'devnull' ? ' (dev fallback - check data/email-dev-outbox.log)' : '')
       : `Send failed: ${result.error}`;
     res.redirect(withToast('/admin/email', msg, result.ok ? 'success' : 'error'));
   });

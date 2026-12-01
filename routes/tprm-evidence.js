@@ -208,6 +208,10 @@ function registerRoutes(app, deps) {
       const back = req.body.return_to === 'review' && Number.isSafeInteger(answerId) && answerId > 0
         ? `${aUrl(actor, req.params.tpId, req.params.aid)}?step=review${FILTER_NAMES.includes(String(req.body.answers_filter)) ? `&answers=${req.body.answers_filter}` : ''}#answer-${answerId}`
         : `${aUrl(actor, req.params.tpId, req.params.aid)}?step=evidence#findings`;
+      if (finding.after_recommendation_id) {
+        const decisionStep = `${aUrl(actor, req.params.tpId, req.params.aid)}?step=decision#after-recommendation`;
+        return res.redirect(withToast(decisionStep, `Finding added: ${finding.title}. It was found after the recommendation, and the client decision owner was told. The next step is on this page`));
+      }
       return res.redirect(withToast(back, `Finding added: ${finding.title}`));
     } catch (err) {
       if (err instanceof TprmError && err.status === 400) {

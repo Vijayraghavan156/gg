@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const bcrypt = require('bcrypt');
-const { bootClient, makeClient, allSteps } = require('./helpers');
+const { bootClient, makeClient, allSteps, flashOf } = require('./helpers');
 
 const ROOT = path.resolve(__dirname, '..');
 let env;
@@ -408,6 +408,7 @@ test('item 10: a manager hands a recommendation to another consultant; maker-che
 
   res = await client.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/reassign`, { author_id: String(consultant2.id), reason: 'Leave', row_version: String((await recRow(rid)).row_version) });
   assert.equal(res.status, 302);
+  assert.match(await flashOf(client, res), /^Recommendation handed to /);
   assert.equal(Number((await recRow(rid)).author_id), consultant2.id);
   assert.equal((await recRow(rid)).status, 'draft');
   let ev1 = (await chain(ctx.ws, ctx.a)).filter(e => e.action === 'recommendation.reassigned').pop();

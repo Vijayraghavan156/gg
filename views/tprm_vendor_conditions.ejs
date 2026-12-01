@@ -49,6 +49,7 @@
             <% if (c.changesComment) { %>
               <p class="vq-ithread-label">What the reviewer asked for</p>
               <p class="vq-pre" data-vendor-changes-comment><%= c.changesComment %></p>
+              <% if (c.changesBy) { %><p class="vq-ithread-by" data-vendor-changes-by><strong><%= c.changesBy %></strong></p><% } %>
             <% } %>
             <% if (c.canSubmit) { %>
               <form method="POST" action="<%= base %>/conditions/<%= c.id %>/proof" enctype="multipart/form-data" data-vendor-condition-form="<%= c.id %>">

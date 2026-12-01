@@ -1,5 +1,6 @@
 'use strict';
 
+const { withFlash } = require('../lib/flash');
 const { withToast } = require('../lib/http-helpers');
 const access = require('../lib/tprm/access');
 const register = require('../lib/tprm/register');
@@ -51,6 +52,11 @@ function registerRoutes(app, deps) {
     return res.redirect(withToast(back, `Recommendation version ${rec.version} started`));
   }, { permission: 'tp.manage' }));
 
+  app.post(`${BASE}/revise`, requireAuth, handler(async (req, res, actor, thirdParty, back) => {
+    const rec = await recommendations.reviseAfterDecision(db, actor, thirdParty.id, req.params.aid, req.body);
+    return res.redirect(withToast(back, `Recommendation revised: version ${rec.version} started as a draft. The client's decision on the earlier version stands until the new one is decided`));
+  }, { permission: 'tp.review' }));
+
   app.post(`${BASE}/new-version`, requireAuth, handler(async (req, res, actor, thirdParty, back) => {
     const rec = await recommendations.startNewVersion(db, actor, thirdParty.id, req.params.aid, req.body);
     return res.redirect(withToast(back, `Revised recommendation started: version ${rec.version} (draft)`));
@@ -98,6 +104,7 @@ function registerRoutes(app, deps) {
     const { recommendation, alreadyIssued } = await recommendations.issue(db, actor, thirdParty.id, req.params.aid, req.params.rid, req.body);
     if (!alreadyIssued) await require('../lib/tprm/messages').recommendationIssued(db, { workspaceId: actor.ws.id, assessmentId: Number(req.params.aid), recommendationId: recommendation.id });
     if (!alreadyIssued) await stageMail(actor, req.params.aid, 'recommendation_issued');
+    if (!alreadyIssued) await require('../lib/tprm/messages').reviewComplete(db, { workspaceId: actor.ws.id, assessmentId: Number(req.params.aid) });
     return res.redirect(withToast(back, alreadyIssued
       ? `Recommendation version ${recommendation.version} was already issued`
       : `Recommendation version ${recommendation.version} issued`));
@@ -141,7 +148,7 @@ function registerRoutes(app, deps) {
 
   app.post(`${BASE}/:rid/reassign`, requireAuth, handler(async (req, res, actor, thirdParty, back) => {
     const moved = await recommendations.reassign(db, actor, thirdParty.id, req.params.aid, req.params.rid, req.body, { lookup });
-    return res.redirect(withToast(back, `Recommendation handed to ${moved.author_name || 'the new author'}`));
+    return res.redirect(withFlash(req, back, `Recommendation handed to ${moved.author_name || 'the new author'}`));
   }, { permission: 'tp.manage' }));
 }
 

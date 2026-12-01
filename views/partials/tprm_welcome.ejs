@@ -1,0 +1,2 @@
+<% const wb = list => list.map(b => b.list ? '<ul>' + b.lines.map(l => '<li>' + escapeHtml(l) + '</li>').join('') + '</ul>' : '<p>' + b.lines.map(l => escapeHtml(l)).join('<br>') + '</p>').join(''); %>
+<div class="vq-welcome"<%- locals.attr ? ' ' + attr : '' %>><%- wb(welcome.lead) %><% if (welcome.more.length) { %><details class="vq-welcome-more" data-welcome-more><summary class="vq-welcome-toggle"><span class="vq-welcome-show">Show more</span><span class="vq-welcome-hide">Show less</span></summary><%- wb(welcome.more) %></details><% } %></div>

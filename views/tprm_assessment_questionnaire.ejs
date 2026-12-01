@@ -2,7 +2,10 @@
   const qp = questionnairePanel;
   Object.assign(actionLabels, qp.eventLabels);
   const qq = qp.questionnaire;
-  const qBase = '/tprm/clients/' + tpClient.id + '/third-parties/' + thirdParty.id + '/assessments/' + assessment.id + '/questionnaire';
+  const qBase = locals.qBaseOverride || '/tprm/clients/' + tpClient.id + '/third-parties/' + thirdParty.id + '/assessments/' + assessment.id + '/questionnaire';
+  const qExtra = !!(qq && qq.kind === 'extra');
+  const qShownLink = newLink && !newLink.added ? newLink : null;
+  const qEnterHref = qExtra ? qBase + '/answer-for-supplier' : qBase.replace(/\/questionnaire$/, '') + '/answer-for-supplier';
   const qCsrf = typeof csrfToken !== 'undefined' ? csrfToken : '';
   const qWhen = d => tpf.dayTime(d) || '-';
   const qDay = d => tpf.day(d) || '-';
@@ -26,24 +29,28 @@
     </tbody>
   </table></div>
 <% } %>
-<div class="tprm-stack" id="questionnaire" data-tprm-questionnaire<% if (qq) { %> data-tprm-questionnaire-status="<%= qq.status %>"<% } %>>
+<div class="tprm-stack" id="questionnaire" data-tprm-questionnaire<% if (qq) { %> data-tprm-questionnaire-status="<%= qq.status %>" data-tprm-questionnaire-id="<%= qq.id %>" data-tprm-questionnaire-kind="<%= qq.kind %>"<% } %>>
 
 <div class="panel">
   <div class="panel-head">
-    <h2>Questionnaire for the third party</h2>
+    <h2><%= qExtra ? qp.Q.titleOf(qq) : 'Questionnaire for the third party' %></h2>
     <% if (qq) { %><%- include('partials/tprm_status', { text: qp.Q.STATUS_LABELS[qq.status], tone: qq.status === 'draft' ? 'attention' : 'quiet', attrs: 'data-tprm-questionnaire-stage' }) %><% } %>
   </div>
 
-  <% if (newLink) { %>
+  <% if (qShownLink) { const newLink = qShownLink; %>
     <div class="callout tprm-inset" role="status" data-tprm-new-link>
-      <div class="callout-title">Copy this link now: it is shown only once</div>
+      <div class="callout-title"><%= (newLink.also || []).length ? 'Copy these links now: they are shown only once' : 'Copy this link now: it is shown only once' %></div>
       <div class="meta tpu-mb-8">For <%= newLink.recipientName %> (<%= newLink.recipientEmail %>), valid until <%= qDay(newLink.expiresAt) %>. It is not stored anywhere: if it is lost, issue a new link.<% if (newLink.replaced) { %> The previous link no longer works.<% } %></div>
       <div class="tprm-copy-row">
         <input class="input mono" type="text" readonly value="<%= newLink.url %>" data-tprm-link-url onclick="this.select();">
         <button class="btn btn-secondary" type="button" data-tprm-copy-link onclick="var i=this.parentNode.querySelector('input');i.select();if(navigator.clipboard){navigator.clipboard.writeText(i.value);}this.textContent='Copied';">Copy</button>
       </div>
+      <% (newLink.also || []).forEach(l => { %>
+        <div class="tprm-sub tpu-mt-8" data-tprm-new-link-also><%= l.title %> <span class="meta text-xs">valid until <%= qDay(l.expiresAt) %></span></div>
+        <div class="tprm-copy-row"><input class="input mono" type="text" readonly value="<%= l.url %>" data-tprm-link-url aria-label="Link for <%= l.title %>" onclick="this.select();"></div>
+      <% }) %>
       <% if (newLink.emailed) { %>
-        <div class="meta text-xs tpu-mt-8" data-tprm-link-emailed><%= newLink.emailed.ok ? 'Emailed to ' + newLink.recipientEmail + '.' : 'The email could not be sent (' + newLink.emailed.error + '). Copy the link and send it yourself.' %></div>
+        <div class="meta text-xs tpu-mt-8" data-tprm-link-emailed><%= newLink.emailed.ok ? 'Emailed to ' + newLink.recipientEmail + ((newLink.also || []).length ? ', every link in one email.' : '.') : 'The email could not be sent (' + newLink.emailed.error + '). Copy the link' + ((newLink.also || []).length ? 's and send them' : ' and send it') + ' yourself.' %></div>
       <% } %>
     </div>
   <% } %>
@@ -70,13 +77,20 @@
         <% if ((qp.firmQuestionnaires || []).length) { %>
           <fieldset class="tprm-fieldset" data-tprm-questionnaire-mode>
             <legend>Questions to send</legend>
-            <% ['automatic', 'instead', 'with'].forEach((m, i) => { %>
+            <% ['automatic', 'instead'].forEach((m, i) => { %>
               <label class="tprm-check"><input type="radio" name="questionnaire_mode" value="<%= m %>"<%= i === 0 ? ' checked' : '' %>> <span><%= qp.modeLabels[m] %></span></label>
             <% }) %>
             <label class="label" for="tprm-template-id">Your questionnaire <span class="meta text-xs">used when you choose one of yours</span></label>
             <select class="select" id="tprm-template-id" name="template_id" data-tprm-template-choice>
               <% qp.firmQuestionnaires.forEach(t => { %><option value="<%= t.id %>"><%= t.name %> (version <%= t.version %>, <%= t.questionCount %> questions)</option><% }) %>
             </select>
+          </fieldset>
+          <fieldset class="tprm-fieldset" data-tprm-extra-templates>
+            <legend>Also send as separate questionnaires</legend>
+            <% qp.firmQuestionnaires.forEach(t => { %>
+              <label class="tprm-check"><input type="checkbox" name="extra_template_ids" value="<%= t.id %>"> <span><%= t.name %> <span class="meta text-xs">version <%= t.version %>, <%= t.questionCount %> question<%= t.questionCount === 1 ? '' : 's' %></span></span></label>
+            <% }) %>
+            <div class="meta text-xs">Each one you tick is its own questionnaire, with its own link, due date and Submit. They go out with this one, and the third party gets one email listing them all.</div>
           </fieldset>
         <% } %>
         <div><span class="label">Rulebooks</span><span data-tprm-rulebooks-to-pin><% if ((qp.rulebooksToPin || []).length) { %><%= qp.rulebooksToPin.map(r => r.name).join(', ') %> <span class="meta text-xs">(ticked for the client: their questions are added and they stay with this questionnaire)</span><% } else { %><span class="meta">None ticked for the client.</span><% } %></span><% if (typeof canSettings !== 'undefined' && canSettings) { %> <a class="tprm-link" href="/tprm/clients/<%= tpClient.id %>/settings#rulebooks" data-tprm-rulebooks-change>Change</a><% } %></div>
@@ -95,9 +109,14 @@
   <% } else { %>
     <% const qRegulatory = Object.values(qp.counts.rulebooks || {}).reduce((n, c) => n + c, 0); %>
     <% const qAllIds = (qp.sections || []).reduce((all, s) => all.concat(s.ids), []); %>
+    <% if (qExtra) { %>
+    <p class="panel-pad tprm-summary-line" data-tprm-questionnaire-summary><strong data-tprm-vendor-count><%= qq.vendor_question_count %></strong> questions for the third party, from your questionnaire. It has its own link, due date and Submit, and its answers do not change the recommendation.</p>
+    <div class="panel-pad meta text-xs">Prepared by <%= qq.prepared_by_name || 'Unknown user' %> on <%= qWhen(qq.prepared_at) %>.</div>
+    <% } else { %>
     <p class="panel-pad tprm-summary-line" data-tprm-questionnaire-summary><strong data-tprm-vendor-count><%= qq.vendor_question_count %></strong> questions for the third party, <span data-tprm-evidence-required-count><%= evidenceCount(qAllIds) %></span> of <%= qAllIds.length %> asking for evidence: <% if (qp.counts.template) { %><span data-tprm-template-count><%= qp.counts.template %></span> from your questionnaire, <% } %><span data-tprm-base-count><%= qp.counts.base %></span> base<% if ((qq.rulebooks || []).length) { %>, <span data-tprm-regulatory-count><%= qRegulatory %></span> regulatory<% } %>. Tier <%= tp.TIER_LABELS[qq.tier] %>, <span data-tprm-delivery-model><%= qp.A.DELIVERY_MODEL_LABELS[qq.delivery_model] %></span><% if (qq.delivery_model_source === 'consultant') { %> (chosen by the consultant)<% } %>.</p>
     <div class="panel-pad meta text-xs">Prepared by <%= qq.prepared_by_name || 'Unknown user' %> on <%= qWhen(qq.prepared_at) %> from question bank <span data-tprm-bank-version>Version <%= qq.bank_version %></span>.</div>
     <% if (qp.note) { %><div class="panel-pad meta text-xs tprm-divide" data-tprm-delivery-note><%= qp.note %></div><% } %>
+    <% } %>
     <% if (qp.blocked && !['completed', 'cancelled'].includes(assessment.status)) { %>
       <div class="callout tprm-inset" role="status" data-tprm-questionnaire-frozen>
         <div class="callout-title">The questionnaire is frozen</div>
@@ -110,8 +129,9 @@
 </div>
 
 <% const qInstead = !!(qq && qq.template && (typeof qq.template === 'string' ? JSON.parse(qq.template) : qq.template).mode === 'instead'); %>
+<% const qInsteadNote = qInstead && !qExtra; %>
 <% const qLeft = qInstead ? (typeof qq.template === 'string' ? JSON.parse(qq.template) : qq.template).rulebooks_left_out : null; %>
-<% if (qInstead) { %><p class="fx-muted fx-sm fx-mt" data-tprm-questionnaire-instead-note>Your questionnaire was sent instead of the automatic one, so there are no automatic questions, modules or AI screening question in it.<% if ((qp.rulebooks || []).length) { %> The questions the client's rulebooks require are added after yours.<% } %></p><% } %>
+<% if (qInsteadNote) { %><p class="fx-muted fx-sm fx-mt" data-tprm-questionnaire-instead-note>Your questionnaire was sent instead of the automatic one, so there are no automatic questions, modules or AI screening question in it.<% if ((qp.rulebooks || []).length) { %> The questions the client's rulebooks require are added after yours.<% } %></p><% } %>
 <% if (qLeft) { %><p class="fx-sm fx-mt" data-tprm-rulebooks-left-out>The questions <%= qLeft.rulebooks.map(r => r.name).join(' and ') %> require<%= qLeft.rulebooks.length === 1 ? 's' : '' %> were left out by <%= qLeft.by_name || 'a team member' %> on <%= qWhen(qLeft.at) %>.</p><% } %>
 <% if (qq) { %>
 <% if (!qInstead) { %>
@@ -181,7 +201,7 @@
     </form>
     <div class="panel-pad tprm-divide-b fx-bulk" data-tprm-enter-for-supplier>
       <span class="meta">If the third party sent its answers another way, for example by email, you can enter them yourself. Each answer shows that you entered it, and the third party can still change it until the questionnaire is submitted.</span>
-      <a class="btn btn-secondary btn-xs" href="<%= qBase.replace(/\/questionnaire$/, '') %>/answer-for-supplier" data-tprm-enter-answers>Enter answers for the third party</a>
+      <a class="btn btn-secondary btn-xs" href="<%= qEnterHref %>" data-tprm-enter-answers>Enter answers for the third party</a>
     </div>
     <% } %>
     <div class="table-scroll"><table class="t" data-tprm-link-list>
@@ -221,7 +241,7 @@
       <div><label class="label" for="link-days">Valid for (days)</label><input class="input" id="link-days" type="number" name="expires_in_days" min="<%= qp.limits.expiryDaysMin %>" max="<%= qp.limits.expiryDaysMax %>" value="<%= qp.defaultExpiryDays %>" required></div>
       <div><label class="tprm-check"><input type="checkbox" name="send_email" value="1"> <span>Email the link to them</span></label></div>
       <div class="tprm-full tprm-actions-split">
-        <span class="meta text-xs"><% if (qp.activeLink) { %>Issuing a new link revokes the current one.<% } else { %>The link is shown once, for you to copy. <% if (qq.status === 'draft') { %>Once it is created the questionnaire is sent and its modules can no longer change.<% } %><% } %></span>
+        <span class="meta text-xs"><% if (qp.activeLink) { %>Issuing a new link revokes the current one.<% } else { %>The link is shown once, for you to copy. <% if (qq.status === 'draft') { %>Once it is created the questionnaire is sent and its modules can no longer change.<% } %><% } %><% if ((qp.draftExtras || []).length) { %> <span data-tprm-sends-with>Also sends <%= qp.draftExtras.join(', ') %>, each with its own link.</span><% } %></span>
         <button class="btn btn-primary" type="submit" data-tprm-create-link><%= qp.activeLink ? 'Issue a new link' : 'Create link' %></button>
       </div>
     </form>
@@ -251,7 +271,7 @@
   <% const tplSections = qp.sections.filter(s => s.kind === 'template'); const tplMeta = typeof qq.template === 'string' ? JSON.parse(qq.template) : qq.template; %>
   <% if (tplSections.length && tplMeta) { %>
   <div data-tprm-template-sections>
-    <div class="panel-pad tprm-group-title">Your questionnaire: <%= tplMeta.name %> <span class="meta text-xs">version <%= tplMeta.version %>, <%= tplMeta.mode === 'instead' ? 'sent instead of the automatic questions' : 'sent with the automatic questions' %></span></div>
+    <div class="panel-pad tprm-group-title">Your questionnaire: <%= tplMeta.name %> <span class="meta text-xs">version <%= tplMeta.version %>, <%= qExtra ? 'sent as its own questionnaire' : tplMeta.mode === 'instead' ? 'sent instead of the automatic questions' : 'sent with the automatic questions' %></span></div>
     <% tplSections.forEach(s => { %>
       <details class="tprm-qgroup" data-tprm-section="<%= s.title %>">
         <summary class="tprm-summary"><span class="tpu-grow"><%= s.title %></span> <span class="tprm-qgroup-meta"><span data-tprm-section-count><%= s.ids.length %></span> question<%= s.ids.length === 1 ? '' : 's' %><%= (s.followups || []).length ? ', plus ' + s.followups.length + ' asked only when a rule is met' : '' %></span></summary>
@@ -295,6 +315,7 @@
   <% } %>
 </div>
 
+<% if (!qExtra) { %>
 <div class="panel" data-tprm-consultant-checks>
   <div class="panel-head"><h2>Checks for the consultant</h2><span class="meta">Not sent to the third party</span></div>
   <% if (!qp.consultantChecks.length) { %>
@@ -307,6 +328,7 @@
     </table></div>
   <% } %>
 </div>
+<% } %>
 <% } %>
 
 </div>

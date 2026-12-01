@@ -99,7 +99,7 @@
            const linkedDocs = (docsByControl && docsByControl[r.id]) || [];
            const linkedRisks = (typeof risksByControl !== 'undefined' && risksByControl[r.id]) || [];
       %>
-        <form method="POST" action="/workspaces/<%= ws.id %>/soa/<%= r.id %>" class="contents">
+        <form method="POST" action="/workspaces/<%= ws.id %>/soa/<%= r.id %>" class="contents" data-soa-autosave="control">
           <tr>
             <td><span class="iso-ref"><%= r.id.replace('annex-', '').toUpperCase() %></span></td>
             <td><a href="/workspaces/<%= ws.id %>/controls/<%= r.id %>" class="link-muted"><%= r.title.replace(/^A\.[0-9.]+ /, '') %></a><% if (r.systemic_count >= 3) { %> <span class="tag tag-danger text-xxs" title="<%= r.systemic_count %> findings in last 12 months">SYSTEMIC</span><% } %><% if (r.last_verified_at) { %><div class="meta text-eyebrow">verified <%= r.last_verified_at.slice(0,10) %></div><% } %></td>
@@ -166,7 +166,7 @@
       </tr></thead>
       <tbody>
         <% customControls.forEach(c => { %>
-          <form method="POST" action="/workspaces/<%= ws.id %>/soa/custom-controls/<%= c.id %>" class="contents">
+          <form method="POST" action="/workspaces/<%= ws.id %>/soa/custom-controls/<%= c.id %>" class="contents" data-soa-autosave="custom">
             <tr>
               <td><input class="input mono text-base" name="code" value="<%= c.code %>" style="padding:4px 6px;"></td>
               <td><input class="input text-md" name="title" value="<%= c.title %>" style="padding:4px 6px;"></td>
@@ -298,7 +298,9 @@
     if (!wsMatch) return;
     dirty.forEach(form => clearTimeout(timers.get(form)));
     const rows = [];
+    const custom = [];
     dirty.forEach(form => {
+      if (form.dataset.soaAutosave === 'custom') { custom.push(form); return; }
       const action = form.action || '';
       const m = action.match(/\/soa\/([^?]+)/);
       if (!m) return;
@@ -317,13 +319,21 @@
     if (window._csrfToken) params.set('_csrf', window._csrfToken);
     inFlight++; setStatus(); saveAllBtn.disabled = true;
     try {
-      const res = await fetch(`/workspaces/${wsMatch[1]}/soa/batch`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: params, credentials: 'same-origin'
-      });
-      if (res.ok) { dirty.clear(); lastError = null; }
-      else lastError = 'HTTP ' + res.status;
+      let failed = null;
+      if (rows.length) {
+        const res = await fetch(`/workspaces/${wsMatch[1]}/soa/batch`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: params, credentials: 'same-origin'
+        });
+        if (res.ok) dirty.forEach(form => { if (form.dataset.soaAutosave !== 'custom') dirty.delete(form); });
+        else failed = 'HTTP ' + res.status;
+      }
+      for (const form of custom) {
+        await submitRow(form);
+        if (lastError) failed = lastError; else dirty.delete(form);
+      }
+      lastError = failed;
     } catch (e) { lastError = String(e); }
     finally { inFlight--; saveAllBtn.disabled = false; setStatus(); paintSaveAll(); }
   }
@@ -332,8 +342,7 @@
   function handle(e) {
     const form = e.target && e.target.form;
     if (!form) return;
-    const action = form.action || '';
-    if (!/\/soa\//.test(action)) return;
+    if (!form.dataset || !form.dataset.soaAutosave) return;
     schedule(form);
   }
   document.addEventListener('input', handle);

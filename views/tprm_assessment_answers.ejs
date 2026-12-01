@@ -1,6 +1,7 @@
 <%
   const rv = qp.review;
-  const aBaseUrl = qBase.replace(/\/questionnaire$/, '');
+  const aBaseUrl = qBase.replace(/\/questionnaires?(\/\d+)?$/, '');
+  const qSel = /\/questionnaires\/\d+$/.test(qBase) ? '&amp;q=' + qBase.split('/').pop() : '';
   const aDay = d => (d ? tpf.day(d) : '');
   const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
   const lowerFirst = t => String(t || '').charAt(0).toLowerCase() + String(t || '').slice(1);
@@ -107,14 +108,14 @@
 
     <nav class="tpa-filters" aria-label="Filter the answers" data-tprm-answer-filters>
       <% rv.filters.filter(f => f !== 'ai' || f === rv.filter || (rv.filterCounts && rv.filterCounts.ai)).forEach(f => { const n = rv.filterCounts ? ' ' + rv.filterCounts[f] : ''; %>
-        <% if (f === rv.filter) { %><strong class="tpa-filter is-current" aria-current="true" data-tprm-answer-filter-current="<%= f %>"><%= rv.filterLabels[f] %><span class="tpa-filter-n"><%= n %></span></strong><% } else { %><a class="tpa-filter" href="<%= aBaseUrl %>?step=review&amp;answers=<%= f %>#questionnaire-answers" data-tprm-answer-filter="<%= f %>"><%= rv.filterLabels[f] %><span class="tpa-filter-n"><%= n %></span></a><% } %>
+        <% if (f === rv.filter) { %><strong class="tpa-filter is-current" aria-current="true" data-tprm-answer-filter-current="<%= f %>"><%= rv.filterLabels[f] %><span class="tpa-filter-n"><%= n %></span></strong><% } else { %><a class="tpa-filter" href="<%= aBaseUrl %>?step=review<%- qSel %>&amp;answers=<%= f %>#questionnaire-answers" data-tprm-answer-filter="<%= f %>"><%= rv.filterLabels[f] %><span class="tpa-filter-n"><%= n %></span></a><% } %>
       <% }) %>
       <span class="tpa-filter-count">Showing <%= rv.rows.length %> of <%= rv.allCount %></span>
     </nav>
 
     <% if (rv.filter === 'unexpected' || (rv.canReview && rv.acceptIds.length)) { %>
       <div class="tpw-plain" data-tprm-plain-line>
-        <p class="tpa-meta"><% if (rv.filter === 'unexpected' && rv.hiddenPlain) { %><%= plural(rv.hiddenPlain, 'plain answer') %> hidden: a Yes with its evidence in order and nothing flagged. <a class="tpa-link" href="<%= aBaseUrl %>?step=review&amp;answers=all#questionnaire-answers">Show them</a>.<% } else if (rv.filter === 'unexpected') { %>No plain answers: every answer needs judgement.<% } %><% if (rv.canReview && rv.acceptIds.length) { %> <%= plural(rv.acceptIds.length, 'plain answer') %> <%= rv.acceptIds.length === 1 ? 'has' : 'have' %> no conclusion yet.<% } %></p>
+        <p class="tpa-meta"><% if (rv.filter === 'unexpected' && rv.hiddenPlain) { %><%= plural(rv.hiddenPlain, 'plain answer') %> hidden: a Yes with its evidence in order and nothing flagged. <a class="tpa-link" href="<%= aBaseUrl %>?step=review<%- qSel %>&amp;answers=all#questionnaire-answers">Show them</a>.<% } else if (rv.filter === 'unexpected') { %>No plain answers: every answer needs judgement.<% } %><% if (rv.canReview && rv.acceptIds.length) { %> <%= plural(rv.acceptIds.length, 'plain answer') %> <%= rv.acceptIds.length === 1 ? 'has' : 'have' %> no conclusion yet.<% } %></p>
         <% if (rv.canReview && rv.acceptIds.length) { %>
           <form method="POST" action="<%= qBase %>/accept-plain" class="tpw-accept" data-tprm-accept-plain-form="all">
             <input type="hidden" name="_csrf" value="<%= qCsrf %>">
@@ -228,7 +229,7 @@
                 <textarea class="tpa-input" id="comment-<%= r.id %>" name="comment" rows="2" maxlength="<%= rv.limits.comment %>"><%= r.review_comment || '' %></textarea>
                 <div class="tpa-actions">
                   <button class="tpa-btn" type="submit" data-tprm-save-conclusion>Save conclusion</button>
-                  <% if (rv.canRaiseFinding) { %><a class="tpa-link" href="<%= aBaseUrl %>?step=review&amp;answers=<%= rv.filter %>&amp;raise=<%= r.id %>#answer-<%= r.id %>" data-tprm-raise-finding data-tprm-finding-page="<%= aBaseUrl %>/findings/new?answer=<%= r.id %>">Raise finding</a><% } %>
+                  <% if (rv.canRaiseFinding) { %><a class="tpa-link" href="<%= aBaseUrl %>?step=review<%- qSel %>&amp;answers=<%= rv.filter %>&amp;raise=<%= r.id %>#answer-<%= r.id %>" data-tprm-raise-finding data-tprm-finding-page="<%= aBaseUrl %>/findings/new?answer=<%= r.id %>">Raise finding</a><% } %>
                   <span class="tpa-meta" role="status" aria-live="polite" data-tprm-save-state><% if (r.reviewed_at) { %><%= rv.conclusionLabels[r.review_conclusion] %>, by <%= r.reviewed_by_name || 'Unknown user' %>, <%= aDay(r.reviewed_at) %><% } %></span>
                 </div>
               </form>
@@ -273,7 +274,7 @@
               <% } %>
               <div class="tpa-actions">
                 <button class="tpa-btn" type="submit" data-tprm-save-finding>Add finding</button>
-                <a class="tpa-link" href="<%= aBaseUrl %>?step=review&amp;answers=<%= rv.filter %>#answer-<%= r.id %>">Cancel</a>
+                <a class="tpa-link" href="<%= aBaseUrl %>?step=review<%- qSel %>&amp;answers=<%= rv.filter %>#answer-<%= r.id %>">Cancel</a>
               </div>
             </form>
           <% } %>

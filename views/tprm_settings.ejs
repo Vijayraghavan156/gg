@@ -4,6 +4,71 @@
   const iv = t => { const x = intervalValues['interval_months_' + t]; return x == null ? '' : x; };
 %>
 <%- include('tprm_client_nav', { tpClient, section: 'settings', canManage, canSettings }) %>
+<% const lg = locals.clientLogo || null; const lgUpload = !!(lg && lg.source === 'upload'); const kb = n => Math.max(1, Math.round(n / 1024)) + ' KB'; %>
+<div class="panel tpu-narrow tpu-mb-14" id="logo" data-tprm-client-logo>
+  <div class="panel-head"><h2>Logo</h2></div>
+  <div class="panel-pad meta tpu-rule-bottom">The large logo at the top of this client's supplier portal and questionnaire. Without one, the client's name shows there instead. The preview updates as soon as you choose a file; check it before you save.</div>
+  <% if (locals.logoErrors && logoErrors.length) { %>
+    <div class="panel-pad"><div class="callout tpu-problem-edge" role="alert" data-tprm-logo-errors>
+      <div class="callout-title tpu-problem-text">The logo was not saved</div>
+      <ul class="tpu-list"><% logoErrors.forEach(e => { %><li><%= e %></li><% }) %></ul>
+    </div></div>
+  <% } %>
+  <form method="POST" action="/tprm/clients/<%= tpClient.id %>/settings/logo" enctype="multipart/form-data" class="panel-pad tprm-logo-grid" data-tprm-logo-form>
+    <input type="hidden" name="_csrf" value="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
+    <div>
+      <div class="tprm-logo-bar" data-tprm-logo-preview>
+        <img class="tprm-logo-bar-img" alt="<%= clientName %>" data-logo-img="client"<% if (lg) { %> src="<%= lg.uri %>"<% } else { %> hidden<% } %>>
+        <span class="tprm-logo-bar-name" data-logo-fallback="client"<% if (lg) { %> hidden<% } %>><%= clientName %></span>
+        <span class="tprm-logo-bar-me">Supplier contact · Sign out</span>
+      </div>
+      <div class="meta text-xs tpu-mt-6">How suppliers see the top of the page</div>
+      <p class="tprm-logo-warn" data-logo-check="client" data-bg="#ffffff" data-poor-text="Check this: most of this logo is white, so it will not show on the white bar at the top of the supplier pages. Upload a version with dark lettering." data-tprm-logo-warning<% if (!(lg && lg.hardOnWhite)) { %> hidden<% } %>>Check this: most of this logo is white, so it will not show on the white bar at the top of the supplier pages. Upload a version with dark lettering.</p>
+    </div>
+    <div class="tprm-logo-side">
+      <div class="text-sm" data-logo-file="client" data-tprm-logo-file><%= lg ? lg.name + ' · ' + kb(lg.size) : 'No logo' %></div>
+      <% if (lg && lg.source === 'path') { %><div class="meta text-xs" data-tprm-logo-old>From the old logo setting on the client setup page.</div><% } %>
+      <div class="tprm-logo-actions">
+        <label class="btn btn-secondary btn-sm tprm-logo-pick"><span><%= lg ? 'Replace logo' : 'Add logo' %></span><input class="tprm-logo-input" type="file" name="logo" accept=".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml" data-logo-input="client" data-tprm-logo-input></label>
+        <% if (lgUpload) { %><label class="text-sm"><input type="checkbox" name="remove_logo" value="1" data-tprm-logo-remove> Remove</label><% } %>
+      </div>
+      <div class="meta text-xs">PNG, JPEG or SVG, at most 1 MB.</div>
+      <% if (lgUpload && lg.updatedAt) { %><div class="meta text-xs" data-tprm-logo-changed>Changed <%= tpf.dayTime(lg.updatedAt) %><%= lg.updatedBy ? ' by ' + lg.updatedBy : '' %></div><% } %>
+      <div><button class="btn btn-primary btn-sm" type="submit" data-tprm-logo-save>Save logo</button></div>
+    </div>
+  </form>
+</div>
+
+<div class="panel tpu-narrow tpu-mb-14" id="welcome" data-tprm-welcome-client="<%= welcome.source || 'none' %>">
+  <div class="panel-head"><h2>Welcome message</h2><% if (welcome.own.text && welcome.own.updatedAt) { %><span class="meta text-xs" data-tprm-welcome-changed>Changed <%= tpf.dayTime(welcome.own.updatedAt) %><%= welcome.own.updatedBy ? ' by ' + welcome.own.updatedBy : '' %></span><% } %></div>
+  <div class="panel-pad meta tpu-rule-bottom">Shown to this client's suppliers at the top of the questionnaire Overview, before the questions.</div>
+  <% if (welcomeErrors && welcomeErrors.length) { %>
+    <div class="panel-pad"><div class="callout tpu-problem-edge" role="alert" data-tprm-welcome-errors>
+      <div class="callout-title tpu-problem-text">The welcome message was not saved</div>
+      <ul class="tpu-list"><% welcomeErrors.forEach(e => { %><li><%= e %></li><% }) %></ul>
+    </div></div>
+  <% } %>
+  <form method="POST" action="/tprm/clients/<%= tpClient.id %>/settings/welcome" class="panel-pad tpu-form" data-tprm-welcome-form>
+    <input type="hidden" name="_csrf" value="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
+    <input type="hidden" name="welcome_version" value="<%= welcome.own.version %>">
+    <div class="tprm-welcome-modes" role="radiogroup" aria-label="Welcome message">
+      <label class="text-sm"><input type="radio" name="welcome_mode" value="default"<%= welcomeMode === 'default' ? ' checked' : '' %> data-tprm-welcome-mode="default"> Use the firm's default message</label>
+      <div class="tprm-welcome-default meta text-xs" data-tprm-welcome-firm-default><% if (welcome.firm.text) { %><div class="tprm-welcome-preview"><%- include('partials/tprm_welcome', { welcome: firmWelcomePreview, attr: 'data-tprm-welcome-firm-text' }) %></div>Managers change it under Settings, <a href="/tprm/settings/letterhead#welcome">Letterhead</a>.<% } else { %>The firm has no default message, so none shows. Managers write one under Settings, <a href="/tprm/settings/letterhead#welcome">Letterhead</a>.<% } %></div>
+      <label class="text-sm"><input type="radio" name="welcome_mode" value="own"<%= welcomeMode === 'own' ? ' checked' : '' %> data-tprm-welcome-mode="own"> Write a message for this client</label>
+    </div>
+    <div>
+      <label class="label" for="client-welcome-text">Message for <%= clientName %></label>
+      <textarea class="input tprm-welcome-text" id="client-welcome-text" name="supplier_welcome" rows="6" maxlength="<%= welcomeMax %>" aria-describedby="client-welcome-hint"<%- welcomeErrors && welcomeErrors.length ? ' aria-invalid="true"' : '' %> data-tprm-welcome-text data-welcome-client="<%= welcomeValues.client %>" data-welcome-firm="<%= welcomeValues.firm %>" data-welcome-default="<%= welcome.firm.text || '' %>"><%= welcomeText %></textarea>
+      <div class="meta text-xs" id="client-welcome-hint">Used when "Write a message for this client" is chosen. Plain text, up to <%= welcomeMax.toLocaleString('en-GB') %> characters. Leave an empty line between paragraphs, and start a line with "- " for a list. {client} is <%= welcomeValues.client %> and {firm} is <%= welcomeValues.firm %>. Left empty, the firm's default message shows.</div>
+    </div>
+    <div class="tprm-welcome-preview">
+      <div class="meta text-xs">What this client's suppliers see</div>
+      <div data-tprm-welcome-live hidden></div>
+      <div data-tprm-welcome-saved><% if (welcomePreview && welcome.source === 'client') { %><%- include('partials/tprm_welcome', { welcome: welcomePreview, attr: 'data-tprm-welcome-preview="client"' }) %><% } else if (welcomePreview) { %><p class="meta" data-tprm-welcome-preview="firm">The firm's default message, shown above.</p><% } else { %><p class="meta" data-tprm-welcome-none>No message: suppliers see the Overview without one.</p><% } %></div>
+    </div>
+    <div><button class="btn btn-primary btn-sm" type="submit" data-tprm-welcome-save>Save welcome message</button></div>
+  </form>
+</div>
 
 <form method="POST" action="/tprm/clients/<%= tpClient.id %>/settings" data-tprm-settings class="tpu-narrow">
   <input type="hidden" name="_csrf" value="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">

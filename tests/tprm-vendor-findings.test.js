@@ -467,16 +467,15 @@ test('a supplier comment emails the reviewers with the comment, once, and the pa
   assert.equal((await mails(ctx.ws, 'consultant_vendor_comment')).length, 1, 'saving again without a new comment sends nothing');
 });
 
-test('the contract clauses page keeps the questionnaire menu with each section\'s progress', async () => {
+test('the supplier has no contract clauses page: the menu leaves it out and its address goes back to the questionnaire', async () => {
   const ctx = await linked('Contract Menu Co');
   const page = await vget(ctx.token, '/contract');
-  assert.equal(page.status, 200);
+  assert.equal(page.status, 303);
+  assert.equal(page.location, `/vendor/q/${ctx.token}`);
+  const start = await vget(ctx.token);
   const q = await qRow(ctx.a);
-  assert.equal((page.text.match(/data-vendor-section-link=/g) || []).length, q.sections.length * 2, 'every section, in the side menu and the phone menu');
-  assert.match(page.text, /data-vendor-nav="contract" class="vq-menu-item is-current" href="[^"]*\/contract" aria-current="page"/);
-  assert.match(page.text, /data-vendor-nav="review" class="vq-menu-item" href="[^"]*\?view=review"/);
-  assert.match(page.text, /data-vendor-progress>0 of \d+ questions answered</);
-  assert.equal((page.text.match(/<span>Contract clauses<\/span>/g) || []).length, 2, 'contract clauses listed once per menu');
+  assert.equal((start.text.match(/data-vendor-section-link=/g) || []).length, q.sections.length * 2, 'every section, in the side menu and the phone menu');
+  assert.doesNotMatch(start.text, /data-vendor-nav="contract"|Contract clauses|data-vendor-contract/);
 });
 
 const HIGH_PERSONAL = {

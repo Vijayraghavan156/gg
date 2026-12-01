@@ -69,26 +69,20 @@ function register(app, deps) {
   });
 
   app.post('/workspaces/:wsId/soa/:isoId', requireAuth, requireWorkspace, requirePermission('control.update'), async (req, res, nextMw) => {
-    if (['snapshot','auto-justify','snapshots','bulk','custom-controls','metadata'].includes(req.params.isoId)) return nextMw();
+    if (['snapshot','auto-justify','snapshots','bulk','batch','custom-controls','metadata'].includes(req.params.isoId)) return nextMw();
+    const ridSoa = await ctlWrites.requirementId(db, 'iso27001', req.params.isoId);
+    if (!ridSoa) {
+      if (req.query.ajax === '1') return res.status(404).end();
+      return res.status(404).render('error', { user: req.user, ws: req.workspace, message: 'That control was not found.' });
+    }
     await getOrCreateState(req.workspace.id, req.params.isoId);
     const { applicability, inclusion_justification, exclusion_justification, status } = req.body;
-    const wcSoa = ctlWrites.converged(db, req.workspace.id);
-    const ridSoa = wcSoa ? await ctlWrites.requirementId(db, 'iso27001', req.params.isoId) : null;
-    if (wcSoa && ridSoa) {
-      await db.prepare(`UPDATE control_instances SET applicability=?, inclusion_justification=?, exclusion_justification=?,
-                  status = COALESCE(?, status), last_updated = utc_now_text()
-                  WHERE workspace_id=? AND requirement_id=? AND entity_id IS NULL`)
-        .run(ctlWrites.normApplic(applicability || 'undecided'),
-             inclusion_justification || null, exclusion_justification || null,
-             ctlWrites.normStatus(status || null), req.workspace.id, ridSoa);
-    } else {
-      await db.prepare(`UPDATE control_states SET applicability=?, inclusion_justification=?, exclusion_justification=?,
-                  status = COALESCE(?, status), last_updated = utc_now_text()
-                  WHERE workspace_id=? AND iso_item_id=?`)
-        .run(applicability || 'undecided',
-             inclusion_justification || null, exclusion_justification || null,
-             status || null, req.workspace.id, req.params.isoId);
-    }
+    await db.prepare(`UPDATE control_instances SET applicability=?, inclusion_justification=?, exclusion_justification=?,
+                status = COALESCE(?, status), last_updated = utc_now_text()
+                WHERE workspace_id=? AND requirement_id=? AND entity_id IS NULL`)
+      .run(ctlWrites.normApplic(applicability || 'undecided'),
+           inclusion_justification || null, exclusion_justification || null,
+           ctlWrites.normStatus(status || null), req.workspace.id, ridSoa);
     await logAction(req.user.id, req.workspace.id, 'update_soa', 'control', req.params.isoId, null);
     if (req.query.ajax === '1') return res.status(204).end();
     res.redirect('/workspaces/' + req.workspace.id + '/soa');

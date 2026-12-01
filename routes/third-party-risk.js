@@ -1,5 +1,6 @@
 'use strict';
 
+const { takeFlash } = require('../lib/flash');
 const fs = require('fs');
 const { withToast, auditCtx } = require('../lib/http-helpers');
 const access = require('../lib/tprm/access');
@@ -253,7 +254,9 @@ function register(app, deps) {
   app.use(PORTAL, (req, res, next) => {
     const q = req.query || {};
     const key = ['error', 'toast', 'notice'].find(k => typeof q[k] === 'string' && q[k]);
-    res.locals.cvNotice = key ? { text: String(q[key]).slice(0, 300), kind: key === 'error' || q.toastKind === 'error' ? 'error' : 'ok' } : null;
+    const flash = !key && req.method === 'GET' ? takeFlash(req, res) : null;
+    res.locals.cvNotice = key ? { text: String(q[key]).slice(0, 300), kind: key === 'error' || q.toastKind === 'error' ? 'error' : 'ok' }
+      : flash ? { text: flash.message.slice(0, 300), kind: flash.kind === 'error' ? 'error' : 'ok' } : null;
     next();
   });
   const portalNotFound = (req, res) => res.status(404).render('error', {

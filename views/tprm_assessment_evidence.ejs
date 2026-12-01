@@ -98,6 +98,7 @@
             <% if (f.control_ref) { %><span class="meta" data-tprm-finding-control><%= f.control_ref %></span> · <% } %>
             <strong><%= f.title %></strong>
             <%- include('partials/tprm_status', { text: ep.findingStatusLabels[f.status], attrs: 'data-tprm-finding-status' }) %>
+            <% if (f.after_recommendation_id) { %><span class="meta text-xs" data-tprm-finding-after>Found after the recommendation</span><% } %>
           </div>
           <% if (ep.canChange) { %><a class="btn btn-ghost btn-xs" href="<%= evBase %>/findings/<%= f.id %>/edit" data-tprm-edit-finding>Edit</a><% } %>
         </div>

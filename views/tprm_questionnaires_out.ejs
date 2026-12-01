@@ -40,9 +40,9 @@
     <table class="t" data-tprm-out-table>
       <thead><tr><th>Third party</th><th>Sent to</th><th class="fx-nowrap">Sent</th><th class="fx-nowrap">Open until</th><th class="fx-nowrap">Answered</th><th class="fx-nowrap">Last opened</th><th>State</th><th></th></tr></thead>
       <tbody>
-      <% out.rows.forEach(r => { const aHref = '/tprm/clients/' + r.workspaceId + '/third-parties/' + r.thirdPartyId + '/assessments/' + r.assessmentId + '?step=questionnaire#questionnaire'; const act = '/tprm/clients/' + r.workspaceId + '/questionnaires-out/' + r.assessmentId; %>
-        <tr data-tprm-out-row="<%= r.assessmentId %>" data-tprm-out-state="<%= r.state %>">
-          <td><a href="<%= aHref %>"><strong><%= r.thirdPartyName %></strong></a><div class="meta text-xs"><%= r.clientName %><%= r.leadName ? ' · lead ' + r.leadName : '' %></div></td>
+      <% out.rows.forEach(r => { const aHref = '/tprm/clients/' + r.workspaceId + '/third-parties/' + r.thirdPartyId + '/assessments/' + r.assessmentId + '?step=questionnaire' + (r.extra ? '&q=' + r.questionnaireId : '') + '#questionnaire'; const act = '/tprm/clients/' + r.workspaceId + '/questionnaires-out/' + r.assessmentId + (r.extra ? '/q/' + r.questionnaireId : ''); const rid = r.assessmentId + (r.extra ? '-' + r.questionnaireId : ''); %>
+        <tr data-tprm-out-questionnaire="<%= r.questionnaireId %>" data-tprm-out-row="<%= r.assessmentId %>" data-tprm-out-state="<%= r.state %>">
+          <td><a href="<%= aHref %>"><strong><%= r.thirdPartyName %></strong></a><div class="meta text-xs" data-tprm-out-title><%= r.title %></div><div class="meta text-xs"><%= r.clientName %><%= r.leadName ? ' · lead ' + r.leadName : '' %></div></td>
           <td><%= r.recipientName || '-' %><% if (r.recipientEmail) { %><div class="meta text-xs"><%= r.recipientEmail %></div><% } %><% if (r.closedNote) { %><div class="meta text-xs" data-tprm-out-closed><%= r.closedNote %></div><% } %><% if (r.remindTo) { %><div class="meta text-xs" data-tprm-out-remind-to>Reminders go to <%= r.remindTo.name %>, the main contact, with a sign-in button.</div><% } %></td>
           <td class="fx-nowrap"><%= day(r.sentAt) %></td>
           <td class="fx-nowrap"><%= day(r.expiresAt) %><% if (r.state === 'link_closed') { %><div class="meta text-xs" data-tprm-out-sign-in-only><%= r.remindTo ? 'By sign-in only' : 'No one can open it' %></div><% } else if (r.daysLeft != null && r.daysLeft > 0) { %><div class="meta text-xs"><%= r.daysLeft %> day<%= r.daysLeft === 1 ? '' : 's' %> left</div><% } %></td>
@@ -64,8 +64,8 @@
                 <summary class="btn btn-ghost btn-xs">Cancel</summary>
                 <form method="POST" action="<%= act %>/cancel" class="tprm-mt">
                   <input type="hidden" name="_csrf" value="<%= csrf %>"><%- keep %>
-                  <label class="label" for="out-reason-<%= r.assessmentId %>">Why is it closed without the answers?</label>
-                  <textarea class="input" id="out-reason-<%= r.assessmentId %>" name="reason" rows="2" maxlength="500" required></textarea>
+                  <label class="label" for="out-reason-<%= rid %>">Why is it closed without the answers?</label>
+                  <textarea class="input" id="out-reason-<%= rid %>" name="reason" rows="2" maxlength="500" required></textarea>
                   <p class="meta text-xs">The link stops working and the review carries on without the answers.</p>
                   <button class="btn btn-secondary btn-xs" type="submit">Close as not returned</button>
                 </form>

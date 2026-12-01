@@ -1,6 +1,7 @@
 <%
   const ap = aiPanel;
   const aiBase = '/tprm/clients/' + tpClient.id + '/third-parties/' + thirdParty.id + '/assessments/' + assessment.id;
+  const aiRunBase = ap.extra && ap.questionnaireId ? aiBase + '/questionnaires/' + ap.questionnaireId : aiBase;
   const aiCsrf = typeof csrfToken !== 'undefined' ? csrfToken : '';
   const aiWhen = d => tpf.dayTime(d) || '-';
   const runTone = s => ({ succeeded: 'good', failed: 'problem' })[s] || 'quiet';
@@ -11,7 +12,7 @@
       <b>Brevis</b>
       <% if (!ap.configured) { %><span data-tprm-ai-not-configured><%= String(ap.notConfiguredMessage).replace(/^Brevis\s+/, '') %> Runs are recorded as "Not set up" and nothing is sent anywhere.</span>
       <% } else if (ap.active) { %><span data-tprm-ai-active="<%= ap.active.status %>"><%= ap.statusLabels[ap.active.status] %>, requested <%= aiWhen(ap.active.created_at) %>. Reload the page in a minute to see its suggestions.</span>
-      <% } else if (!ap.latest) { %><span data-tprm-ai-suggestions-empty>has not reviewed this assessment yet.</span>
+      <% } else if (!ap.latest) { %><span data-tprm-ai-suggestions-empty>has not reviewed this <%= ap.extra ? 'questionnaire' : 'assessment' %> yet.</span>
       <% } else { const toDecide = ap.pendingConclusions + ap.pendingFindings; %>finished <%= aiWhen(ap.latest.finished_at) %>.
         <span class="meta" data-tprm-ai-to-decide="<%= toDecide %>"><% if (!ap.pendingCount && !ap.groups.length) { %><span data-tprm-ai-suggestions-empty>The latest run made no suggestions.</span><% } else if (!toDecide) { %>Every suggestion on the answers is decided.<% } else { %><%= toDecide %> suggestion<%= toDecide === 1 ? '' : 's' %> to decide<%= ap.pendingConclusions && ap.pendingFindings ? ': ' + ap.pendingConclusions + ' conclusion' + (ap.pendingConclusions === 1 ? '' : 's') + ' and ' + ap.pendingFindings + ' finding' + (ap.pendingFindings === 1 ? '' : 's') : (ap.pendingFindings ? ', all findings' : ', all conclusions') %>. Each one is shown on its answer below.<% } %></span>
       <% } %>
@@ -25,7 +26,7 @@
       </div>
     </details>
     <% if (ap.canRun) { %>
-      <form method="POST" action="<%= aiBase %>/ai-review" class="tpw-ailine-run" data-tprm-ai-run-form>
+      <form method="POST" action="<%= aiRunBase %>/ai-review" class="tpw-ailine-run" data-tprm-ai-run-form>
         <input type="hidden" name="_csrf" value="<%= aiCsrf %>">
         <% if (ap.needsOverride) { %>
           <input name="override_reason" required maxlength="<%= ap.limits.overrideReason %>" placeholder="Reason to run past the limit" class="input tprm-ai-override-input" aria-label="Why run Brevis past the limit" data-tprm-ai-override-reason>

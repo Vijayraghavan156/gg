@@ -20,7 +20,7 @@
      + (it.state ? '<span class="vq-menu-state">' + esc(it.state) + '</span>' : '') + '</a>';
    const portalMenu = fr.portalMenu ? '<p class="vq-menu-group">Your portal</p><div class="vq-menu-sub">' + fr.items.map(pitem).join('') + '</div>' : null;
    const shownMenu = portalMenu || menu; %>
-<aside class="vq-side" aria-label="Portal menu">
+<aside class="vq-side" aria-label="Portal menu" data-vq-side-scroll>
   <% if (fr.orgName && !cframe) { %><p class="vq-side-org" data-vendor-org><%= fr.orgName %></p><% } %>
   <nav class="vq-menu"><%- shownMenu %></nav>
   <% if (fr.reviewer && !cframe) { %><p class="vq-side-reviewer" data-vendor-reviewer>Reviewer<span><%= fr.reviewer.name || fr.reviewer.email %></span><a href="mailto:<%= fr.reviewer.email %>"><%= fr.reviewer.email %></a></p><% } %>

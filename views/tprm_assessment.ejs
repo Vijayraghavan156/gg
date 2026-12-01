@@ -421,7 +421,12 @@
 <section <%- stepAttrs('questionnaire') %>>
 <% if (selected === 'questionnaire') { %>
 <% stepTitle('questionnaire') %>
-<% if (qp) { %><%- include('tprm_assessment_questionnaire', { actionLabels, newLink: typeof newLink !== 'undefined' ? newLink : null }) %><% } %>
+<% const ep = typeof extraPanel !== 'undefined' ? extraPanel : null; %>
+<% if (ep) { %>
+  <p class="meta" data-tprm-back-to-questionnaires><a class="tprm-link" href="<%= base %>?step=questionnaire#questionnaire-list">All questionnaires on this assessment</a></p>
+  <%- include('tprm_assessment_questionnaire', { actionLabels, questionnairePanel: ep, qBaseOverride: base + '/questionnaires/' + ep.questionnaire.id, newLink: typeof newLink !== 'undefined' ? newLink : null }) %>
+<% } else if (qp) { %><%- include('tprm_assessment_questionnaire', { actionLabels, newLink: typeof newLink !== 'undefined' ? newLink : null }) %><% } %>
+<% if (!ep && typeof questionnaireList !== 'undefined' && questionnaireList) { %><div class="tprm-stack tprm-mt"><%- include('tprm_assessment_questionnaires', { ql: questionnaireList, newLink: typeof newLink !== 'undefined' ? newLink : null }) %></div><% } %>
 <% stepFoot('questionnaire') %>
 <% } %>
 </section>
@@ -430,6 +435,27 @@
 <% if (selected === 'review') { %>
 <% stepTitle('review') %>
 <div class="tprm-stack">
+  <% const rp = typeof extraPanel !== 'undefined' ? extraPanel : null; %>
+  <% const rlist = typeof questionnaireList !== 'undefined' && questionnaireList ? questionnaireList.items : []; %>
+  <% if (rlist.length > 1) { %>
+    <nav class="panel panel-pad" aria-label="Questionnaires" data-tprm-review-questionnaires>
+      <span class="meta">Answers of:</span>
+      <% rlist.forEach(it => { const on = rp ? rp.questionnaire.id === it.id : !it.extra; %>
+        <% if (on) { %><strong data-tprm-review-questionnaire-current="<%= it.id %>"><%= it.title %></strong><% } else { %><a class="tprm-link" href="<%= base %>?step=review<%= it.extra ? '&q=' + it.id : '' %>#questionnaire-answers" data-tprm-review-questionnaire="<%= it.id %>"><%= it.title %></a><% } %><%= ' ' %>
+      <% }) %>
+    </nav>
+  <% } %>
+  <% if (rp) { const rq = rp.questionnaire; const rrv = rp.review; %>
+    <% if (typeof extraAiPanel !== 'undefined' && extraAiPanel) { Object.assign(actionLabels, aiEventLabels); %><%- include('tprm_assessment_ai', { aiPanel: extraAiPanel }) %><% } %>
+    <div class="panel tprm-answers-panel" data-tprm-extra-answers="<%= rq.id %>">
+      <div class="panel-head"><h2><%= rq.template && (typeof rq.template === 'string' ? JSON.parse(rq.template) : rq.template).name %>: the third party's answers</h2><% if (rrv && rrv.submitted) { %><span class="meta"><%= rrv.allCount %> answers</span><% } %></div>
+      <p class="panel-pad meta text-xs">These answers are reviewed on their own. They do not change the recommendation or the client's decision.</p>
+      <% if (!rrv || (!rrv.submitted && !['sent', 'in_progress'].includes(rq.status))) { %>
+        <div class="panel-pad meta"><%= rq.not_returned ? 'The questionnaire was closed as not returned, so there are no answers to review.' : 'The answers show here once the questionnaire is sent.' %></div>
+      <% } %>
+      <%- include('tprm_assessment_answers', { qp: rp, qq: rq, qBase: base + '/questionnaires/' + rq.id, qCsrf: csrf, qWhen: when, qDay: day }) %>
+    </div>
+  <% } else { %>
   <% if (ap) { Object.assign(actionLabels, aiEventLabels); %><%- include('tprm_assessment_ai') %><% } %>
   <% if (qq) { %>
     <div class="panel tprm-answers-panel">
@@ -441,6 +467,7 @@
     </div>
   <% } else { %>
     <div class="panel panel-pad meta" data-tprm-review-empty>The answers are reviewed here once the questionnaire is prepared, sent and returned by the third party.</div>
+  <% } %>
   <% } %>
 </div>
 <% stepFoot('review') %>
@@ -566,7 +593,7 @@
     <% hv.list.forEach(e => { %>
       <li class="tph-row"<% if (e.extra.decision) { %> data-tprm-history-decision="<%= e.extra.decision %>"<% } %> data-tp-row data-tp-text="<%= (e.text + ' ' + Object.values(e.extra).join(' ')).toLowerCase() %>" data-tprm-history-action="<%= e.action %>">
         <span class="tph-when"><%= when(e.at) %></span>
-        <span class="tph-text"><% if (e.thirdParty && e.text.indexOf('The third party') === 0) { %><span data-tprm-history-third-party>The third party</span><%= e.text.slice('The third party'.length) %><% } else { %><%= e.text %><% } %><%= /[.!?]$/.test(e.text) ? '' : '.' %><% if (e.extra.selfApproved) { %> <span data-tprm-history-self-approved><%= e.extra.selfApproved %></span><% } %><% if (e.extra.selfIssued) { %> <span data-tprm-history-self-issued><%= e.extra.selfIssued %></span><% } %></span>
+        <span class="tph-text"><% if (e.thirdParty && e.text.indexOf('The third party') === 0) { %><span data-tprm-history-third-party>The third party</span><%= e.text.slice('The third party'.length) %><% } else { %><%= e.text %><% } %><%= /[.!?]$/.test(e.text) ? '' : '.' %><% if (e.extra.selfApproved) { %> <span data-tprm-history-self-approved><%= e.extra.selfApproved %></span><% } %><% if (e.extra.selfIssued) { %> <span data-tprm-history-self-issued><%= e.extra.selfIssued %></span><% } %><% if (e.extra.replaced) { %> <span data-tprm-history-decision-replaced><%= e.extra.replaced %></span><% } %></span>
       </li>
     <% }) %>
   </ol>

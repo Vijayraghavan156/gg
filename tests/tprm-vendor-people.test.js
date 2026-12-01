@@ -11,7 +11,7 @@ const path = require('node:path');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const bcrypt = require('bcrypt');
-const { completeAnswer, answerFormFields, bootClient, makeClient, allSteps } = require('./helpers');
+const { completeAnswer, answerFormFields, bootClient, makeClient, allSteps, flashOf } = require('./helpers');
 
 const ROOT = path.join(__dirname, '..');
 const BANK = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'tprm-question-bank.json'), 'utf8'));
@@ -93,6 +93,7 @@ async function tprmClient(name, { firm = firmId } = {}) {
 
 const idIn = (location, pattern) => Number((String(location).match(pattern) || [])[1]);
 const toast = res => decodeURIComponent(String(res.location || '').replace(/\+/g, ' '));
+const seen = async res => (/[?&]toast=/.test(String(res.location)) ? toast(res) : flashOf(consultant.session, res));
 const aBase = (ws, tp, a) => `/tprm/clients/${ws}/third-parties/${tp}/assessments/${a}`;
 const qBase = ctx => `${aBase(ctx.ws, ctx.tp, ctx.a)}/questionnaire`;
 const assessmentRow = async id => db.prepare('SELECT * FROM tp_assessments WHERE id=?').get(id);
@@ -115,7 +116,7 @@ async function addThirdParty(ws, name) {
 
 async function startAssessment(ws, tp, answers) {
   const started = await consultant.session.post(`/tprm/clients/${ws}/third-parties/${tp}/assessments`, {});
-  assert.equal(started.status, 302, toast(started));
+  assert.equal(started.status, 302, await seen(started));
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
   const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
@@ -249,10 +250,10 @@ test('the firm adds the main contact and colleagues, and an email is used once p
   assert.match(bad.text, /value="Asha Rao"/, 'typed text is kept');
 
   const first = await consultant.session.post(`${base}/people`, { name: 'Asha Rao', email: 'Asha.Rao@PeopleCo.example', job_title: 'CISO', phone: '+91 98200 00000' });
-  assert.equal(first.status, 302, toast(first));
-  assert.match(toast(first), /Asha Rao added as the main contact/);
+  assert.equal(first.status, 302, await seen(first));
+  assert.match(await seen(first), /Asha Rao added as the main contact/);
   const second = await consultant.session.post(`${base}/people`, { name: 'Ben Ito', email: 'ben@peopleco.example' });
-  assert.match(toast(second), /Ben Ito added/);
+  assert.match(await seen(second), /Ben Ito added/);
   const dup = await consultant.session.post(`${base}/people`, { name: 'Asha again', email: 'asha.rao@peopleco.example' });
   assert.equal(dup.status, 400);
   assert.match(dup.text, /already one of the people/);
@@ -263,19 +264,19 @@ test('the firm adds the main contact and colleagues, and an email is used once p
   const asha = people[0];
   const ben = people[1];
   const noRemove = await consultant.session.post(`${base}/people/${asha.id}/remove`, {});
-  assert.match(toast(noRemove), /main contact cannot be removed/);
+  assert.match(await seen(noRemove), /main contact cannot be removed/);
   const swap = await consultant.session.post(`${base}/people/${ben.id}/main`, {});
-  assert.match(toast(swap), /Ben Ito is now the main contact/);
+  assert.match(await seen(swap), /Ben Ito is now the main contact/);
   people = await peopleOf(ws, tp);
   assert.deepEqual(people.map(p => p.role), ['colleague', 'main']);
 
   const edit = await consultant.session.post(`${base}/people/${asha.id}`, { name: 'Asha R. Rao', email: 'asha.rao@peopleco.example', job_title: 'Head of security', phone: '', row_version: String(people[0].row_version) });
-  assert.match(toast(edit), /Asha R\. Rao updated/);
+  assert.match(await seen(edit), /Asha R\. Rao updated/);
   const stale = await consultant.session.post(`${base}/people/${asha.id}`, { name: 'Old', email: 'asha.rao@peopleco.example', row_version: String(people[0].row_version) });
-  assert.match(toast(stale), /Someone else changed this person/);
+  assert.match(await seen(stale), /Someone else changed this person/);
 
   const removed = await consultant.session.post(`${base}/people/${asha.id}/remove`, {});
-  assert.match(toast(removed), /Asha R\. Rao removed/);
+  assert.match(await seen(removed), /Asha R\. Rao removed/);
   people = await peopleOf(ws, tp);
   assert.deepEqual(people.map(p => [p.name, p.status]), [['Asha R. Rao', 'removed'], ['Ben Ito', 'active']]);
   const again = await consultant.session.post(`${base}/people`, { name: 'Asha Rao', email: 'asha.rao@peopleco.example' });

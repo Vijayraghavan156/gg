@@ -216,4 +216,27 @@ function answerFormFields(answers, bankById = null) {
   return out;
 }
 
-module.exports = { bootApp, makeClient, bootClient, authenticate, openTestDb, allSteps, completeAnswer, answerFormFields };
+const unescapeHtml = text => String(text).replace(/&#39;/g, "'").replace(/&#34;/g, '"').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
+const flashSeen = new WeakMap();
+async function flashOf(session, res) {
+  if (!res || !res.location) return '';
+  if (flashSeen.has(res)) return flashSeen.get(res);
+  const page = await session.get(res.location);
+  const m = page.text.match(/data-app-flash="[a-z]+">([^<]*)</)
+    || page.text.match(/data-tprm-cv-notice>([^<]*)</)
+    || page.text.match(/data-client-account-message="[a-z]+">([^<]*)</);
+  const text = m ? unescapeHtml(m[1]) : '';
+  if (text) {
+    const where = decodeURIComponent(String(res.location).replace(/\+/g, ' '));
+    if (where.includes(text) || /@/.test(where)) throw new Error(`the message travelled in the address: ${res.location}`);
+    const again = await session.get(res.location);
+    if (/data-app-flash=|data-tprm-cv-notice>|data-client-account-message=/.test(again.text) && again.text.includes(m[1])) {
+      throw new Error(`the message was shown twice: ${text}`);
+    }
+  }
+  flashSeen.set(res, text);
+  return text;
+}
+
+module.exports = { flashOf, bootApp, makeClient, bootClient, authenticate, openTestDb, allSteps, completeAnswer, answerFormFields };

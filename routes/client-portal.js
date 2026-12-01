@@ -524,11 +524,13 @@ function register(app, deps) {
     if (req.user.user_type !== 'firm') return res.status(403).send('Only the consultancy can share requests.');
     const row = await loadRequest(req,req.params.id);
     if (!row) return res.status(404).send('Request not found.');
+    const version = Number(req.body.version);
+    if (!Number.isSafeInteger(version) || version < 1) return res.status(409).send('This request changed. Reload before sharing it.');
     let result;
     try {
       result = await db.transaction(async () => {
         const result = await db.prepare(`UPDATE client_requests SET released_at=COALESCE(released_at,utc_now_text()),released_by=COALESCE(released_by,?),version=version+1
-          WHERE workspace_id=? AND id=? AND version=?`).run(req.user.id,req.workspace.id,row.id,Number(req.body.version));
+          WHERE workspace_id=? AND id=? AND version=?`).run(req.user.id,req.workspace.id,row.id,version);
         if (result.changes) {
           const shared = await insertEvent(req,row.id,'target_updated',{note:'Shared with the client team.'});
           if (!shared.notified || !shared.notified.length) throw new UndeliverableShare();
@@ -795,7 +797,8 @@ function register(app, deps) {
         WHERE wm.workspace_id=? AND wm.user_id=? AND u.active=1 AND u.user_type='client'`).get(req.workspace.id, assigneeId))) {
         return await requestFailure(req, res, 'The assignee is not an active client member of this workspace.');
       }
-      const version = parseInt(req.body.version, 10);
+      const version = Number(req.body.version);
+      if (!Number.isSafeInteger(version) || version < 1) return await requestFailure(req,res,'This request changed in another session. Review the current assignee before reassigning.',409);
       const result = await db.transaction(async () => {
         const result = await db.prepare(`UPDATE client_requests SET assignee_id=?, updated_at=utc_now_text(), version=version+1
           WHERE id=? AND workspace_id=? AND version=?`).run(assigneeId, request.id, req.workspace.id, version);

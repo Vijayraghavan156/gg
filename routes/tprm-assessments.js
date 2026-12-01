@@ -75,6 +75,11 @@ function registerRoutes(app, deps) {
     const canManage = access.can(req.user, actor.perms, 'tp.manage');
     const canReview = access.can(req.user, actor.perms, 'tp.review');
     const questionnairePanel = await questionnaires.panel(db, actor, assessment, { answersFilter: req.query && req.query.answers, raise: req.query && req.query.raise });
+    const extraId = questionnaires.questionnaireIdOf((req.query && req.query.q) || (req.params && req.params.qid));
+    let extraPanel = extraId ? await questionnaires.panel(db, actor, assessment, { answersFilter: req.query && req.query.answers, raise: req.query && req.query.raise, questionnaireId: extraId }) : null;
+    if (extraPanel && !questionnaires.isExtra(extraPanel.questionnaire)) extraPanel = null;
+    const questionnaireList = await questionnaires.overview(db, actor, assessment);
+    const extraAiPanel = extraPanel ? await aiReview.panel(db, actor, assessment, { questionnaireId: extraPanel.questionnaire.id }) : null;
     const recommendation = await recommendations.pageData(db, actor, assessment, { lookup });
     const decisionPanel = await decisions.firmPanel(db, actor, assessment);
     const selfApproveTiers = (await require('../lib/tprm/two-person').settingsFor(db, actor.ws.firm_id)).selfApproveTiers;
@@ -113,6 +118,9 @@ function registerRoutes(app, deps) {
       modelIsActive: !!activeModel && Number(activeModel.id) === Number(model.id),
       clientSaysCritical: assessments.clientSaysCritical(thirdParty, settings),
       questionnairePanel,
+      extraPanel,
+      extraAiPanel,
+      questionnaireList,
       newLink,
       evidencePanel: await require('../lib/tprm/evidence').panel(db, actor, assessment),
       issuesPanel: {
@@ -127,7 +135,7 @@ function registerRoutes(app, deps) {
       decisionEventLabels: decisions.EVENT_LABELS,
       aiPanel: await aiReview.panel(db, actor, assessment),
       aiEventLabels: aiReview.EVENT_LABELS,
-      step: req.query && typeof req.query.step === 'string' ? req.query.step : (req.query && req.query.answers ? 'review' : null),
+      step: req.query && typeof req.query.step === 'string' ? req.query.step : (req.query && req.query.answers ? 'review' : newLink ? 'questionnaire' : null),
     });
   }
 

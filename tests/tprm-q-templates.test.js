@@ -298,9 +298,23 @@ test('a rule that stops applying hides the question and clears its answer', asyn
   assert.ok(fresh);
 });
 
-test('sending it as well as the automatic questionnaire adds its sections after the automatic ones', async () => {
+async function prepareCombined(ctx) {
+  const rbac = require('../lib/rbac');
+  const ws = await db.prepare('SELECT * FROM workspaces WHERE id=?').get(ctx.ws);
+  const actor = { user: { id: consultant.id, name: consultant.email, user_type: 'firm', firm_id: firmId, firm_role: 'consultant' },
+    perms: new Set(rbac.rolePermissions('consultant')), ws };
+  return require('../lib/tprm/questionnaires').prepare(db, actor, ctx.tp, ctx.a, { questionnaire_mode: 'with', template_id: String(templateId) }, { allowCombined: true });
+}
+
+test('new preparations no longer merge a questionnaire into the automatic one; one prepared that way before still adds its sections after the automatic ones', async () => {
   const ctx = await tierConfirmed('Template Both');
-  assert.equal((await consultant.session.post(qBase(ctx), { questionnaire_mode: 'with', template_id: String(templateId) })).status, 302);
+  const form = await consultant.session.get(`${aBase(ctx.ws, ctx.tp, ctx.a)}?step=questionnaire`);
+  assert.doesNotMatch(form.text, /name="questionnaire_mode" value="with"/);
+  assert.match(form.text, /name="questionnaire_mode" value="instead"/);
+  const refused = await consultant.session.post(qBase(ctx), { questionnaire_mode: 'with', template_id: String(templateId) });
+  assert.match(toast(refused), /no longer merged into the automatic one/);
+  assert.ok(!(await qRow(ctx.a)), "nothing was prepared");
+  await prepareCombined(ctx);
   const row = await qRow(ctx.a);
   const kinds = row.sections.map(s => s.kind);
   assert.ok(kinds.includes('base'));
@@ -352,7 +366,7 @@ test('the supplier spreadsheet carries the new answer types and an unchanged upl
 
 test('with the automatic questionnaire: AI screening answered Yes after sending still adds the AI Services questions', async () => {
   const ctx = await tierConfirmed('Template AI');
-  assert.equal((await consultant.session.post(qBase(ctx), { questionnaire_mode: 'with', template_id: String(templateId) })).status, 302);
+  await prepareCombined(ctx);
   const token = await link(ctx);
   const res = await vsave(token, [['r[AIS-01]', 'yes'], ['v[AIS-01]', EMPTY]]);
   assert.equal(res.status, 303, res.text.slice(0, 400));
@@ -422,9 +436,10 @@ test('also ask for: a file only when they answer No, an explanation only for No;
   assert.equal((await vsave(token, [['r[EXP-01]', 'na'], ['v[EXP-01]', EMPTY]])).status, 303, 'Not applicable needs no explanation here');
   const vers = (await vget(token, '?s=1')).text.match(/name="v\[EXP-01\]" value="([0-9a-f]{20})"/)[1];
   const noReason = await vsave(token, [['r[EXP-01]', 'no'], ['v[EXP-01]', vers]]);
-  assert.equal(noReason.status, 400);
-  assert.match(noReason.text, /Explain your answer/);
-  assert.equal((await vsave(token, [['r[EXP-01]', 'no'], ['d[EXP-01]', 'Two legacy servers are patched monthly.'], ['f[EXP-02][value][]', 'Servers'], ['v[EXP-01]', vers], ['v[EXP-02]', EMPTY]])).status, 303);
+  assert.equal(noReason.status, 303, 'No without its explanation is saved as unfinished');
+  assert.match((await vget(token, '?s=1')).text, /Still needed: an explanation of your answer\./);
+  const vers2 = (await vget(token, '?s=1')).text.match(/name="v\[EXP-01\]" value="([0-9a-f]{20})"/)[1];
+  assert.equal((await vsave(token, [['r[EXP-01]', 'no'], ['d[EXP-01]', 'Two legacy servers are patched monthly.'], ['f[EXP-02][value][]', 'Servers'], ['v[EXP-01]', vers2], ['v[EXP-02]', EMPTY]])).status, 303);
   const blocked = await vsubmit(token);
   assert.notEqual((await qRow(ctx.a)).status, 'submitted', 'the file asked for on No is still missing');
   assert.match(blocked.text, /document|evidence|file/i);

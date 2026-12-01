@@ -78,6 +78,7 @@ function register(app, deps) {
     requireOpenGapEngagement, requirePermission('control.update'), async (req, res) => {
       const status = String(req.body.status || '');
       const version = Number(req.body.row_version);
+      if (!Number.isSafeInteger(version) || version < 1 || !Number.isSafeInteger(Number(req.params.id))) return redirectError(req, res, 'The interview changed in another session. Reload before updating it.');
       if (!INTERVIEW_STATUSES.has(status)) return redirectError(req, res, 'Choose a valid interview status.');
       const summary = clean(req.body.completion_summary, 5000);
       if (status === 'completed' && !summary) return redirectError(req, res, 'A client-safe completion summary is required when completing an interview.');
@@ -114,6 +115,7 @@ function register(app, deps) {
     requireOpenGapEngagement, requirePermission('control.update'), async (req, res) => {
       const status = String(req.body.status || '');
       const version = Number(req.body.row_version);
+      if (!Number.isSafeInteger(version) || version < 1 || !Number.isSafeInteger(Number(req.params.id))) return redirectError(req, res, 'The blocker changed in another session. Reload before updating it.');
       const note = clean(req.body.resolution_note, 5000);
       if (!BLOCKER_STATUSES.has(status)) return redirectError(req, res, 'Choose a valid blocker status.');
       if (status !== 'open' && !note) return redirectError(req, res, 'A resolution or risk-acceptance rationale is required.');
@@ -154,6 +156,7 @@ function register(app, deps) {
     requireOpenGapEngagement, requirePermission('assessment.signoff'), async (req, res) => {
       const action = req.params.action;
       const version = Number(req.body.row_version);
+      if (!Number.isSafeInteger(version) || version < 1 || !Number.isSafeInteger(Number(req.params.id))) return redirectError(req, res, 'The declared default changed in another session. Reload before deciding.');
       const result = await db.prepare(`UPDATE gap_declared_defaults SET status=?,confirmed_by=?,
         confirmed_at=CASE WHEN ?='confirmed' THEN utc_now_text() ELSE confirmed_at END,
         updated_at=utc_now_text(),row_version=row_version+1

@@ -11,7 +11,7 @@ const path = require('node:path');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const bcrypt = require('bcrypt');
-const { completeAnswer, answerFormFields, bootClient, makeClient, allSteps } = require('./helpers');
+const { completeAnswer, answerFormFields, bootClient, makeClient, allSteps, flashOf } = require('./helpers');
 
 const ROOT = path.join(__dirname, '..');
 const BANK = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'tprm-question-bank.json'), 'utf8'));
@@ -351,7 +351,7 @@ test('POSTs are rate-limited per IP before the lookup, and bodies are limited', 
   assert.equal((await qRow(ctx.a)).status, 'in_progress');
 });
 
-test('saving: an explanation is required for No and Not applicable, Partially is refused; the first POST starts answering', async () => {
+test('saving: a missing explanation does not block saving, Partially and bad dates are refused; the first POST starts answering', async () => {
   const ctx = await linked('Validation Co');
   const refused = await save(ctx.token, {
     'ORG-02': { r: 'partial' }, 'GOV-02': { r: 'no', d: '' }, 'AIS-01': { r: 'na' }, 'IAM-01': { r: 'yes', date: '2999-01-01' },
@@ -360,18 +360,22 @@ test('saving: an explanation is required for No and Not applicable, Partially is
   assert.equal(refused.status, 400);
   assert.match(refused.text, /Nothing was saved/);
   assert.match(refused.text, /ORG-02<\/a>: Partially is not an answer to this question/);
-  assert.match(refused.text, /href="[^"]*#q-GOV-02">GOV-02<\/a>: Explain your answer &#34;No&#34;/);
-  assert.match(refused.text, /AIS-01<\/a>: Explain your answer &#34;Not applicable&#34;/);
+  assert.doesNotMatch(refused.text, /Explain your answer/, 'a missing explanation is not a reason to refuse');
   assert.match(refused.text, /The evidence date must be a real date/);
   assert.match(refused.text, /data-vendor-question="ORG-02"[^>]*aria-invalid="true"/);
   assert.doesNotMatch(refused.text, /value="partial"/, 'Partially is never offered');
-  const gov = await save(ctx.token, { 'GOV-02': { r: 'no', d: '' }, 'GOV-01': { t: 'Reviewed every year by the board.' } });
-  assert.equal(gov.status, 400);
-  assert.match(gov.text, /name="r\[GOV-02\]" value="no" checked/);
-  assert.match(gov.text, /Reviewed every year by the board\./, 'the written answer is kept on the refused form');
   assert.equal((await answersOf(ctx.a)).length, 0);
   assert.equal((await qRow(ctx.a)).status, 'sent');
   assert.equal((await linksOf(ctx.a))[0].last_opened_at, null);
+  const gov = await save(ctx.token, { 'GOV-02': { r: 'no', d: '' }, 'GOV-01': { t: 'Reviewed every year by the board.' } });
+  assert.equal(gov.status, 303, 'No without its explanation is saved as unfinished');
+  const unfinished = (await answersOf(ctx.a)).find(r => r.question_id === 'GOV-02');
+  assert.equal(unfinished.response, 'no');
+  assert.equal(String(unfinished.detail || ''), '');
+  const later = await request('GET', gov.location);
+  assert.match(later.text, /data-vendor-progress>0 of 36 questions answered/, 'an unfinished answer is not counted as answered');
+  const section = await request('GET', `${gov.location.split('?')[0]}?s=1`);
+  assert.match(section.text, /Still needed: an explanation of your answer\./, 'the question says what is missing');
 
   const ok = await save(ctx.token, {
     'GOV-01': { t: 'Approved, review overdue', ref: 'ISP v3', date: '2026-03-01' }, 'GOV-02': { r: 'yes' }, 'IAM-01': { d: '' },
@@ -392,9 +396,10 @@ test('saving: an explanation is required for No and Not applicable, Partially is
   assert.match(page.text, /data-vendor-progress>1 of 36 questions answered/, 'GOV-02 still needs its document, so it is not yet answered');
   assert.match(page.text, /data-vendor-notice>Your answers are saved/);
   assert.equal((await linksOf(ctx.a)).length, 1);
-  await assert.rejects(db.prepare("UPDATE tp_answers SET detail = NULL WHERE assessment_id=? AND question_id='GOV-01'").run(ctx.a), /tp_answers_detail/);
+  await db.prepare("UPDATE tp_answers SET detail = NULL WHERE assessment_id=? AND question_id='GOV-01'").run(ctx.a);
+  await assert.rejects(db.prepare("UPDATE tp_answers SET submitted_at = now() WHERE assessment_id=? AND question_id='GOV-01'").run(ctx.a), /tp_answers_detail/, 'a submitted answer still needs its detail');
   const actions = (await chain(ctx.ws, ctx.a)).map(e => e.action);
-  assert.deepEqual(actions.slice(-2), ['questionnaire.answering_started', 'questionnaire.answers_saved']);
+  assert.deepEqual(actions.slice(-3), ['questionnaire.answering_started', 'questionnaire.answers_saved', 'questionnaire.answers_saved']);
 });
 
 test('the third party touches only its own questionnaire: unknown question ids and other links\' files are refused', async () => {
@@ -815,7 +820,7 @@ test('clarifications: asked on an answer, a new link for them, answered by the t
   const ask = await consultant.session.post(`${qBase(ctx)}/clarifications`, { question_id: 'GOV-01', body: 'Please send the approval minutes.' });
   assert.equal(ask.status, 302);
   assert.match(toast(ask), /saved, not sent yet/);
-  assert.match(toast(await consultant.session.post(`${qBase(ctx)}/clarifications/send`, {})), /1 follow-up/);
+  assert.match(await flashOf(consultant.session, await consultant.session.post(`${qBase(ctx)}/clarifications/send`, {})), /1 follow-up/);
   assert.equal((await qRow(ctx.a)).status, 'under_review');
   const c = await db.prepare('SELECT * FROM tp_clarifications WHERE assessment_id=?').get(ctx.a);
   assert.equal(c.status, 'open');
@@ -1486,12 +1491,16 @@ test('the questionnaire frame: answer buttons over the same radios, Next unanswe
   const start = (await vget(ctx.token)).text;
   assert.doesNotMatch(start, /data-vendor-overview-sections/, 'the section list replaces the overview table');
   assert.match(start, /data-vendor-start/);
-  assert.match(start, /<button class="vq-btn vq-btn--band-main" type="button" disabled[^>]*data-vendor-toolbar-submit>Submit<\/button>/, 'Submit waits for every required answer');
+  assert.match(start, new RegExp(`<a class="vq-btn vq-btn--band" href="/vendor/q/${ctx.token}\\?view=review" title="Some answers are still needed\\. See what is missing\\." aria-describedby="vq-submit-why" data-vendor-toolbar-submit="not-ready">Submit</a><span class="sr-only" id="vq-submit-why">Some answers are still needed\\. See what is missing\\.</span>`), 'Submit leads to what is missing until everything is in');
+  assert.doesNotMatch(start, /data-vendor-toolbar-submit[^>]*disabled|disabled[^>]*data-vendor-toolbar-submit/);
+  const review = (await request('GET', `/vendor/q/${ctx.token}?view=review`)).text;
+  assert.match(review, /data-vendor-problem-count>\d+ items need attention before you can submit/, 'the review list shows what is missing');
   assert.doesNotMatch(start, /name="go"/);
 
   const first = q.sections[0];
   const page = (await request('GET', `/vendor/q/${ctx.token}?s=1`)).text;
   assert.match(page, /<main class="vq-main vq-seg" id="main"/, 'one class decides the answer style');
+  assert.match(page, /<button class="vq-btn vq-btn--band" type="submit" form="[^"]+" name="go" value="review" formnovalidate title="Some answers are still needed\. See what is missing\." aria-describedby="vq-submit-why" data-vendor-toolbar-submit="not-ready">Submit<\/button>/, 'on a section, Submit saves first and then shows what is missing');
   const set = (page.match(/<fieldset class="vq-choices">[\s\S]*?<\/fieldset>/) || [''])[0];
   const radios = [...set.matchAll(/<input class="vq-choice-input" type="radio" id="r-([A-Z]+-\d+)-([a-z]+)" name="r\[([A-Z]+-\d+)\]" value="([a-z]+)"/g)];
   assert.ok(radios.length >= 3, 'the buttons are radio inputs');
@@ -1525,7 +1534,9 @@ test('a reviewer question shows under the answer it is about, in its own box wit
   const { token } = await createLink(ctx);
   const page = (await vget(token)).text;
   assert.match(page, /data-vendor-mode="clarifying"/);
-  assert.match(page, /data-vendor-asked-banner>va-consultant@test\.local asked about GOV-01\. Reply below\.</);
+  assert.match(page, /data-vendor-asked-banner>va-consultant@test\.local, [^<]+ asked about GOV-01\. Reply below\.</, 'the reviewer is named with the firm');
+  assert.match(page, /<p class="vq-thread-head"><strong>va-consultant@test\.local, [^<]+<\/strong> <span class="vq-thread-when">asked on /);
+  assert.doesNotMatch(page, /The reviewers asked|reviewer · asked/);
   const item = (page.match(/<form[^>]*data-vendor-clarification="\d+">[\s\S]*?<\/form>/) || [''])[0];
   const order = ['Question GOV-01', 'data-vendor-clarify-answer>Your answer: ', '<div class="vq-thread">', 'va-consultant@test.local', 'Awaiting your reply', 'Please send the approval minutes.', 'name="response"'];
   let at = -1;
@@ -1536,7 +1547,7 @@ test('a reviewer question shows under the answer it is about, in its own box wit
   }
 });
 
-test('the questionnaire top bar names the client, not the firm; the letterhead logo shows in the footer only when it reads on the dark band; brand shades keep text contrast', async () => {
+test('the questionnaire top bar names the client, not the firm; the footer chip uses the dark-background logo, or the white-background one on a white chip when it would not show on dark; brand shades keep text contrast', async () => {
   const shades = require('../lib/tprm/vendor-portal');
   const orange = shades.brandShades('#f39118');
   assert.ok(shades.contrast(orange.text, '#ffffff') >= 4.5, 'accent as text on white is darkened');
@@ -1564,13 +1575,18 @@ test('the questionnaire top bar names the client, not the firm; the letterhead l
     await put(pngOf(60, 20, (x, y) => (x % 4 < 2 && y > 5 && y < 15 ? [250, 250, 250, 255] : [0, 0, 0, 0])));
     page = (await vget(ctx.token)).text;
     assert.doesNotMatch(page, /<img class="vq-brand-logo"|data-vendor-firm>/, 'the firm logo is not in the top bar');
-    assert.match(page, /<span class="vq-logo-chip"><img src="data:image\/png/, 'a light logo is in the footer chip');
+    assert.match(page, /<span class="vq-logo-chip" data-vendor-logo-chip="dark"><img src="data:image\/png/, 'a light logo sits on the dark footer chip');
     await put(pngOf(60, 20, (x, y) => (x % 4 < 2 && y > 5 && y < 15 ? [20, 30, 60, 255] : [0, 0, 0, 0])));
     page = (await vget(ctx.token)).text;
     assert.doesNotMatch(page, /<img class="vq-brand-logo"/);
-    assert.doesNotMatch(page, /vq-logo-chip/, 'a dark logo made for white paper is not put on the dark footer chip');
+    assert.match(page, /<span class="vq-logo-chip vq-logo-chip--light" data-vendor-logo-chip="light"><img src="data:image\/png/, 'a dark logo made for white paper sits on a white chip so it stays visible');
+    const darkPng = pngOf(60, 20, (x, y) => (x % 3 === 0 && y > 4 && y < 16 ? [255, 200, 90, 255] : [0, 0, 0, 0]));
+    await db.prepare('UPDATE tp_letterheads SET logo_dark = ?, logo_dark_mime = ?, logo_dark_sha256 = ?, logo_dark_size = ?, logo_dark_name = ? WHERE firm_id = ?')
+      .run(darkPng, 'image/png', crypto.createHash('sha256').update(darkPng).digest('hex'), darkPng.length, 'dark.png', firmId);
+    page = (await vget(ctx.token)).text;
+    assert.ok(page.includes(`<span class="vq-logo-chip" data-vendor-logo-chip="dark"><img src="data:image/png;base64,${darkPng.toString('base64')}"`), 'the logo for dark backgrounds is used on the dark chip');
   } finally {
-    if (before) await db.prepare('UPDATE tp_letterheads SET logo = NULL, logo_mime = NULL, logo_sha256 = NULL, logo_size = NULL, logo_name = NULL WHERE firm_id = ?').run(firmId);
+    if (before) await db.prepare('UPDATE tp_letterheads SET logo = NULL, logo_mime = NULL, logo_sha256 = NULL, logo_size = NULL, logo_name = NULL, logo_dark = NULL, logo_dark_mime = NULL, logo_dark_sha256 = NULL, logo_dark_size = NULL, logo_dark_name = NULL WHERE firm_id = ?').run(firmId);
     else await db.prepare('DELETE FROM tp_letterheads WHERE firm_id = ?').run(firmId);
   }
 });
@@ -1625,4 +1641,37 @@ test('the questionnaire top bar shows the client\'s logo, or its name, never a h
     await setBrand(null, null);
     for (const p of files) { try { fs.unlinkSync(p); } catch (_) {} }
   }
+});
+
+test('the document line tells the supplier what to upload, and the guidance says what to include', async () => {
+  const wording = require('../lib/tprm/supplier-wording');
+  assert.deepEqual(wording.evidenceAsk('Template NDA clause and confirmation of coverage'), {
+    required: 'Upload the template NDA clause and confirmation of coverage.',
+    optional: 'If you have it, upload the template NDA clause and confirmation of coverage.',
+  });
+  assert.equal(wording.evidenceAsk('Vulnerability remediation timelines (policy).').required, 'Upload the vulnerability remediation timelines (policy).');
+  assert.equal(wording.evidenceAsk('SOC 2 Type II report').required, 'Upload the SOC 2 Type II report.');
+  assert.equal(wording.evidenceAsk('ISO 27001 certificate').required, 'Upload the ISO 27001 certificate.');
+  assert.equal(wording.evidenceAsk('3CX call recordings').required, 'Upload the 3CX call recordings.');
+  assert.equal(wording.evidenceAsk(''), null);
+  assert.equal(wording.guidance('A good answer includes how often the test is performed and the last test date.'), 'Include details on how often the test is performed and the last test date.');
+  assert.equal(wording.guidance('A good answer includes: the name and title.'), 'Include details on the name and title.');
+  assert.equal(wording.guidance('Answer No if any account is shared.'), 'Answer No if any account is shared.');
+  assert.equal(wording.guidance('A good answer includes, for each AI feature: the model and its version.'), 'For each AI feature, include details on the model and its version.');
+  assert.deepEqual(BANK.questions.map(q => wording.guidance(q.guidance || '')).filter(g => /good answer includes/i.test(g)), [], 'no bank guidance keeps the old opening');
+
+  const ctx = await linked('Wording Co');
+  const q = await qRow(ctx.a);
+  const ids = idsOf(q);
+  const sectionOf = id => q.sections.findIndex(x => x.ids.includes(id)) + 1;
+  const withGuide = ids.find(id => /^A good answer includes/.test((BANK_BY_ID.get(id) || {}).guidance || ''));
+  const withDoc = ids.find(id => (BANK_BY_ID.get(id) || {}).evidence_mandatory && (BANK_BY_ID.get(id) || {}).evidence);
+  assert.ok(withGuide && withDoc, 'the questionnaire has guided questions and documents');
+  const guided = (await request('GET', `/vendor/q/${ctx.token}?s=${sectionOf(withGuide)}`)).text;
+  assert.doesNotMatch(guided, /A good answer includes/);
+  assert.match(guided, /<b>Include details on<\/b> /);
+  const docPage = (await request('GET', `/vendor/q/${ctx.token}?s=${sectionOf(withDoc)}`)).text;
+  assert.doesNotMatch(docPage, /Document for this answer|Document, if you have one/);
+  const expected = wording.evidenceAsk(BANK_BY_ID.get(withDoc).evidence).required.replace(/&/g, '&amp;').replace(/'/g, '&#39;').replace(/"/g, '&#34;');
+  assert.ok(docPage.includes(`data-vendor-evidence-required>${expected}</p>`), `the document line reads ${expected}`);
 });
