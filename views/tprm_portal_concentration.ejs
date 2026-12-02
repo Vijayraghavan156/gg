@@ -1,20 +1,18 @@
-<%- include('tprm_client_top', { title: 'Concentration · Third-party risk', cvNav: 'reports' }) %>
+<%- include('tprm_client_top', { title: 'Concentration · Supplier assurance', cvNav: 'reports' }) %>
 <%
   const s = summary;
   const base = '/workspaces/' + ws.id + '/client-portal/third-party-risk';
   const pct = x => Math.round(x * 100);
+  const cw = t => String(t == null ? '' : t).replace(/Critical or High tier/g, 'Critical or High').replace(/By current tier/g, 'By criticality').replace(/Tier needed/g, 'Criticality not set').replace(/\btiers\b/g, 'criticality levels').replace(/\btier\b/g, 'criticality').replace(/\bTier\b/g, 'Criticality');
 %>
-<div class="page-head cp-page-head" data-tprm-portal-concentration>
-  <div>
-    <div class="cv-crumb tpu-mt-6"><a href="<%= base %>">Third parties</a> / <b>Concentration of services</b></div>
-    <h1>Concentration of services</h1>
-    <div class="page-subtitle">Where your organisation depends on the third parties it uses, from the register your consultants keep for you.</div>
-  </div>
+<div class="cv-head" data-tprm-portal-concentration>
+  <div><h1>Concentration of services</h1>
+    <p class="cv-sub">Where your organisation depends on the third parties it uses, from the register your consultants keep for you. <a href="<%= base %>/reports">Back to Reports</a></p></div>
 </div>
 <div class="panel tpu-mb-14" data-tprm-concentration-headlines>
   <div class="panel-head"><h2>Concentration</h2><span class="meta" data-tprm-concentration-in-use="<%= s.inUse %>"><%= s.total %> service<%= s.total === 1 ? '' : 's' %> · <%= s.inUse %> third part<%= s.inUse === 1 ? 'y' : 'ies' %> in use</span></div>
   <div class="panel-pad meta tpu-rule-bottom">
-    <details class="tprm-how"><summary>How this works</summary>Counts the services of third parties in use. Category and tier are the third party's; hosting countries and sole source are the service's. A service hosted in more than one country counts once in each.</details>
+    <details class="tprm-how"><summary>How this works</summary>Counts the services of third parties in use. Category and criticality are the third party's; hosting countries and sole source are the service's. A service hosted in more than one country counts once in each.</details>
     <% if (s.withoutServices) { %><span data-tprm-concentration-without="<%= s.withoutServices %>"><%= s.withoutServices %> third part<%= s.withoutServices === 1 ? 'y' : 'ies' %> in use <%= s.withoutServices === 1 ? 'has' : 'have' %> no service recorded and <%= s.withoutServices === 1 ? 'is' : 'are' %> not counted.</span><% } %>
   </div>
   <% if (!s.total) { %>
@@ -24,14 +22,14 @@
     </div>
   <% } else { %>
     <ul class="panel-pad tprm-portal-headlines">
-      <% s.headlines.forEach(h => { %><li data-tprm-headline="<%= h.key %>" class="tpu-my-4<%= h.accent ? ' tpu-medium' : '' %>"><%= h.text %></li><% }) %>
+      <% s.headlines.forEach(h => { %><li data-tprm-headline="<%= h.key %>" class="tpu-my-4<%= h.accent ? ' tpu-medium' : '' %>"><%= cw(h.text) %></li><% }) %>
     </ul>
   <% } %>
 </div>
 <% if (s.total) { %>
 <% C.DIMENSIONS.forEach(d => { const shown = s.groups[d].filter(g => g.count > 1); const singles = s.groups[d].length - shown.length; %>
 <div class="panel tpu-mb-14" data-tprm-concentration-group="<%= d %>">
-  <div class="panel-head"><h2><%= C.DIMENSION_LABELS[d] %></h2><span class="meta"><%= shown.length ? shown.length + ' with more than one service' : 'No concentration' %></span></div>
+  <div class="panel-head"><h2><%= cw(C.DIMENSION_LABELS[d]) %></h2><span class="meta"><%= shown.length ? shown.length + ' with more than one service' : 'No concentration' %></span></div>
   <% if (shown.length) { %>
   <div class="table-scroll">
   <table class="t">
@@ -39,7 +37,7 @@
     <tbody>
     <% shown.forEach(g => { %>
       <tr data-tprm-group-row="<%= d %>:<%= g.key %>" data-tprm-group-count="<%= g.count %>">
-        <td><details><summary class="tpu-pointer"><%= g.label %></summary>
+        <td><details><summary class="tpu-pointer"><%= cw(g.label) %></summary>
           <ul class="text-sm tpu-list-6">
             <% g.services.forEach(sv => { %><li><%= sv.third_party_name %>: <%= sv.description %></li><% }) %>
           </ul></details></td>

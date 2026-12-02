@@ -1,0 +1,49 @@
+<%
+  const r = rp;
+  const base = '/workspaces/' + ws.id + '/client-portal/third-party-risk';
+  const C = charts;
+  const sq = k => '<i class="cv-sq" style="background:' + C.COLOURS[k || 'none'] + '"></i>';
+  const w = r.waiting;
+%>
+<%- include('tprm_client_top', { title: 'Reports', cvNav: 'reports' }) %>
+<div class="cv-head"><div><h1>Reports</h1><p class="cv-sub">Is your supplier list reviewed, and reports to download</p></div></div>
+
+<div class="cv-grid cv-g3" data-tprm-cv-report-numbers>
+  <section class="cv-card cv-num-box" data-tprm-cv-high-decided="<%= r.highDecided %>"><div class="k">Critical and High with a decision</div>
+    <div class="v"><b><%= r.highDecided %> of <%= r.highTotal %></b><span><%= !r.highTotal ? 'none rated Critical or High' : r.highOpen ? r.highOpen + ' still under review or waiting for you' : 'all decided' %></span></div>
+    <div class="u" style="background:<%= r.highTotal && r.highOpen ? '#c62828' : '#2e9d4e' %>"></div></section>
+  <section class="cv-card cv-num-box" data-tprm-cv-overdue-reviews="<%= r.overdue.length %>"><div class="k">Reviews overdue</div>
+    <div class="v"><b><%= r.overdue.length %></b><span><%= r.overdue.length ? r.overdue.slice(0, 2).map(x => x.name).join(', ') + (r.overdue.length > 2 ? ' and ' + (r.overdue.length - 2) + ' more' : '') : 'none past their next review date' %></span></div>
+    <div class="u" style="background:<%= r.overdue.length ? '#c62828' : '#2e9d4e' %>"></div></section>
+  <section class="cv-card cv-num-box" data-tprm-cv-waiting-decisions="<%= w.length %>"><div class="k">Waiting for your decision</div>
+    <div class="v"><b><%= w.length %></b><span><%= w.length ? w.slice(0, 2).map(x => x.name + ', ' + x.days + ' day' + (x.days === 1 ? '' : 's')).join('; ') + (w.length > 2 ? ' and ' + (w.length - 2) + ' more' : '') : 'nothing waiting' %></span></div>
+    <div class="u" style="background:<%= w.length ? '#ef6c00' : '#2e9d4e' %>"></div></section>
+</div>
+
+<div class="cv-grid cv-g32">
+  <section class="cv-card" data-tprm-cv-coverage>
+    <h2>Coverage by criticality</h2><p class="cv-cap">Where each third party's review stands. The more critical, the sooner it should be decided.</p>
+    <% r.coverage.forEach(c => { %><div class="cv-cov" data-tprm-cv-coverage-row="<%= c.key %>" data-tprm-cv-coverage-total="<%= c.total %>"><span><%- sq(c.key) %><%= c.label %></span><% if (c.total) { %><%- c.bar %><span class="n"><%= c.decided %> of <%= c.total %> decided</span><% } else { %><span class="cv-s">none</span><span></span><% } %></div><% }) %>
+    <div class="cv-legend"><% r.coverageTypes.forEach(t => { %><span><i style="background:<%= t.colour %>"></i><%= t.label %></span><% }) %></div>
+    <% if (r.neverAssessed || r.assessedBefore) { %><p class="cv-s cv-mt" style="margin-bottom:0">Not started: <span data-tprm-cv-not-assessed="<%= r.neverAssessed %>"><%= r.neverAssessed %> never assessed</span><% if (r.assessedBefore) { %>, <span data-tprm-cv-assessed-no-decision="<%= r.assessedBefore %>"><%= r.assessedBefore %> assessed before, with no decision recorded here</span><% } %>.</p><% } %>
+  </section>
+  <section class="cv-card" data-tprm-cv-next-reviews>
+    <h2>Next reviews due</h2><p class="cv-cap">The date each third party in use is due to be reviewed again, set when you decide</p>
+    <% if (!r.nextReviews.length) { %><p class="cv-muted">None yet. No third party in use has a review date that is not already being worked on.</p><% } else { %>
+    <dl class="cv-kv"><% r.nextReviews.forEach(n => { %><div><dt class="<%= n.overdue ? 'cv-bad' : '' %>"><%= tpf.day(n.date) %></dt><dd><%- sq(n.tier) %><a href="<%= base %>/third-parties/<%= n.id %>"><%= n.name %></a><%= n.overdue ? ', overdue' : '' %></dd></div><% }) %></dl>
+    <% if (r.moreReviews) { %><p class="cv-s"><a href="<%= base %>/coming-up?type=review&range=all">and <%= r.moreReviews %> more</a></p><% } %><% } %>
+  </section>
+</div>
+
+<section class="cv-card cv-tcard" data-tprm-cv-downloads>
+  <div class="cv-tpad"><h2>Download</h2><p class="cv-cap">Ready-made reports, always up to date</p></div>
+  <div class="cv-scroll"><table class="cv-t"><thead><tr><th>Report</th><th>What is in it</th><th>Format</th><th>Updated</th><th></th></tr></thead><tbody>
+    <tr data-tprm-cv-download="register"><td><b>Supplier register</b></td><td>All <%= r.registerCount %> third parties with criticality, where each stands, risk that remains, decision, open findings, conditions, next review and owner</td><td>CSV (opens in Excel)</td><td>Today</td>
+      <td class="r"><a class="cv-btn cv-btn-s" href="<%= base %>/register.csv" data-tprm-cv-export>Download</a></td></tr>
+    <tr data-tprm-cv-download="recommendations"><td><b>Recommendation reports</b></td><td><%= r.firmName %>'s full report for each recommendation issued. <%= r.recommendations.length ? r.recommendations.length + ' available.' : 'None issued yet.' %>
+      <% if (r.recommendations.length) { %><ul class="cv-list cv-mt"><% r.recommendations.slice(0, 25).forEach(x => { %><li style="padding:6px 0"><div class="g"><%= x.name %>, version <%= x.version %><span class="cv-s"> · issued <%= tpf.day(x.issued) %></span></div><a href="<%= base %>/recommendations/<%= x.id %>/report.pdf" data-tprm-cv-report-pdf="<%= x.id %>">PDF</a></li><% }) %></ul><% if (r.recommendations.length > 25) { %><p class="cv-s">The others are on each third party's History.</p><% } %><% } %></td>
+      <td>PDF</td><td><%= r.recommendations.length ? tpf.day(r.recommendations[0].issued) : '-' %></td><td></td></tr>
+  </tbody></table></div>
+</section>
+<p class="cv-mt"><a href="<%= base %>/concentration" data-tprm-portal-concentration-link>Where your services are concentrated</a></p>
+<%- include('tprm_client_bottom') %>

@@ -226,7 +226,7 @@ async function clientActor(user, ws, memberRole) {
 const PDF = '%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n';
 const CLIENT_COND = { 'conditions[1][description]': 'Sign the data processing agreement', 'conditions[1][owner]': 'client', 'conditions[1][due_date]': DUE };
 const condsOf = async rid => db.prepare('SELECT *, due_date::text AS due_date FROM tp_conditions WHERE recommendation_id=? ORDER BY position').all(rid);
-const waitingCount = text => Number((text.match(/data-tprm-cv-tab="waiting">Waiting on you <small[^>]*>(\d+)</) || [])[1]);
+const waitingCount = text => { const m = text.match(/data-tprm-cv-nav="needs"><span>Needs you<\/span>(?:<span class="cv-nav-n">(\d+)<\/span>)?/); return m ? Number(m[1] || 0) : NaN; };
 const quoteless = text => String(text).replace(/&#34;|&quot;/g, '"').replace(/&#39;/g, '\'');
 
 async function portalProof(session, ws, rid, cid) {
@@ -324,7 +324,7 @@ test('decision state on the third-party page, conditions and Waiting on you', as
   assert.match(overview, /Onboard with conditions/);
   assert.doesNotMatch(overview, /Approve with conditions/);
   let conds = (await owner.get(`${party}?tab=conditions`)).text;
-  assert.doesNotMatch(conds, /Send proof/, 'no proof can be sent before the decision');
+  assert.doesNotMatch(conds, /Send evidence/, 'no evidence can be sent before the decision');
   assert.match(conds, /Applies if you decide with conditions/);
   assert.match(conds, /<td>You<\/td>/);
   assert.match(conds, /<td>Supplier<\/td>/);
@@ -342,11 +342,11 @@ test('decision state on the third-party page, conditions and Waiting on you', as
   const reviews = (await owner.get(`${party}?tab=reviews`)).text;
   assert.doesNotMatch(reviews, /Approve with conditions/);
   conds = (await owner.get(`${party}?tab=conditions`)).text;
-  assert.match(conds, /Send proof/);
+  assert.match(conds, /Send evidence/);
   const contributor = await sessionFor(c.contributor);
-  assert.doesNotMatch((await contributor.get(`${party}?tab=conditions`)).text, /Send proof/, 'only people who can send proof are offered it');
-  assert.doesNotMatch((await contributor.get(portal(c.id))).text, /Send proof/);
-  assert.match((await owner.get(portal(c.id))).text, />Send proof<\/a>/);
+  assert.doesNotMatch((await contributor.get(`${party}?tab=conditions`)).text, /Send evidence/, 'only people who can send evidence are offered it');
+  assert.doesNotMatch((await contributor.get(`${portal(c.id)}/needs-you`)).text, /Send evidence/);
+  assert.match((await owner.get(`${portal(c.id)}/needs-you`)).text, />Send evidence<\/a>/);
   const rec = (await owner.get(recPage(ctx.ws, rid))).text;
   assert.doesNotMatch(rec, /What happens after you decide/);
   assert.match(rec, /data-tprm-portal-next="approve_with_conditions"/);
@@ -354,11 +354,11 @@ test('decision state on the third-party page, conditions and Waiting on you', as
   assert.match(rec, /Owner: You ·/);
   assert.doesNotMatch(rec, /Owner: Client/);
 
-  let home = (await owner.get(portal(c.id))).text;
+  let home = (await owner.get(`${portal(c.id)}/needs-you`)).text;
   assert.equal(waitingCount(home), 1);
   assert.match(home, new RegExp(`data-tprm-portal-own-condition="${clientCond.id}"`));
   assert.equal((await portalProof(owner, ctx.ws, rid, clientCond.id)).status, 302);
-  home = (await owner.get(portal(c.id))).text;
+  home = (await owner.get(`${portal(c.id)}/needs-you`)).text;
   assert.equal(waitingCount(home), 0, 'proof waiting on the consultants is not waiting on you');
   assert.doesNotMatch(home, new RegExp(`data-tprm-portal-own-condition="${clientCond.id}"`));
   assert.match(home, new RegExp(`data-tprm-portal-proof-pending-item="${clientCond.id}"`));
@@ -381,15 +381,18 @@ test('Home counts match their labels and Reports', async () => {
   await issued(waiting, 'approve');
   const owner = await sessionFor(c.owner);
   const home = (await owner.get(portal(c.id))).text;
-  assert.match(home, /data-tprm-cv-under-assessment>Being assessed<b>1<\/b>/);
-  assert.match(home, /data-tprm-cv-not-assessed>Not assessed yet<b>1<\/b>/, 'a supplier under assessment is not counted as not assessed');
   assert.match(home, /data-tprm-cv-in-use="2"/);
-  assert.match(home, /In use, no review open/);
-  const reports = (await owner.get(`${portal(c.id)}/concentration`)).text;
-  assert.match(reports, /data-tprm-concentration-in-use="2"/, 'Reports counts in use the same way');
-  const card = home.slice(home.indexOf('data-tprm-portal-decisions-needed'), home.indexOf('</ul>', home.indexOf('data-tprm-portal-decisions-needed')));
-  assert.match(card, /data-tprm-cv-need-tier>Low tier · Recommendation version 1/);
-  assert.doesNotMatch(card, /cv-tag/, 'the tier is plain text, not a badge');
+  assert.match(home, /data-tprm-cv-stage-col="not_started" data-tprm-cv-stage-count="1"/, 'the supplier in use with no review is not started');
+  assert.match(home, /data-tprm-cv-stage-col="decision" data-tprm-cv-stage-count="1"/);
+  const reports = (await owner.get(`${portal(c.id)}/reports`)).text;
+  assert.match(reports, /data-tprm-cv-not-assessed="1"/, 'a supplier under assessment is not counted as not assessed');
+  assert.match(reports, /data-tprm-cv-waiting-decisions="1"/);
+  const conc = (await owner.get(`${portal(c.id)}/concentration`)).text;
+  assert.match(conc, /data-tprm-concentration-in-use="2"/, 'Concentration counts in use the same way');
+  const needs = (await owner.get(`${portal(c.id)}/needs-you`)).text;
+  const card = needs.slice(needs.indexOf('data-tprm-portal-decisions-needed'), needs.indexOf('</table>', needs.indexOf('data-tprm-portal-decisions-needed')));
+  assert.match(card, /<i class="cv-sq"[^>]*><\/i>Low/);
+  assert.match(card, /data-tprm-cv-need-tier>Version 1/);
   assert.ok(assessing.a);
 });
 
@@ -403,10 +406,10 @@ test('an overdue review stays on the Due card and Renewals; a never-assessed sup
   await db.prepare('UPDATE tp_third_parties SET last_assessment_date = ?::date, next_due_date = ?::date WHERE id = ?').run('2020-01-01', past, late);
   await db.prepare('UPDATE tp_third_parties SET last_assessment_date = NULL, next_due_date = NULL WHERE id = ?').run(fresh);
   const owner = await sessionFor(c.owner);
-  const home = (await owner.get(portal(c.id))).text;
+  const home = (await owner.get(`${portal(c.id)}/reports`)).text;
   assert.match(home, /data-tprm-cv-overdue-reviews="1"/);
-  assert.match(home, /1 review overdue/);
-  assert.doesNotMatch(home, /condition overdue/);
+  assert.match(home, /Late Review Co/);
+  assert.doesNotMatch(home, /Never Assessed Co/);
   const renewals = (await owner.get(`${portal(c.id)}?tab=renewals`)).text;
   assert.match(renewals, new RegExp(`data-tprm-portal-row="${late}"`), 'an overdue review is listed');
   assert.doesNotMatch(renewals, new RegExp(`data-tprm-portal-row="${fresh}"`), 'a supplier never assessed is not a renewal');
@@ -422,7 +425,7 @@ test('a supplier\'s first assessment is not called a reassessment', async () => 
   const rid = await issued(ctx, 'approve');
   const owner = await sessionFor(c.owner);
   const rec = (await owner.get(recPage(ctx.ws, rid))).text;
-  assert.match(rec, /<div class="eyebrow">Assessment · version 1<\/div>/);
+  assert.match(rec, /data-tprm-portal-eyebrow>Assessment · version 1</);
   const reviews = (await owner.get(`${portal(c.id)}/third-parties/${ctx.tp}?tab=reviews`)).text;
   assert.match(reviews, /<td><b>Assessment<\/b><\/td>/);
   assert.doesNotMatch(reviews, /Reassessment/);
@@ -583,9 +586,6 @@ test('search ignores accents and case; the Added card does not stretch', async (
   for (const q of ['societe', 'SOCIÉTÉ', 'generale']) {
     assert.match((await owner.get(`${portal(c.id)}?q=${encodeURIComponent(q)}`)).text, new RegExp(`data-tprm-portal-row="${tp}"`), q);
   }
-  const css = fs.readFileSync(path.join(ROOT, 'public', 'tprm-client.css'), 'utf8');
-  assert.match(css, /\.cv-hub > \[data-tprm-cv-tile="added"\] \.cv-foot \{ margin-top: 10px; \}/);
-  assert.match(css, /\.cv-hub > \[data-tprm-cv-tile="added"\], \.cv-hub > \.cv-stack \{ grid-column: 1 \/ -1; \}/);
 });
 
 test('the client activity credits the issued recommendation to the reviewer who issued it, not its author', async () => {

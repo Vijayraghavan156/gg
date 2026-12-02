@@ -115,7 +115,7 @@ test('the owner sees their team and the assigned consultants from the avatar in 
   assert.match(page.text, new RegExp(`data-tprm-cv-team-remove="${A.contributor.id}"`));
   assert.doesNotMatch(page.text, new RegExp(`data-tprm-cv-team-remove="${consultant.id}"`));
   assert.match(page.text, /data-tprm-cv-activity/);
-  assert.match(page.text, /does not keep a personal notification list/);
+  assert.match(page.text, /data-tprm-cv-look-after/);
   assert.doesNotMatch(page.text, /B Team Client|Team Client B/);
 
   const portal = await s.get(`/workspaces/${A.id}/client-portal`);
@@ -471,7 +471,7 @@ test('third-party risk emails offer a notification switch only where it exists, 
   for (const kind of Object.keys(email.TPRM_TEMPLATES)) {
     const m = email.renderTprmEmail(kind, { toName: 'Ana', clientName: 'Acme', firmName: 'Firm', thirdPartyName: 'Varma', url: 'https://app.example/x', position: 1, dueDay: '1 Dec 2026', until: '1 Dec 2026', sentDay: '1 Nov 2026', sections: [] });
     assert.doesNotMatch(m.text, /in your profile/, kind);
-    if (kind.startsWith('client_')) assert.match(m.text, /turn them off on your Account page in Third-party risk/, kind);
+    if (kind.startsWith('client_')) assert.match(m.text, /turn them off on your Account page in Supplier assurance/, kind);
     if (kind.startsWith('consultant_')) assert.match(m.text, /ask your firm administrator/, kind);
   }
   const s = await signIn(A.contributor);
@@ -485,7 +485,7 @@ test('third-party risk emails offer a notification switch only where it exists, 
   assert.ok(off.location.startsWith(tpAccount(A.id)));
   const row = await db.prepare('SELECT email_notify, tprm_email_notify FROM users WHERE id = ?').get(A.contributor.id);
   assert.deepEqual([row.email_notify, row.tprm_email_notify], [before, 'off'], 'only third-party risk emails stop; other emails are untouched');
-  assert.match((await s.get(tpAccount(A.id))).text, /data-tprm-cv-notify-pref="off"[\s\S]*?Turn third-party risk emails on/);
+  assert.match((await s.get(tpAccount(A.id))).text, /data-tprm-cv-notify-pref="off"[\s\S]*?Turn supplier assurance emails on/);
   await s.post(`${tpAccount(A.id)}/email`, { value: 'on' });
   assert.equal((await db.prepare('SELECT tprm_email_notify FROM users WHERE id = ?').get(A.contributor.id)).tprm_email_notify, 'on');
 });

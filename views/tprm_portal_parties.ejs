@@ -1,0 +1,97 @@
+<%
+  const h = home;
+  const f = h.filters;
+  const base = '/workspaces/' + ws.id + '/client-portal/third-party-risk';
+  const self = base + '/third-parties';
+  const C = charts;
+  const cd = chartsData;
+  const ct = cd.criticality;
+  const status = (text, tone, attrs) => include('partials/tprm_status', { text, tone, attrs });
+  const sq = k => '<i class="cv-sq" style="background:' + C.COLOURS[k || 'none'] + '"></i>';
+  const qs = (over = {}) => { const p = new URLSearchParams(); const all = { tier: f.tier, stage: f.stage, use: f.use, risk: f.risk, service: f.service, owner: f.owner, q: f.q, ...over };
+    Object.entries(all).forEach(([k, v]) => { if (v && !(k === 'page' && Number(v) === 1)) p.set(k, v); }); const s = p.toString(); return s ? '?' + s : ''; };
+  const short = d => tpf.day(d).replace(/ \d{4}$/, '');
+  const nextText = i => i.type === 'questionnaire' ? short(i.date) : i.what.charAt(0).toLowerCase() + i.what.slice(1) + ' ' + short(i.date);
+  const filtered = !!(f.q || f.tier || f.stage || f.service || f.owner || f.use || f.risk);
+%>
+<%- include('tprm_client_top', { title: 'Third parties', cvNav: 'parties' }) %>
+<div class="cv-head" data-tprm-portal-home>
+  <div><h1>Third parties</h1><p class="cv-sub"><%= ct.total %> third part<%= ct.total === 1 ? 'y' : 'ies' %> · <span data-tprm-cv-in-use="<%= ct.inUse %>"><%= ct.inUse %> in use</span> · <%= ct.proposed %> proposed</p></div>
+  <div class="cv-actions">
+    <a class="cv-btn" href="<%= base %>/register.csv<%= qs({ page: 1 }) %>" data-tprm-cv-export>Export to CSV</a>
+    <% if (canRequest) { %><a class="cv-btn" href="<%= base %>/requests/new" data-tprm-cv-new-request>Request a new third party</a><% } %>
+  </div>
+</div>
+
+<div class="cv-grid cv-g32">
+  <section class="cv-card" data-tprm-cv-criticality>
+    <h2>Your third parties</h2><p class="cv-cap">By criticality</p>
+    <div class="cv-crit"><%- cd.donut %>
+      <table class="cv-t" style="flex:1"><thead><tr><th class="cv-first">Criticality</th><th class="r">Total</th><th class="r">In use</th><th class="r">Proposed</th></tr></thead><tbody>
+        <% ct.rows.forEach(r => { %><tr><td class="cv-first"><%- sq(r.key) %><a href="<%= self %>?tier=<%= r.key %>"><%= r.label %></a></td><td class="r b"><%= r.total %></td><td class="r"><%= r.inUse %></td><td class="r"><%= r.proposed %></td></tr><% }) %>
+      </tbody></table></div>
+  </section>
+  <section class="cv-card" data-tprm-cv-stand>
+    <h2>Where they stand</h2><p class="cv-cap">Click a stage to filter the list</p>
+    <%- cd.stagesSvg %>
+    <div class="cv-legend"><span><i style="background:#ef6c00"></i>Needs you</span><span><i style="background:#2a78d6"></i>Others</span></div>
+  </section>
+</div>
+
+<section class="cv-card cv-tcard" data-tprm-portal-list>
+<form method="GET" action="<%= self %>" class="cv-filters" data-tprm-cv-filters>
+  <label class="cv-sr" for="cv-q">Search</label>
+  <input class="cv-in cv-search" id="cv-q" type="search" name="q" value="<%= f.q %>" placeholder="Search name, service or owner" autocomplete="off">
+  <label class="cv-sr" for="cv-tier">Criticality</label>
+  <select class="cv-in" id="cv-tier" name="tier"><option value="">Any criticality</option><% ['critical', 'high', 'medium', 'low', 'none'].forEach(k => { %><option value="<%= k %>" <%= f.tier === k ? 'selected' : '' %>><%= C.CRITICALITY_LABELS[k] %></option><% }) %></select>
+  <label class="cv-sr" for="cv-stage">Stage</label>
+  <select class="cv-in" id="cv-stage" name="stage"><option value="">Any stage</option><% cv.BOARD.forEach(k => { %><option value="<%= k %>" <%= f.stage === k ? 'selected' : '' %>><%= page.labels[k] %></option><% }) %></select>
+  <label class="cv-sr" for="cv-use">In use or proposed</label>
+  <select class="cv-in" id="cv-use" name="use"><option value="">In use and proposed</option><option value="in_use" <%= f.use === 'in_use' ? 'selected' : '' %>>In use</option><option value="proposed" <%= f.use === 'proposed' ? 'selected' : '' %>>Proposed</option><option value="ended" <%= f.use === 'ended' ? 'selected' : '' %>>Ended</option></select>
+  <% if (h.serviceOptions.length) { %><label class="cv-sr" for="cv-service">Service type</label>
+  <select class="cv-in" id="cv-service" name="service"><option value="">Any service type</option><% h.serviceOptions.forEach(s => { %><option value="<%= s %>" <%= f.service === s ? 'selected' : '' %>><%= s %></option><% }) %></select><% } %>
+  <label class="cv-sr" for="cv-owner">Owner</label>
+  <select class="cv-in" id="cv-owner" name="owner"><option value="">Any owner</option><option value="me" <%= f.owner === 'me' ? 'selected' : '' %>>Owned by me</option></select>
+  <% if (f.risk) { %><input type="hidden" name="risk" value="<%= f.risk %>"><% } %>
+  <button class="cv-btn" type="submit">Apply</button>
+  <% if (filtered) { %><a href="<%= self %>">Clear</a><% } %>
+  <span class="cv-s" data-tprm-cv-count><%= h.total %> third part<%= h.total === 1 ? 'y' : 'ies' %></span>
+</form>
+<% if (f.risk) { %><p class="cv-s" style="padding:0 6px" data-tprm-cv-risk-filter><%= f.risk === 'none' ? 'Showing third parties still waiting for a result.' : 'Showing risk that remains: ' + C.CRITICALITY_LABELS[f.risk] + '.' %></p><% } %>
+<% if (!h.rows.length) { %>
+  <div class="cv-empty" style="padding:18px 12px">
+    <% if (!h.tabCounts.all && !h.tabCounts.ended) { %><strong>No third parties yet</strong><p>When your consultants add a third party, or accept your request for one, it appears here.</p>
+    <% } else { %><strong><%= f.use === 'ended' ? 'No ended relationships' : 'No third party matches these filters' %></strong><% } %>
+  </div>
+<% } else { %>
+<div class="cv-scroll"><table class="cv-t">
+  <thead><tr><th>Third party</th><th>Criticality <span class="cv-arrow">→</span> risk that remains</th><th>Where it stands</th><th>Questionnaire</th><th class="r">Open findings</th><th>Next date</th><th>Owner</th></tr></thead>
+  <tbody>
+  <% h.rows.forEach(r => { const ap = r.approval; const rec = r.recommendation; const qp = h.questionnaires && h.questionnaires.get(r.id);
+       const due = r.status === 'in_use' ? tpLabels.due({ nextDueDate: r.next_due_date, lastAssessmentDate: r.last_assessment_date, inProgress: !!ap.openAssessment, today: h.today }) : null;
+       const nexts = (page.next.get(r.id) || []).slice(0, 2); %>
+    <tr data-tprm-portal-row="<%= r.id %>" data-tprm-approval="<%= ap.state %>">
+      <td><a class="cv-name" href="<%= self %>/<%= r.id %>" data-tprm-cv-party="<%= r.id %>"><%= r.name %></a><% if (r.category) { %><span class="cv-s cv-block"><%= r.category %></span><% } %></td>
+      <td style="white-space:nowrap"><%- sq(r.current_tier) %><%= r.current_tier ? C.CRITICALITY_LABELS[r.current_tier] : 'Not set' %><%= r.tier_source === 'provisional_from_client_label' && r.current_tier ? ' (provisional)' : '' %><span class="cv-arrow">→</span><% if (rec && rec.residual_rating) { %><%- sq(rec.residual_rating) %><%= C.CRITICALITY_LABELS[rec.residual_rating] %><% } else { %><span class="cv-s">not yet</span><% } %></td>
+      <td data-tprm-cv-stage="<%= r.stage.key %>" data-tprm-cv-board-stage="<%= r.board || 'exited' %>"><%= r.status === 'exited' ? 'Ended' : (r.status === 'in_use' ? 'In use' : 'Proposed') + ' · ' + (r.board === 'firm_review' ? page.labels[r.board] : String(page.labels[r.board] || '').toLowerCase()) %>
+        <% if (ap.pending && ap.pending !== 'in_progress') { %><span class="cv-block"><%- status(ap.pendingLabel, ap.pendingTone, 'data-tprm-pending="' + escapeHtml(ap.pending) + '"') %></span>
+        <% } else if ((r.board === 'decided' || (r.board === 'not_started' && r.status === 'in_use')) && !(ap.conditions && ap.conditions.state === 'overdue')) { %><%- include('partials/tprm_status', { text: ap.label, tone: ap.tone, attrs: 'data-tprm-approval-label', as: 'div' }) %><% } %>
+        <% if (ap.conditions && !ap.pending && ap.conditions.state !== 'met') { %><%- include('partials/tprm_status', { text: ap.conditions.label, tone: ap.conditions.state === 'overdue' ? 'problem' : 'attention', attrs: 'data-tprm-portal-conditions-state="' + escapeHtml(ap.conditions.state) + '"', as: 'div' }) %><% } %>
+        <% if (due && ['overdue', 'due_today'].includes(due.key)) { %><%- include('partials/tprm_status', { text: due.label, tone: due.tone, attrs: 'data-tprm-portal-due="' + escapeHtml(due.key) + '"', as: 'div' }) %><% } %>
+      </td>
+      <td><% if (qp && qp.percent != null) { %><span class="cv-qbar" data-tprm-cv-q-progress="<%= qp.status %>"><span class="cv-bar8"><span style="width:<%= qp.percent %>%"></span></span><span class="cv-s"><%= qp.percent %>%</span></span><% if (qp.sentAt) { %><span class="cv-s cv-block" data-tprm-cv-q-dates>Sent <%= tpf.day(new Date(qp.sentAt).toISOString().slice(0, 10)) %><%= qp.dueAt && !['submitted', 'closed'].includes(qp.status) ? ', due ' + tpf.day(new Date(qp.dueAt).toISOString().slice(0, 10)) : '' %></span><% } %>
+        <% } else if (qp) { %><span class="cv-s" data-tprm-cv-q-progress="<%= qp.status %>"><%= qp.statusLabel %></span><% } else { %><span class="cv-s">-</span><% } %></td>
+      <td class="r"><%= rec ? Number(rec.open_findings) || 0 : '-' %></td>
+      <td><% if (r.board === 'decision' && rec) { %><a href="<%= base %>/recommendations/<%= rec.recommendation_id %>" data-tprm-portal-open="<%= rec.recommendation_id %>">Your decision</a><% } else if (nexts.length) { %><%= nexts.map(nextText).join(' · ') %><% } else { %><span class="cv-s">-</span><% } %></td>
+      <td style="white-space:nowrap"><%- r.owner_name ? escapeHtml(r.owner_name) : '<span class="cv-s">No owner</span>' %></td>
+    </tr>
+  <% }) %>
+  </tbody>
+</table></div>
+<% } %>
+<div class="cv-pg">
+  <span><% if (h.rows.length) { %>Showing <%= (h.page - 1) * h.pageSize + 1 %> to <%= (h.page - 1) * h.pageSize + h.rows.length %> of <%= h.total %><% } %></span>
+  <% if (h.pages > 1) { %><nav class="cv-pager" aria-label="Pages"><% for (let p = 1; p <= h.pages; p += 1) { %><a href="<%= self %><%= qs({ page: p }) %>" class="<%= p === h.page ? 'is-on' : '' %>"<%- p === h.page ? ' aria-current="page"' : '' %>><%= p %></a><% } %></nav><% } %>
+</div>
+</section>
+<%- include('tprm_client_bottom') %>

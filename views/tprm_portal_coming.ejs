@@ -1,0 +1,47 @@
+<%
+  const c = cu;
+  const f = c.filters;
+  const base = '/workspaces/' + ws.id + '/client-portal/third-party-risk';
+  const self = base + '/coming-up';
+  const C = charts;
+  const sq = k => '<i class="cv-sq" style="background:' + C.COLOURS[k || 'none'] + '"></i>';
+  const typeColour = Object.fromEntries(c.types.map(t => [t.key, t.colour]));
+  const whoText = { you: 'You', supplier: 'Supplier', firm: c.firmName };
+  const qs = (over = {}) => { const p = new URLSearchParams(); const all = { month: f.month, type: f.type, who: f.who, range: f.range === '7m' ? '' : f.range, ...over };
+    Object.entries(all).forEach(([k, v]) => { if (v && !(k === 'page' && Number(v) === 1)) p.set(k, v); }); const s = p.toString(); return s ? '?' + s : ''; };
+%>
+<%- include('tprm_client_top', { title: 'Coming up', cvNav: 'coming' }) %>
+<div class="cv-head"><div><h1>Coming up</h1><p class="cv-sub">Questionnaires, contracts, conditions and reviews over the next <%= c.months.length %> months</p></div></div>
+
+<% if (c.warning) { %><div class="cv-alert" role="status" data-tprm-cv-contract-warning>
+  <svg class="cv-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#d03b3b"/><path d="M12 7v6M12 16.5v.5" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>
+  <div><b><%= c.warning.title %></b><%= c.warning.text %></div></div><% } %>
+
+<section class="cv-card cv-mb" data-tprm-cv-months>
+  <h2>By month</h2><p class="cv-cap"><%= c.total %> date<%= c.total === 1 ? '' : 's' %><%= c.busiest && c.total ? ' · ' + c.busiest + ' is the busiest' : '' %> · click a month to filter the list<% if (c.overdue) { %> · <span class="cv-bad" data-tprm-cv-overdue-dates="<%= c.overdue %>"><%= c.overdue %> already past due</span><% } %></p>
+  <div class="cv-scroll cv-wide"><%- c.chart %></div>
+  <div class="cv-legend"><% c.types.forEach(t => { %><span><i style="background:<%= t.colour %>"></i><%= t.label %></span><% }) %></div>
+</section>
+
+<section class="cv-card cv-tcard" data-tprm-cv-dates>
+  <form method="GET" action="<%= self %>" class="cv-filters">
+    <h2 style="flex:1;padding-left:6px">All dates<% if (f.month) { %> <span class="cv-s" style="font-weight:400">· <%= (c.months.find(m => m.key === f.month) || { label: f.month }).label %> <a href="<%= self %><%= qs({ month: '', page: 1 }) %>">Show all months</a></span><% } %></h2>
+    <% if (f.month) { %><input type="hidden" name="month" value="<%= f.month %>"><% } %>
+    <label class="cv-sr" for="cv-range">When</label><select class="cv-in" id="cv-range" name="range"><option value="7m" <%= f.range === '7m' ? 'selected' : '' %>>Next <%= c.months.length %> months</option><option value="90d" <%= f.range === '90d' ? 'selected' : '' %>>Next 90 days</option><option value="all" <%= f.range === 'all' ? 'selected' : '' %>>All dates</option></select>
+    <label class="cv-sr" for="cv-type">Type</label><select class="cv-in" id="cv-type" name="type"><option value="">Any type</option><% c.types.forEach(t => { %><option value="<%= t.key %>" <%= f.type === t.key ? 'selected' : '' %>><%= t.label %></option><% }) %></select>
+    <label class="cv-sr" for="cv-who">Who acts</label><select class="cv-in" id="cv-who" name="who"><option value="">Anyone</option><option value="you" <%= f.who === 'you' ? 'selected' : '' %>>You</option><option value="supplier" <%= f.who === 'supplier' ? 'selected' : '' %>>Supplier</option><option value="firm" <%= f.who === 'firm' ? 'selected' : '' %>><%= c.firmName %></option></select>
+    <button class="cv-btn" type="submit">Apply</button>
+  </form>
+  <% if (!c.rows.length) { %><p class="cv-muted" style="padding:6px 12px 12px;margin:0">No dates match.</p><% } else { %>
+  <div class="cv-scroll"><table class="cv-t"><thead><tr><th>Date</th><th>Third party</th><th>What</th><th>Who acts</th><th class="r">Days left</th></tr></thead><tbody>
+    <% c.rows.forEach(i => { %><tr data-tprm-cv-date="<%= i.type %>" data-tprm-portal-row="<%= i.row.id %>">
+      <td style="white-space:nowrap"><%= tpf.day(i.date) %></td>
+      <td><a href="<%= base %>/third-parties/<%= i.row.id %>"><%= i.row.name %></a><span class="cv-s cv-block"><%- sq(i.row.current_tier) %><%= C.CRITICALITY_LABELS[i.row.current_tier || 'none'] %></span></td>
+      <td><i class="cv-sq" style="background:<%= typeColour[i.type] %>"></i><%= i.what %><% if (i.note) { %><span class="cv-s cv-block"><%= i.note %></span><% } %></td>
+      <td><%= whoText[i.who] %></td>
+      <td class="r<%= i.days < 0 ? ' cv-bad' : '' %>"><%= i.days < 0 ? (-i.days) + ' overdue' : i.days %></td></tr><% }) %>
+  </tbody></table></div><% } %>
+  <div class="cv-pg"><span><% if (c.rows.length) { %>Showing <%= (c.page - 1) * c.pageSize + 1 %> to <%= (c.page - 1) * c.pageSize + c.rows.length %> of <%= c.count %><% } %></span>
+    <% if (c.pages > 1) { %><nav class="cv-pager" aria-label="Pages"><% for (let p = 1; p <= c.pages; p += 1) { %><a href="<%= self %><%= qs({ page: p }) %>" class="<%= p === c.page ? 'is-on' : '' %>"><%= p %></a><% } %></nav><% } %></div>
+</section>
+<%- include('tprm_client_bottom') %>

@@ -54,6 +54,11 @@ function register(app, deps) {
       }
       res.locals.tpAccent = zone && zone.firm_id ? await require('../lib/tprm/letterhead').brandColour(db, zone.firm_id) : null;
       res.locals.tpCurrency = zone && zone.firm_id ? await require('../lib/tprm/register').defaultCurrency(db, zone.firm_id) : null;
+      if (req.workspace && req.user && access.isClientUser(req.user) && res.locals.tpPortalEnabled === true
+        && /^\/workspaces\/\d+\/client-portal\/third-party-risk(?:[/?#]|$)/.test(req.originalUrl)) {
+        res.locals.cvFrame = await require('../lib/tprm/client-portal').shell(db, req.workspace, req.user, { counts: res.locals.cvCounts || null })
+          .catch(() => null);
+      }
     } catch (_) {
       res.locals.tpf = format.forZone('UTC', { ymdInZone });
     }
@@ -266,18 +271,92 @@ function register(app, deps) {
   const portalReady = (req, res) => access.isClientUser(req.user) && res.locals.tpPortalEnabled === true;
   const recUrl = (ws, rid) => `/workspaces/${ws.id}/client-portal/third-party-risk/recommendations/${Number(rid)}`;
 
-  app.get(PORTAL, requireAuth, requireWorkspace, async (req, res) => {
-    if (!portalReady(req, res)) return notFound(req, res);
-    res.render('tprm_portal_home', {
-      user: req.user,
-      ws: req.workspace,
-      home: await clientView.home(db, req.workspace, req.query || {}, req.user, { questionnaires: true }),
-      canRequest: await clientView.canEditDetails(db, req.workspace, req.user),
-      requestLabels: require('../lib/tprm/client-requests').STATUS_LABELS,
-      requestLabel: require('../lib/tprm/client-requests').statusLabel,
-      cv: clientView,
-      tp: tpPlacement,
-    });
+  const clientPortal = require('../lib/tprm/client-portal');
+  const clientCharts = require('../lib/tprm/client-charts');
+  const LIST_KEYS = ['tier', 'stage', 'q', 'service', 'owner', 'page', 'use', 'risk'];
+  const portalLocals = async (req, extra) => ({
+    user: req.user, ws: req.workspace, charts: clientCharts, tp: tpPlacement,
+    canRequest: await clientView.canEditDetails(db, req.workspace, req.user),
+    requestLabels: require('../lib/tprm/client-requests').STATUS_LABELS,
+    requestLabel: require('../lib/tprm/client-requests').statusLabel,
+    decisionLabel: decisions.outcomeLabel, cv: clientView, ...extra,
+  });
+
+  async function renderOverview(req, res) {
+    const ov = await clientPortal.overview(db, req.workspace, { tpf: res.locals.tpf, base: `/workspaces/${req.workspace.id}/client-portal/third-party-risk` });
+    res.locals.cvCounts = ov.counts;
+    return res.render('tprm_portal_home', await portalLocals(req, { ov, types: clientPortal.TYPES, days: clientPortal.OVERVIEW_DAYS }));
+  }
+  async function renderThirdParties(req, res) {
+    const page = await clientPortal.thirdPartiesPage(db, req.workspace, req.query || {}, req.user);
+    res.locals.cvCounts = page.counts;
+    const base = `/workspaces/${req.workspace.id}/client-portal/third-party-risk/third-parties`;
+    return res.render('tprm_portal_parties', await portalLocals(req, { page, home: page.home, chartsData: clientPortal.thirdPartiesCharts(page.m, base) }));
+  }
+  async function renderNeedsYou(req, res) {
+    const ny = await clientPortal.needsYou(db, req.workspace, req.user);
+    res.locals.cvCounts = ny.counts;
+    return res.render('tprm_portal_needs', await portalLocals(req, { ny }));
+  }
+  async function renderComingUp(req, res) {
+    const cu = await clientPortal.comingUp(db, req.workspace, req.query || {}, { tpf: res.locals.tpf, self: `/workspaces/${req.workspace.id}/client-portal/third-party-risk/coming-up` });
+    res.locals.cvCounts = cu.counts;
+    return res.render('tprm_portal_coming', await portalLocals(req, { cu }));
+  }
+  async function renderRequests(req, res) {
+    const rq = await clientPortal.requestsPage(db, req.workspace, req.query || {});
+    res.locals.cvCounts = rq.counts;
+    return res.render('tprm_portal_requests', await portalLocals(req, { rq }));
+  }
+
+  app.get(PORTAL, requireAuth, requireWorkspace, async (req, res, next) => {
+    try {
+      if (!portalReady(req, res)) return notFound(req, res);
+      const q = req.query || {};
+      const tab = String(q.tab || '');
+      if (tab === 'waiting') return await renderNeedsYou(req, res);
+      if (tab === 'requests') return await renderRequests(req, res);
+      if (tab === 'renewals') return await renderComingUp(req, res);
+      if (tab === 'all' || tab === 'ended' || LIST_KEYS.some(k => q[k] != null && q[k] !== '')) return await renderThirdParties(req, res);
+      return await renderOverview(req, res);
+    } catch (err) { return next(err); }
+  });
+
+  app.get(`${PORTAL}/third-parties`, requireAuth, requireWorkspace, async (req, res, next) => {
+    try {
+      if (!portalReady(req, res)) return notFound(req, res);
+      return await renderThirdParties(req, res);
+    } catch (err) { return next(err); }
+  });
+
+  app.get(`${PORTAL}/needs-you`, requireAuth, requireWorkspace, async (req, res, next) => {
+    try {
+      if (!portalReady(req, res)) return notFound(req, res);
+      return await renderNeedsYou(req, res);
+    } catch (err) { return next(err); }
+  });
+
+  app.get(`${PORTAL}/coming-up`, requireAuth, requireWorkspace, async (req, res, next) => {
+    try {
+      if (!portalReady(req, res)) return notFound(req, res);
+      return await renderComingUp(req, res);
+    } catch (err) { return next(err); }
+  });
+
+  app.get(`${PORTAL}/requests`, requireAuth, requireWorkspace, async (req, res, next) => {
+    try {
+      if (!portalReady(req, res)) return notFound(req, res);
+      return await renderRequests(req, res);
+    } catch (err) { return next(err); }
+  });
+
+  app.get(`${PORTAL}/reports`, requireAuth, requireWorkspace, async (req, res, next) => {
+    try {
+      if (!portalReady(req, res)) return notFound(req, res);
+      const rp = await clientPortal.reports(db, req.workspace, { tpf: res.locals.tpf });
+      res.locals.cvCounts = rp.counts;
+      return res.render('tprm_portal_reports', await portalLocals(req, { rp }));
+    } catch (err) { return next(err); }
   });
 
   app.get(`${PORTAL}/register.csv`, requireAuth, requireWorkspace, async (req, res, next) => {
@@ -293,6 +372,8 @@ function register(app, deps) {
     try {
       if (!portalReady(req, res)) return notFound(req, res);
       const clientTeam = require('../lib/client-team');
+      const look = await clientPortal.lookAfter(db, req.workspace, req.user);
+      res.locals.cvCounts = look.counts;
       res.render('tprm_portal_account', {
         user: req.user, ws: req.workspace,
         team: await clientTeam.team(db, req.workspace),
@@ -300,6 +381,7 @@ function register(app, deps) {
         myRole: clientTeam.roleLabel(req.workspace.role),
         inviteRoles: clientTeam.INVITE_ROLES.map(r => ({ value: r, label: clientTeam.roleLabel(r) })),
         activity: await require('../lib/tprm/client-activity').recent(db, req.workspace, req.user),
+        lookAfter: look, charts: clientCharts, timeZone: require('../lib/dates').workspaceTimeZone(req.workspace),
       });
     } catch (err) { return next(err); }
   });
@@ -347,19 +429,33 @@ function register(app, deps) {
     } catch (err) { return next(err); }
   });
 
+  const PARTY_TABS = Object.freeze(['overview', 'scoping', 'reviews', 'issues', 'conditions', 'questionnaires', 'documents', 'contracts']);
+  const PARTY_ALIASES = Object.freeze({ findings: 'issues', history: 'reviews' });
   async function renderPortalParty(req, res, party, { tab = 'overview', reassessForm = null, status = 200 } = {}) {
     const canEdit = await clientView.canEditDetails(db, req.workspace, req.user);
     const reassess = await require('../lib/tprm/client-requests').reassessmentState(db, req.workspace, party.thirdParty);
+    const extras = await clientPortal.partyExtras(db, req.workspace, party);
+    const tracking = tab === 'conditions' && party.latest
+      ? await require('../lib/tprm/conditions').portalTracking(db, req.workspace, party.latest.recommendation_id, req.user) : null;
+    const team = await require('../lib/client-team').team(db, req.workspace);
+    const q = req.query || {};
+    const cfilter = { owner: ['client', 'vendor'].includes(String(q.cowner)) ? String(q.cowner) : '',
+      status: clientPortal.CONDITION_STATES.some(x => x.key === String(q.cstatus)) ? String(q.cstatus) : '' };
     return res.status(status).render('tprm_portal_party', { user: req.user, ws: req.workspace, party, tab, tp: tpPlacement, canEdit, reassess, reassessForm,
-      clientPeople: canEdit ? await tpRegister.clientPeople(db, req.workspace.id) : [], editing: req.query.edit === 'details' && canEdit });
+      clientPeople: canEdit ? await tpRegister.clientPeople(db, req.workspace.id) : [], editing: q.edit === 'details' && canEdit,
+      extras, tracking, consultants: team.consultants, charts: clientCharts, cp: clientPortal, cfilter,
+      conditionSummary: clientPortal.conditionsSummary(party.liveConditions, party.today, cfilter) });
   }
 
-  app.get(`${PORTAL}/third-parties/:tid`, requireAuth, requireWorkspace, async (req, res) => {
-    if (!portalReady(req, res)) return notFound(req, res);
-    const party = await clientView.thirdParty(db, req.workspace, req.params.tid);
-    if (!party) return portalNotFound(req, res);
-    const tab = ['overview', 'scoping', 'reviews', 'issues', 'conditions', 'documents', 'contracts'].includes(String(req.query.tab)) ? String(req.query.tab) : 'overview';
-    return renderPortalParty(req, res, party, { tab });
+  app.get(`${PORTAL}/third-parties/:tid`, requireAuth, requireWorkspace, async (req, res, next) => {
+    try {
+      if (!portalReady(req, res)) return notFound(req, res);
+      const party = await clientView.thirdParty(db, req.workspace, req.params.tid);
+      if (!party) return portalNotFound(req, res);
+      const asked = PARTY_ALIASES[String(req.query.tab)] || String(req.query.tab);
+      const tab = PARTY_TABS.includes(asked) ? asked : 'overview';
+      return await renderPortalParty(req, res, party, { tab });
+    } catch (err) { return next(err); }
   });
 
   app.get(`${PORTAL}/third-parties/:tid/documents/:did/download`, requireAuth, requireWorkspace, async (req, res, next) => {
@@ -379,10 +475,11 @@ function register(app, deps) {
   });
 
   const clientRequests = require('../lib/tprm/client-requests');
-  async function renderRequestForm(req, res, { values = {}, errors = [], status = 200 } = {}) {
+  async function renderRequestForm(req, res, { values = {}, errors = [], status = 200, check = false } = {}) {
     const model = await clientRequests.modelFor(db, req.workspace);
     return res.status(status).render('tprm_portal_request', {
-      user: req.user, ws: req.workspace, values, errors,
+      user: req.user, ws: req.workspace, values, errors, charts: clientCharts,
+      likely: check ? clientPortal.likelyCriticality(model, values.answers) : null,
       questions: clientRequests.questionsOf(model).map(require('../lib/tprm/client-wording').question), people: await tpRegister.clientPeople(db, req.workspace.id),
     });
   }
@@ -391,16 +488,26 @@ function register(app, deps) {
     try {
       if (!portalReady(req, res)) return notFound(req, res);
       if (!(await clientView.canEditDetails(db, req.workspace, req.user))) {
-        return res.redirect(withToast(`/workspaces/${req.workspace.id}/client-portal/third-party-risk?tab=requests`, 'Your role does not allow requesting a new third party.', 'error'));
+        return res.redirect(withToast(`/workspaces/${req.workspace.id}/client-portal/third-party-risk/requests`, 'Your role does not allow requesting a new third party.', 'error'));
       }
       return await renderRequestForm(req, res, { values: { owner_user_id: String(req.user.id) } });
+    } catch (err) { return next(err); }
+  });
+
+  app.post(`${PORTAL}/requests/check`, requireAuth, requireWorkspace, async (req, res, next) => {
+    try {
+      if (!portalReady(req, res)) return notFound(req, res);
+      if (!(await clientView.canEditDetails(db, req.workspace, req.user))) {
+        return res.redirect(withToast(`/workspaces/${req.workspace.id}/client-portal/third-party-risk/requests`, 'Your role does not allow requesting a new third party.', 'error'));
+      }
+      return await renderRequestForm(req, res, { values: req.body || {}, check: true });
     } catch (err) { return next(err); }
   });
 
   app.post(`${PORTAL}/requests`, requireAuth, requireWorkspace, async (req, res, next) => {
     try {
       if (!portalReady(req, res)) return notFound(req, res);
-      const back = `/workspaces/${req.workspace.id}/client-portal/third-party-risk?tab=requests`;
+      const back = `/workspaces/${req.workspace.id}/client-portal/third-party-risk/requests`;
       if (!(await clientView.canEditDetails(db, req.workspace, req.user))) return res.redirect(withToast(back, 'Your role does not allow requesting a new third party.', 'error'));
       try {
         const r = await clientRequests.submit(db, req.workspace, req.user, req.body || {});
@@ -465,7 +572,7 @@ function register(app, deps) {
   app.post(`${PORTAL}/requests/:rid/withdraw`, requireAuth, requireWorkspace, async (req, res, next) => {
     try {
       if (!portalReady(req, res)) return notFound(req, res);
-      const back = `/workspaces/${req.workspace.id}/client-portal/third-party-risk?tab=requests`;
+      const back = `/workspaces/${req.workspace.id}/client-portal/third-party-risk/requests`;
       if (!(await clientView.canEditDetails(db, req.workspace, req.user))) return res.redirect(withToast(back, 'Your role does not allow this.', 'error'));
       try {
         await clientRequests.withdraw(db, req.workspace, req.user, req.params.rid, req.body || {});
@@ -514,6 +621,8 @@ function register(app, deps) {
     return res.status(status).render('tprm_portal_recommendation', {
       user: req.user,
       ws: req.workspace,
+      charts: clientCharts,
+      menu: await clientPortal.partyMenu(db, req.workspace, page.thirdParty.id, `/workspaces/${req.workspace.id}/client-portal/third-party-risk`),
       active: 'client-portal',
       portalView: 'third-party-risk',
       page, errors, values,

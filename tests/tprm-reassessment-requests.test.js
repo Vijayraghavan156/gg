@@ -124,7 +124,8 @@ test('the client asks for a reassessment with a reason, sees it on the Requests 
   assert.match(view.text, /They moved data centres/);
   const tab = await s.get(`${portal(A.id)}?tab=requests`);
   assert.match(tab.text, new RegExp(`data-tprm-cv-request="${rid}" data-tprm-cv-request-status="submitted"`));
-  assert.match(tab.text, /Reassessment: They moved data centres/);
+  assert.match(tab.text, /data-tprm-cv-request-kind="reassessment">Early review</);
+  assert.match(tab.text, /They moved data centres/);
   const again = await s.get(partyPage(A.id, tp));
   assert.match(again.text, new RegExp(`data-tprm-cv-reassess-requested="${rid}"`));
   assert.doesNotMatch(again.text, /data-tprm-cv-reassess-form/);
@@ -343,11 +344,12 @@ test('a supplier never assessed is asked for an assessment: the form error and t
   const fresh = await supplier(D.id, 'Never Assessed Co');
   await db.prepare(`UPDATE tp_third_parties SET last_assessment_date=NULL, next_due_date=NULL, current_tier='critical', tier_source='provisional_from_client_label' WHERE id=?`).run(fresh);
   const owner = await signIn(D.owner);
-  const home = (await owner.get(portal(D.id))).text;
-  assert.match(home, /data-tprm-cv-not-assessed>Not assessed yet<b>1<\/b>/, 'only the supplier never assessed is not assessed yet');
-  assert.match(home, /data-tprm-cv-assessed-no-decision>Assessed, no decision recorded<b>1<\/b>/);
+  const reports = (await owner.get(`${portal(D.id)}/reports`)).text;
+  assert.match(reports, /data-tprm-cv-not-assessed="1"/, 'only the supplier never assessed is not assessed yet');
+  assert.match(reports, /data-tprm-cv-assessed-no-decision="1"/);
+  const home = (await owner.get(`${portal(D.id)}/third-parties`)).text;
   const row = home.slice(home.indexOf(`data-tprm-portal-row="${fresh}"`), home.indexOf('</tr>', home.indexOf(`data-tprm-portal-row="${fresh}"`)));
-  assert.match(row, /Critical \(provisional\)<\/span>/, 'the tier reads as on the supplier page');
+  assert.match(row, /Critical \(provisional\)/, 'the criticality reads as on the supplier page');
   assert.ok(before);
   assert.equal((await owner.get(partyPage(D.id, fresh))).status, 200);
   const empty = await ask(owner, D.id, fresh, { reason: '' });

@@ -1,0 +1,47 @@
+<%
+  const n = ny;
+  const base = '/workspaces/' + ws.id + '/client-portal/third-party-risk';
+  const C = charts;
+  const clientName = (locals.cvFrame && cvFrame.clientName) || ws.brand_display_name || ws.client_name;
+  const sq = k => '<i class="cv-sq" style="background:' + C.COLOURS[k || 'none'] + '"></i>';
+  const crit = k => sq(k) + escapeHtml(C.CRITICALITY_LABELS[k || 'none']);
+  const dayOf = d => d ? tpf.day(new Date(d).toISOString().slice(0, 10)) : '';
+  const left = d => d ? Math.round((Date.parse(d + 'T00:00:00Z') - Date.parse(n.today + 'T00:00:00Z')) / 86400000) : null;
+  const doneText = d => d.kind === 'decision' ? 'Decision recorded on ' + d.party + (d.outcomeLabel ? ': ' + d.outcomeLabel : '')
+    : d.kind === 'evidence' ? 'Evidence sent for ' + d.party + ', condition ' + d.detail
+    : (d.detail === 'reassessment' ? 'Reassessment of ' : 'New third party requested: ') + d.party;
+  const doneHref = d => d.kind === 'request' ? base + '/requests/' + d.ref : base + '/recommendations/' + d.ref;
+%>
+<%- include('tprm_client_top', { title: 'Needs you', cvNav: 'needs' }) %>
+<div class="cv-head"><div><h1>Needs you</h1><p class="cv-sub">Decisions, conditions and requests waiting for you at <%= clientName %></p></div></div>
+
+<section class="cv-card cv-tcard cv-mb" data-tprm-portal-decisions-needed>
+  <div class="cv-tpad"><h2>Decisions <span class="cv-muted" style="font-weight:400"><%= n.decisions.length %></span></h2></div>
+  <% if (!n.decisions.length) { %><p class="cv-muted" style="padding:6px 12px 12px;margin:0" data-tprm-cv-no-decisions>No decision is waiting for you.</p><% } else { %>
+  <div class="cv-scroll"><table class="cv-t cv-mt"><thead><tr><th>Third party</th><th>Recommendation</th><th>Criticality <span class="cv-arrow">→</span> risk that remains</th><th>Waiting</th><th></th></tr></thead><tbody>
+    <% n.decisions.forEach(d => { const r = d.row; const rec = r.recommendation; %><tr data-tprm-cv-decision-row="<%= r.id %>">
+      <td><a href="<%= base %>/third-parties/<%= r.id %>"><%= r.name %></a><span class="cv-s cv-block"><%= [r.category, d.type].filter(Boolean).join(' · ') %></span></td>
+      <td><%= d.outcomeLabel %><span class="cv-s cv-block" data-tprm-cv-need-tier>Version <%= rec.version %> · <%= d.findings %> finding<%= d.findings === 1 ? '' : 's' %> · <%= d.conditions %> condition<%= d.conditions === 1 ? '' : 's' %></span></td>
+      <td style="white-space:nowrap"><%- crit(r.current_tier) %><span class="cv-arrow">→</span><%- rec.residual_rating ? crit(rec.residual_rating) : '<span class="cv-s">not rated</span>' %></td>
+      <td style="white-space:nowrap"><%= d.days %> day<%= d.days === 1 ? '' : 's' %><span class="cv-s cv-block">since <%= tpf.day(d.issued) %></span></td>
+      <td class="r"><a class="cv-btn cv-btn-p" href="<%= base %>/recommendations/<%= rec.recommendation_id %>" data-tprm-portal-waiting-link="<%= r.id %>">Review and decide</a></td></tr><% }) %>
+  </tbody></table></div><% } %>
+</section>
+
+<div class="cv-grid cv-g2">
+  <section class="cv-card" data-tprm-portal-own-conditions>
+    <h2>Conditions you own</h2><p class="cv-cap">Evidence you need to send</p>
+    <% if (!n.ownConditions.length) { %><p class="cv-muted" data-tprm-cv-no-own-conditions><% if (n.pendingConditions.length) { const pc = n.pendingConditions[0]; %>None yet. If you decide <%= pc.party %> "with conditions", <%= n.pendingConditions.length === 1 ? 'the condition due ' + tpf.day(pc.due_date) + ' shows' : 'its ' + n.pendingConditions.length + ' conditions show' %> here.<% } else { %>None.<% } %></p><% } %>
+    <ul class="cv-list"><% n.ownConditions.forEach(c => { const l = left(c.due_date); const late = l != null && l < 0; %>
+      <li data-tprm-portal-own-condition="<%= c.id %>"><div class="g"><%= c.description %><div class="cv-s"><a href="<%= base %>/third-parties/<%= c.third_party_id %>"><%= c.third_party_name %></a>, condition <%= c.position %> · <span class="<%= late ? 'cv-bad' : '' %>">Due <%= c.due_date ? tpf.day(c.due_date) : 'date not set' %><%= l == null ? '' : late ? ', ' + (-l) + ' days overdue' : ', ' + l + ' days left' %></span><%= c.status === 'changes_requested' ? ' · changes asked for' : '' %></div></div>
+        <a class="cv-btn cv-btn-s" href="<%= base %>/recommendations/<%= c.recommendation_id %>#condition-<%= c.id %>"><%= canRequest ? 'Send evidence' : 'Open' %></a></li><% }) %></ul>
+    <% if (n.proofPending.length) { %><div class="cv-line" data-tprm-portal-proof-pending><b>Evidence sent, waiting for <%= n.firmName %></b>
+      <ul class="cv-list"><% n.proofPending.forEach(c => { %><li data-tprm-portal-proof-pending-item="<%= c.id %>"><div class="g"><%= c.description %><div class="cv-s"><%= c.third_party_name %>, condition <%= c.position %></div></div><a href="<%= base %>/recommendations/<%= c.recommendation_id %>#condition-<%= c.id %>">Open</a></li><% }) %></ul></div><% } %>
+  </section>
+  <section class="cv-card" data-tprm-cv-done>
+    <h2>Done recently</h2><p class="cv-cap">Decisions, evidence and requests from your organisation in the last 30 days</p>
+    <% if (!n.done.length) { %><p class="cv-muted">Nothing yet.</p><% } %>
+    <dl class="cv-kv"><% n.done.forEach(d => { %><div data-tprm-cv-done-item="<%= d.kind %>"><dt><%= dayOf(d.at) %></dt><dd><a href="<%= doneHref(d) %>"><%= doneText(d) %></a><% if (d.who) { %><span class="cv-s cv-block"><%= d.who %></span><% } %></dd></div><% }) %></dl>
+  </section>
+</div>
+<%- include('tprm_client_bottom') %>

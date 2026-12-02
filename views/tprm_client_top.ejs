@@ -1,18 +1,35 @@
 <%
   const cvAsset = typeof assetVersion !== 'undefined' ? assetVersion : '0';
   const cvBase = '/workspaces/' + ws.id + '/client-portal/third-party-risk';
-  const cvClient = ws.brand_display_name || ws.client_name || ws.name || 'Client';
-  const cvInitials = s => String(s || '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
+  const cvF = locals.cvFrame || null;
+  const cvClient = (cvF && cvF.clientName) || ws.brand_display_name || ws.client_name || ws.name || 'Client';
   const cvOn = typeof cvNav !== 'undefined' ? cvNav : 'home';
+  const cvCounts = (cvF && cvF.counts) || {};
+  const cvP = locals.cvParty || null;
+  const cvEsc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const cvIcons = {
-    home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/>',
-    decisions: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1"/><path d="m9 13 2 2 4-4"/>',
-    renewals: '<rect x="4" y="5" width="16" height="16" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>',
-    reports: '<path d="M4 20h16"/><path d="M7 16v-5M12 16V7M17 16v-8"/>',
-    portal: '<path d="M19 12H5"/><path d="m11 18-6-6 6-6"/>',
-    signout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>'
+    home: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+    needs: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+    parties: '<path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/><path d="M10 6h4M10 10h4M10 14h4M10 18h4"/>',
+    coming: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+    requests: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4M12 16h4M8 11h.01M8 16h.01"/>',
+    reports: '<path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/>',
+    overview: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+    recommendation: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/>',
+    issues: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/>',
+    conditions: '<path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8"/>',
+    questionnaires: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8M8 13h6"/>',
+    documents: '<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+    scoping: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+    contracts: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/>',
+    reviews: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+    back: '<path d="m12 19-7-7 7-7M19 12H5"/>',
+    switch: '<path d="m16 3 4 4-4 4M20 7H4M8 21l-4-4 4-4M4 17h16"/>',
+    portal: '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/>'
   };
-  const cvItem = (key, label, href) => '<a class="cv-nav' + (cvOn === key ? ' is-on' : '') + '" href="' + href + '"' + (cvOn === key ? ' aria-current="page"' : '') + ' data-tprm-cv-nav="' + key + '"><svg viewBox="0 0 24 24" aria-hidden="true">' + cvIcons[key] + '</svg><span>' + label + '</span></a>';
+  const cvIco = key => cvIcons[key] ? '<svg class="cv-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + cvIcons[key] + '</svg>' : '';
+  const cvItem = (key, label, href, count) => '<a class="cv-nav' + (cvOn === key ? ' is-on' : '') + '" href="' + href + '"' + (cvOn === key ? ' aria-current="page"' : '') + ' data-tprm-cv-nav="' + key + '"><span>' + cvEsc(label) + '</span>' + (count ? '<span class="cv-nav-n">' + cvEsc(String(count)) + '</span>' : '') + cvIco(key) + '</a>';
+  const cvHex = v => /^#[0-9a-f]{6}$/i.test(String(v || '')) ? String(v) : null;
 %><!doctype html>
 <html lang="en" class="page-standalone">
 <head>
@@ -26,24 +43,43 @@
 <link rel="stylesheet" href="/tprm-tokens.css?v=<%= cvAsset %>">
 <link rel="stylesheet" href="/tprm.css?v=<%= cvAsset %>">
 <link rel="stylesheet" href="/tprm-client.css?v=<%= cvAsset %>">
+<% if (cvF && cvF.accent && cvHex(cvF.accent.base)) { %><style>:root { --cv-accent: <%= cvHex(cvF.accent.base) %>; --cv-accent-ink: <%= cvHex(cvF.accent.ink) || '#1b1e22' %>; --cv-link: <%= cvHex(cvF.accent.text) || '#1f3a5f' %>; }</style><% } %>
 <script src="/tprm.js?v=<%= cvAsset %>" defer></script>
 </head>
 <body class="cv-body">
 <div class="cv-app" data-tprm-client-view>
-  <nav class="cv-rail" aria-label="Third-party risk">
-    <a class="cv-logo" href="<%= cvBase %>" title="<%= cvClient %>"><%= cvInitials(cvClient) %></a>
-    <%- cvItem('home', 'Home', cvBase) %>
-    <%- cvItem('decisions', 'Decisions', cvBase + '?tab=waiting') %>
-    <%- cvItem('renewals', 'Renewals', cvBase + '?tab=renewals') %>
-    <%- cvItem('reports', 'Reports', cvBase + '/concentration') %>
-    <span class="cv-gap"></span>
-    <% if (typeof clientWorkspaces !== 'undefined' && Array.isArray(clientWorkspaces) && clientWorkspaces.length > 1) { clientWorkspaces.filter(w => !w.current).forEach(w => { %><a class="cv-nav" href="<%= w.href %>" title="Switch to <%= w.name %>" data-tprm-cv-workspace="<%= w.id %>"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"/><path d="M16 9h2a2 2 0 0 1 2 2v10"/><path d="M8 7h4M8 11h4M3 21h18"/></svg><span><%= w.name.length > 18 ? w.name.slice(0, 17) + '...' : w.name %></span></a><% }) } %>
-    <% if (!(typeof tpOnlyClient !== 'undefined' && tpOnlyClient === true)) { %><%- cvItem('portal', 'Portal', '/workspaces/' + ws.id + '/client-portal') %><% } %>
-    <form method="POST" action="/logout" class="cv-signout">
-      <input type="hidden" name="_csrf" value="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
-      <button type="submit" class="cv-nav" title="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true"><%- cvIcons.signout %></svg><span>Sign out</span></button>
-    </form>
-    <% if (user && user.user_type === 'client') { %><a class="cv-me<%= cvOn === 'account' ? ' is-on' : '' %>" href="<%= cvBase %>/account" title="Account: <%= user.name %>" aria-label="Account"<% if (cvOn === 'account') { %> aria-current="page"<% } %> data-tprm-cv-account-link><%= cvInitials(user.name) %></a><% } else { %><span class="cv-me" title="<%= user.name %>"><%= cvInitials(user.name) %></span><% } %>
+  <header class="cv-bar">
+    <a class="cv-client" href="<%= cvBase %>" data-tprm-cv-client><% if (cvF && cvF.clientLogo) { %><img src="<%= cvF.clientLogo %>" alt="<%= cvClient %>"><% } else { %><%= cvClient %><% } %></a>
+    <div class="cv-bar-r">
+      <% if (user) { %><span class="cv-who"><%= user.name || user.email %></span><% } %>
+      <% if (user && user.user_type === 'client') { %><a class="<%= cvOn === 'account' ? 'is-on' : '' %>" href="<%= cvBase %>/account"<% if (cvOn === 'account') { %> aria-current="page"<% } %> data-tprm-cv-account-link>Account</a><% } %>
+      <form method="POST" action="/logout" class="cv-signout">
+        <input type="hidden" name="_csrf" value="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
+        <button type="submit">Sign out</button>
+      </form>
+    </div>
+  </header>
+  <div class="cv-layout">
+  <nav class="cv-side" aria-label="<%= cvP ? cvP.name : 'Supplier assurance' %>">
+    <% if (cvP) { %>
+      <a class="cv-back" href="<%= cvBase %>/third-parties" data-tprm-cv-back><span>Back to third parties</span><%- cvIco('back') %></a>
+      <div class="cv-side-h" data-tprm-cv-side-party="<%= cvP.id %>"><%= cvP.name %></div>
+      <% cvP.sections.forEach(s => { %><a class="cv-nav<%= cvP.on === s.key ? ' is-on' : '' %>" href="<%= s.href %>"<%- cvP.on === s.key ? ' aria-current="page"' : '' %> data-tprm-cv-party-tab="<%= s.key %>"><span><%= s.label %></span><% if (s.count != null && s.count !== '') { %><span class="cv-nav-n"><%= s.count %></span><% } %><%- cvIco(s.key) %></a><% }) %>
+    <% } else { %>
+      <div class="cv-side-h">Supplier assurance</div>
+      <%- cvItem('home', 'Overview', cvBase) %>
+      <%- cvItem('needs', 'Needs you', cvBase + '/needs-you', cvCounts.needs) %>
+      <%- cvItem('parties', 'Third parties', cvBase + '/third-parties', cvCounts.parties) %>
+      <%- cvItem('coming', 'Coming up', cvBase + '/coming-up', cvCounts.comingUp) %>
+      <%- cvItem('requests', 'Requests', cvBase + '/requests', cvCounts.requests) %>
+      <%- cvItem('reports', 'Reports', cvBase + '/reports') %>
+    <% } %>
+    <% const cvOthers = typeof clientWorkspaces !== 'undefined' && Array.isArray(clientWorkspaces) && clientWorkspaces.length > 1 ? clientWorkspaces.filter(w => !w.current) : []; %>
+    <% const cvPortal = !(typeof tpOnlyClient !== 'undefined' && tpOnlyClient === true); %>
+    <% if (cvOthers.length || cvPortal) { %><div class="cv-side-x">
+      <% cvOthers.forEach(w => { %><a class="cv-nav" href="<%= w.href %>" title="Switch to <%= w.name %>" data-tprm-cv-workspace="<%= w.id %>"><span>Switch to <%= w.name.length > 22 ? w.name.slice(0, 21) + '...' : w.name %></span><%- cvIco('switch') %></a><% }) %>
+      <% if (cvPortal) { %><a class="cv-nav" href="/workspaces/<%= ws.id %>/client-portal" data-tprm-cv-nav="portal"><span>Back to the portal</span><%- cvIco('portal') %></a><% } %>
+    </div><% } %>
   </nav>
   <main class="cv-main" id="mainContent">
 <% if (typeof cvNotice !== 'undefined' && cvNotice) { %><div class="cv-notice cv-notice--<%= cvNotice.kind %>" role="status" data-tprm-cv-notice><%= cvNotice.text %></div><% } %>

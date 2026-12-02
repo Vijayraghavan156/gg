@@ -370,7 +370,7 @@ test('onboarding "Onboard with conditions": in use, last assessed today, next du
   assert.deepEqual([approval.state, approval.approved, approval.pending], ['awaiting_approval', false, 'decision_needed']);
 
   const ownerSession = await sessionFor(main.owner);
-  const list = await ownerSession.get(portal(ctx.ws));
+  const list = await ownerSession.get(`${portal(ctx.ws)}/third-parties`);
   assert.match(list.text, new RegExp(`data-tprm-portal-row="${ctx.tp}" data-tprm-approval="awaiting_approval"`));
   assert.match(list.text, /data-tprm-pending="decision_needed">Waiting for your decision</, 'the client reads the pending decision as its own');
   assert.match(list.text, new RegExp(`data-tprm-portal-open="${rid}"`));
@@ -532,7 +532,7 @@ test('a stricter decision needs a rationale but no risk acceptance; "Do not onbo
   const ownerSession = await sessionFor(main.owner);
   const page = await ownerSession.get(recPage(ctx.ws, rid));
   assert.match(page.text, /data-tprm-divergence-warning hidden/, 'the warning is there, shown when a different outcome is picked');
-  assert.match(page.text, /<span>Onboard<\/span>\s*<span class="meta text-xs">\(recommended\)<\/span>/);
+  assert.match(page.text, /<span>Onboard<\/span><span class="rec">Recommended<\/span>/);
   for (const label of ['Onboard with conditions', 'Do not onboard', 'Need more information']) assert.match(page.text, new RegExp(`<span>${label}</span>`));
   assert.doesNotMatch(page.text, /value="reject"[^>]*data-accepts-risk/, 'refusing is not a risk acceptance');
 
@@ -685,7 +685,7 @@ test('the portal shows released files only, findings with their client-facing de
   assert.match(page.text, /shared-soc2\.txt/);
   assert.doesNotMatch(page.text, /internal-workpaper/);
   assert.match(page.text, /No MFA on admin accounts/);
-  assert.match(page.text, /A\.5\.17/);
+  assert.doesNotMatch(page.text, /A\.5\.17/, 'no control references on client pages');
   assert.match(page.text, /CLIENT-FACING-DESCRIPTION[\s\S]*Why it matters:<\/span> CLIENT-FACING-IMPACT/);
   assert.doesNotMatch(page.text, /INTERNAL-REVIEW-COMMENT/);
   assert.doesNotMatch(page.text, new RegExp(shared.stored_path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'no storage path');
@@ -749,7 +749,7 @@ test('the portal list shows tier and decision status, "Not assessed yet" for in-
   const c = await tprmClient('Decision List Client');
   const plain = await addThirdParty(c.id, 'Legacy Co', 'in_use');
   const session = await sessionFor(c.contributor);
-  const list = await session.get(portal(c.id));
+  const list = await session.get(`${portal(c.id)}/third-parties`);
   assert.equal(list.status, 200);
   assert.match(list.text, new RegExp(`data-tprm-portal-row="${plain}" data-tprm-approval="not_yet_assessed"`));
   assert.match(list.text, /Not assessed yet/);
@@ -789,8 +789,11 @@ test('client view: the third-party page shows only what was issued or released, 
   const home = await owner.get(portal(c.id));
   assert.equal(home.status, 200);
   assert.match(home.text, /data-tprm-client-view/);
-  assert.match(home.text, new RegExp(`href="${portal(c.id)}/third-parties/${ctx.tp}" data-tprm-cv-party="${ctx.tp}"`));
-  assert.match(home.text, /data-tprm-cv-tile="stages"/);
+  assert.match(home.text, /data-tprm-cv-board/);
+  assert.doesNotMatch(home.text, /SENTINEL-CV-DRAFT/);
+  const list = await owner.get(`${portal(c.id)}/third-parties`);
+  assert.match(list.text, new RegExp(`href="${portal(c.id)}/third-parties/${ctx.tp}" data-tprm-cv-party="${ctx.tp}"`));
+  assert.match(list.text, /data-tprm-cv-stand/);
   assert.doesNotMatch(home.text, /SENTINEL-CV-DRAFT/);
 
   const page = await owner.get(`${portal(c.id)}/third-parties/${ctx.tp}`);
@@ -822,11 +825,15 @@ test('client view: tabs, filters and pages are plain links and forms', async () 
   const c = await tprmClient('Client View Lists');
   await confirmed(c, 'Alpha Listed Co');
   const owner = await sessionFor(c.owner);
-  for (const tab of ['waiting', 'renewals', 'ended']) {
+  for (const [tab, nav] of [['waiting', 'needs'], ['renewals', 'coming'], ['ended', 'parties'], ['requests', 'requests']]) {
     const res = await owner.get(`${portal(c.id)}?tab=${tab}`);
     assert.equal(res.status, 200);
-    assert.match(res.text, new RegExp(`data-tprm-cv-tab="${tab}"[^>]*>`));
-    assert.match(res.text, new RegExp(`class="is-on" aria-current="page" data-tprm-cv-tab="${tab}"`));
+    assert.match(res.text, new RegExp(`class="cv-nav is-on" href="[^"]+" aria-current="page" data-tprm-cv-nav="${nav}"`), `the old ${tab} link opens its new page`);
+  }
+  for (const page of ['needs-you', 'third-parties', 'coming-up', 'requests', 'reports', 'account']) {
+    const res = await owner.get(`${portal(c.id)}/${page}`);
+    assert.equal(res.status, 200, page);
+    assert.doesNotMatch(res.text, /<script(?![^>]*src=)[^>]*>[\s\S]*?fetch\(/, `${page} needs no script to show its data`);
   }
   const found = await owner.get(`${portal(c.id)}?q=alpha`);
   assert.match(found.text, /Alpha Listed Co/);
@@ -907,7 +914,7 @@ test('client details: an owner at the client, business unit and volume, set by t
   assert.match(page.text, /data-tprm-cv-edit-details/);
   assert.match(page.text, /data-tprm-cv-insurance><dt>Cyber insurance<\/dt><dd><span class="cv-muted">Not answered yet</);
   assert.doesNotMatch(page.text, /Not asked at this tier/);
-  const home = await owner.get(portal(c.id));
+  const home = await owner.get(`${portal(c.id)}/third-parties`);
   assert.match(home.text, /dec-coord-client-view-details@test\.local<\/td>/);
   assert.doesNotMatch((await owner.get(`${portal(c.id)}?owner=me`)).text, new RegExp(`data-tprm-cv-party="${tp}"`), 'owned by someone else');
 
@@ -944,21 +951,21 @@ test('client view: the Scoping tab shows how the tier was set once the tier is c
 
   const proposed = await scopingTab();
   assert.equal(proposed.status, 200);
-  assert.match(proposed.text, /once your consultants confirm the tier/);
+  assert.match(proposed.text, /once your consultants confirm it/);
   assert.doesNotMatch(proposed.text, /data-tprm-cv-scoping=/, 'a proposed tier is not shown');
 
   assert.equal((await senior.session.post(`${aBase(ws, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   const confirmedTier = await scopingTab();
   assert.match(confirmedTier.text, new RegExp(`data-tprm-cv-scoping="${a}"`));
   assert.match(confirmedTier.text, /data-tprm-cv-deciding/);
-  assert.match(confirmedTier.text, /Low tier/);
+  assert.match(confirmedTier.text, /Result: <i class="cv-sq"[^>]*><\/i>Low/);
   assert.match(confirmedTier.text, /data-tprm-cv-not-sent/, 'before the questionnaire goes out, the page says so instead of showing no questions');
   assert.doesNotMatch(confirmedTier.text, /Extra question packs/);
 
   await issued(ctx, 'approve');
   const after = await scopingTab();
   assert.match(after.text, new RegExp(`data-tprm-cv-scoping="${a}"`));
-  assert.match(after.text, /Low tier/);
+  assert.match(after.text, /Result: <i class="cv-sq"[^>]*><\/i>Low/);
 });
 
 test('client requests: the client asks for a new third party, the firm adds it and the scoping starts from the client\'s answers', async () => {

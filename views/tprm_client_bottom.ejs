@@ -1,4 +1,10 @@
+<% const cvFoot = locals.cvFrame || null; %>  <% if (cvFoot && cvFoot.firm && cvFoot.firm.name) { %><footer class="cv-foot" role="contentinfo" data-tprm-cv-footer>
+    <span class="cv-chip<%= cvFoot.firm.logo && !cvFoot.firm.logoOnDark ? ' cv-chip--light' : '' %>"><% if (cvFoot.firm.logo) { %><img src="<%= cvFoot.firm.logo %>" alt="<%= cvFoot.firm.name %>"><% } else { %><%= cvFoot.firm.name %><% } %></span>
+    <span>Run by <%= cvFoot.firm.name %> for <%= cvFoot.clientName %>.</span>
+    <span>Questions? Write to <% if (cvFoot.lead && cvFoot.lead.email) { %><a href="mailto:<%= cvFoot.lead.email %>"><%= cvFoot.lead.name %></a><% } else if (cvFoot.lead) { %><%= cvFoot.lead.name %><% } else { %>your consultants<% } %> at <%= cvFoot.firm.name %>.</span>
+  </footer><% } %>
   </main>
+  </div>
 </div>
 </body>
 </html>

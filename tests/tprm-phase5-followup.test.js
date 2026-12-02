@@ -262,7 +262,7 @@ test('1. overdue conditions never suspend approval: flagged on the register, the
   assert.match(tpPage.text, /data-tprm-conditions-state="overdue"/);
 
   const owner = await sessionFor(main.owner);
-  const home = await owner.get(portal(ctx.ws));
+  const home = await owner.get(`${portal(ctx.ws)}/third-parties`);
   assert.equal(home.status, 200);
   const row = home.text.slice(home.text.indexOf(`data-tprm-portal-row="${ctx.tp}"`));
   assert.match(row.slice(0, 2000), /data-tprm-approval="approved"/);
@@ -575,7 +575,7 @@ test('8. portal concentration: the client\'s own third parties in use only, read
   await addThirdParty(c.id, 'Proposed Payroll', 'proposed', { description: 'Payroll service' });
   await addThirdParty(otherClient.id, 'Other Client Vendor', 'in_use', { description: 'Other client service' });
   const owner = await sessionFor(c.owner);
-  const home = await owner.get(portal(c.id));
+  const home = await owner.get(`${portal(c.id)}/reports`);
   assert.match(home.text, new RegExp(`href="${portal(c.id)}/concentration" data-tprm-portal-concentration-link`));
   const res = await owner.get(`${portal(c.id)}/concentration`);
   assert.equal(res.status, 200);

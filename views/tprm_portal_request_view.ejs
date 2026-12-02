@@ -10,11 +10,11 @@
   const reassess = r.kind === 'reassessment';
   const label = typeof requestLabel === 'function' ? requestLabel(r) : requestLabels[r.status] || r.status;
 %>
-<%- include('tprm_client_top', { title: r.name + ' · Request', cvNav: 'home' }) %>
-<div class="cv-top">
-  <div class="cv-crumb"><a href="<%= base %>?tab=requests">Requests</a> / <b><%= r.name %></b></div>
+<%- include('tprm_client_top', { title: r.name + ' · Request', cvNav: 'requests' }) %>
+<div class="cv-head">
+  <div><h1><%= reassess ? (r.first_assessment ? 'Assessment' : 'Reassessment') + ' of ' + r.name : r.name %></h1><p class="cv-sub"><a href="<%= base %>/requests">Requests</a> · <%= reassess ? 'Early review' : 'New supplier' %> · sent <%= when(r.requested_at) %></p></div>
   <div class="cv-actions">
-    <% if ((r.status === 'accepted' || reassess) && r.third_party_id) { %><a class="cv-btn cv-btn-p" href="<%= base %>/third-parties/<%= r.third_party_id %>">Open the third party</a><% } %>
+    <% if ((r.status === 'accepted' || reassess) && r.third_party_id) { %><a class="cv-btn" href="<%= base %>/third-parties/<%= r.third_party_id %>">Open the third party</a><% } %>
     <% if (canWithdraw) { %>
       <form method="POST" action="<%= base %>/requests/<%= r.id %>/withdraw" class="cv-inline" data-tprm-cv-request-withdraw>
         <input type="hidden" name="_csrf" value="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
@@ -25,7 +25,7 @@
     <% } %>
   </div>
 </div>
-<div class="cv-two cv-mt" data-tprm-cv-request-view="<%= r.id %>" data-tprm-cv-request-status="<%= r.status %>" data-tprm-cv-request-kind="<%= r.kind %>">
+<div class="cv-grid cv-g-side" data-tprm-cv-request-view="<%= r.id %>" data-tprm-cv-request-status="<%= r.status %>" data-tprm-cv-request-kind="<%= r.kind %>">
   <div>
     <% if (reassess) { %>
     <section class="cv-card" data-tprm-cv-request-reassess><h2 class="cv-h"><%= r.first_assessment ? 'Assessment' : 'Reassessment' %> of <%= r.name %></h2>

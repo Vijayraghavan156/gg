@@ -1,0 +1,39 @@
+<%
+  const q = rq;
+  const f = q.filters;
+  const base = '/workspaces/' + ws.id + '/client-portal/third-party-risk';
+  const self = base + '/requests';
+  const csrf = typeof csrfToken !== 'undefined' ? csrfToken : '';
+  const firmName = (locals.cvFrame && cvFrame.firm && cvFrame.firm.name) || 'your consultants';
+  const dot = { submitted: '#2a78d6', accepted: '#2e9d4e', declined: '#8a9096', withdrawn: '#c9ced3' };
+  const dayOf = d => d ? tpf.day(new Date(d).toISOString().slice(0, 10)) : '';
+  const since = d => { const n = Math.max(0, Math.round((Date.now() - new Date(d).getTime()) / 86400000)); return n === 0 ? 'sent today' : n + ' day' + (n === 1 ? '' : 's') + ' so far'; };
+  const qs = (over = {}) => { const p = new URLSearchParams(); const all = { status: f.status, kind: f.kind, ...over }; Object.entries(all).forEach(([k, v]) => { if (v && !(k === 'page' && Number(v) === 1)) p.set(k, v); }); const s = p.toString(); return s ? '?' + s : ''; };
+%>
+<%- include('tprm_client_top', { title: 'Requests', cvNav: 'requests' }) %>
+<div class="cv-head"><div><h1>Requests</h1><p class="cv-sub">New suppliers and early reviews you asked <%= firmName %> for</p></div>
+  <% if (canRequest) { %><a class="cv-btn cv-btn-p" href="<%= base %>/requests/new" data-tprm-cv-new-request>Request a new third party</a><% } %></div>
+
+<section class="cv-card cv-tcard" data-tprm-cv-requests>
+  <form method="GET" action="<%= self %>" class="cv-filters">
+    <span style="flex:1;padding-left:6px" data-tprm-cv-request-counts><%= q.all ? q.summary : 'No requests yet' %></span>
+    <label class="cv-sr" for="rq-status">Status</label><select class="cv-in" id="rq-status" name="status"><option value="">Any status</option><% ['submitted', 'accepted', 'declined', 'withdrawn'].forEach(s => { %><option value="<%= s %>" <%= f.status === s ? 'selected' : '' %>><%= requestLabels[s] %></option><% }) %></select>
+    <label class="cv-sr" for="rq-kind">Kind</label><select class="cv-in" id="rq-kind" name="kind"><option value="">New supplier and early review</option><option value="new_supplier" <%= f.kind === 'new_supplier' ? 'selected' : '' %>>New supplier</option><option value="reassessment" <%= f.kind === 'reassessment' ? 'selected' : '' %>>Early review</option></select>
+    <button class="cv-btn" type="submit">Apply</button>
+  </form>
+  <% if (!q.all) { %><div class="cv-empty" style="padding:6px 12px 14px"><strong>No requests yet</strong><p>Ask <%= firmName %> to review a new supplier before you sign with them.<% if (canRequest) { %> <a href="<%= base %>/requests/new">Request a new third party</a><% } %></p></div>
+  <% } else if (!q.rows.length) { %><p class="cv-muted" style="padding:6px 12px 12px;margin:0">No request matches these filters.</p>
+  <% } else { %>
+  <div class="cv-scroll"><table class="cv-t"><thead><tr><th>Supplier</th><th>Kind</th><th>Asked by</th><th>Sent</th><th>Status</th><th></th></tr></thead><tbody>
+  <% q.rows.forEach(r => { %><tr data-tprm-cv-request="<%= r.id %>" data-tprm-cv-request-status="<%= r.status %>">
+    <td><a href="<%= base %>/requests/<%= r.id %>" data-tprm-cv-request-link="<%= r.id %>"><%= r.name %></a><span class="cv-s cv-block cv-pre"><%= r.service_description %></span><% if (r.owner_name) { %><span class="cv-s cv-block">Owner: <%= r.owner_name %></span><% } %></td>
+    <td data-tprm-cv-request-kind="<%= r.kind %>"><%= r.kind === 'reassessment' ? 'Early review' : 'New supplier' %></td><td><%= r.requested_by_name || '-' %></td><td style="white-space:nowrap"><%= dayOf(r.requested_at) %></td>
+    <td><i class="cv-sq" style="background:<%= dot[r.status] %>;border-radius:50%"></i><%= typeof requestLabel === 'function' ? requestLabel(r) : requestLabels[r.status] %>
+      <span class="cv-s cv-block"><% if (r.status === 'submitted') { %><%= since(r.requested_at) %><% } else if (r.status === 'declined' && r.decline_reason) { %>"<%= r.decline_reason %>"<% } else if (r.status === 'withdrawn') { %>Withdrawn on <%= dayOf(r.decided_at) %><% } else if (r.decided_at) { %><%= r.decided_by_name ? r.decided_by_name + ', ' : '' %><%= dayOf(r.decided_at) %><% } %></span></td>
+    <td class="r" style="white-space:nowrap"><% if ((r.status === 'accepted' || r.kind === 'reassessment') && r.third_party_id) { %><a href="<%= base %>/third-parties/<%= r.third_party_id %>">Open</a><% } %><% if (r.status === 'submitted' && canRequest) { %>
+      <form method="POST" action="<%= base %>/requests/<%= r.id %>/withdraw" class="cv-inline"><input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="row_version" value="<%= r.row_version %>"><%- include('partials/tprm_confirm_fields', { title: 'Withdraw the request for ' + r.name + '?', body: 'Your consultants stop work on it. This cannot be undone: to ask again, send a new request.', action: 'Withdraw request', tone: 'problem' }) %><button class="cv-btn cv-btn-s" type="submit">Withdraw</button></form><% } %></td></tr><% }) %>
+  </tbody></table></div><% } %>
+  <div class="cv-pg"><span><% if (q.rows.length) { %>Showing <%= (q.page - 1) * 25 + 1 %> to <%= (q.page - 1) * 25 + q.rows.length %> of <%= q.total %><% } %></span>
+    <% if (q.pages > 1) { %><nav class="cv-pager" aria-label="Pages"><% for (let p = 1; p <= q.pages; p += 1) { %><a href="<%= self %><%= qs({ page: p }) %>" class="<%= p === q.page ? 'is-on' : '' %>"><%= p %></a><% } %></nav><% } %></div>
+</section>
+<%- include('tprm_client_bottom') %>

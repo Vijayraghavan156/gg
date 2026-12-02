@@ -163,10 +163,10 @@ test('the supplier overview counts filed documents, what the client sees of them
 
   const portal = await (await sessionFor(c.owner)).get(portalTp(c.id, tp));
   assert.equal(portal.status, 200);
-  assert.match(portal.text, /data-tprm-cv-party-tab="documents">Documents <small>1<\/small>/);
-  const clientCard = section(portal.text, 'data-tprm-cv-docs-card');
-  assert.match(clientCard, /<div class="cv-big">1<\/div>/);
-  assert.match(clientCard, /1 supplier document/);
+  assert.match(portal.text, /data-tprm-cv-party-tab="documents"><span>Documents<\/span><span class="cv-nav-n">1<\/span>/);
+  const docs = (await (await sessionFor(c.owner)).get(`${portalTp(c.id, tp)}?tab=documents`)).text;
+  assert.match(docs, /ISO certificate/);
+  assert.doesNotMatch(docs, /Cyber cover/);
 });
 
 test('the client Assurance box includes a certificate filed and shared with the client, as the firm page does', async () => {
@@ -258,15 +258,15 @@ test('the client page words a supplier assessed before the tool, never assessed,
   assert.equal(page.status, 200);
   assert.doesNotMatch(page.text, /Not assessed yet/);
   assert.match(page.text, /data-tprm-cv-approval="not_yet_assessed">No decision recorded</);
-  assert.match(page.text, /data-tprm-cv-tier>Critical tier \(provisional\)</);
-  assert.match(page.text, /<dt>Tier<\/dt><dd>Critical \(provisional\)<\/dd>/);
+  assert.match(page.text, /data-tprm-cv-tier>Critical \(provisional\)</);
+  assert.doesNotMatch(page.text.replace(/<[^>]*>/g, ' '), /\btier\b/i);
   assert.match(page.text, /<dt>Next review<\/dt><dd>15 Sep 2025, overdue<\/dd>/);
-  assert.match(page.text, /<h3 class="cv-h4">Ask for a reassessment<\/h3>/);
+  assert.match(page.text, /<h2>Ask for a reassessment<\/h2>/);
 
   const fresh = await addThirdParty(c.id, 'Varma Wording');
   const never = await owner.get(portalTp(c.id, fresh));
-  assert.match(never.text, /<h3 class="cv-h4">Ask for an assessment<\/h3>/);
-  assert.match(never.text, /<button class="cv-btn cv-btn-p" type="submit">Ask for an assessment<\/button>/);
+  assert.match(never.text, /<h2>Ask for an assessment<\/h2>/);
+  assert.match(never.text, /<button class="cv-btn" type="submit">Ask for an assessment<\/button>/);
   assert.doesNotMatch(never.text, /Ask for a reassessment|to reassess it/);
 
   await db.prepare(`UPDATE tp_third_parties SET status='exited' WHERE id=?`).run(fresh);

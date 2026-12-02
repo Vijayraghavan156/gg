@@ -5,50 +5,41 @@
   const ctDay = d => d ? tpf.day(d) : '-';
   const ctSize = n => tpf.fileSize(Number(n) || 0);
   const ctTone = s => ({ proof_submitted: 'attention', changes_requested: 'attention', waiver_expired: 'problem' })[s] || 'quiet';
-  const ctReview = { pending: 'Waiting for your consultants to verify it', verified: 'Verified', changes_requested: 'Changes requested' };
+  const ctLabel = s => ({ proof_submitted: 'Evidence sent', changes_requested: 'Changes asked for', verified: 'Met' })[s.status] || s.label;
+  const ctReview = { pending: 'Waiting for your consultants to verify it', verified: 'Verified', changes_requested: 'Changes asked for' };
 %>
-<div class="panel tpu-mb-14" id="conditions" data-tprm-portal-conditions-tracking>
-  <div class="panel-head"><h2>Conditions</h2>
+<section class="cv-card cv-mb" id="conditions" data-tprm-portal-conditions-tracking>
+  <div style="display:flex;justify-content:space-between;gap:12px;align-items:baseline"><h2>Conditions</h2>
     <%- include('partials/tprm_status', { text: ct.summary.label, tone: ct.summary.state === 'overdue' ? 'problem' : 'quiet', attrs: 'data-tprm-portal-conditions-summary="' + escapeHtml(ct.summary.state) + '"' }) %></div>
-  <div class="panel-pad meta tpu-rule-bottom">
-    Send proof here for the conditions your organisation owns; your consultants verify each one.
-  </div>
+  <p class="cv-cap">Send evidence here for the conditions your organisation owns; your consultants check each one.</p>
   <% ct.conditions.forEach(c => { const s = c.state; %>
-    <div class="panel-pad tpu-rule-top" data-tprm-portal-tracked-condition="<%= c.id %>" data-tprm-condition-status="<%= s.status %>">
-      <div class="tprm-portal-cond-head">
-        <div class="tpu-grow"><strong>Condition <%= c.position %></strong>
-          <div class="tpu-pre tpu-mt-4"><%= c.description %></div></div>
-        <div class="tprm-portal-cond-states">
-          <%- include('partials/tprm_status', { text: s.label, tone: ctTone(s.status) }) %>
-          <% if (s.overdue) { %><%- include('partials/tprm_status', { text: 'Overdue', tone: 'problem', attrs: 'data-tprm-portal-condition-overdue' }) %><% } %>
-        </div>
-      </div>
-      <div class="meta text-xs tpu-mt-6">Owner: <%= ct.ownerLabels[c.owner] || '-' %> · Due <%= ctDay(c.due_date) %>
+    <div class="cv-proof" id="condition-<%= c.id %>" data-tprm-portal-tracked-condition="<%= c.id %>" data-tprm-condition-status="<%= s.status %>">
+      <div style="display:flex;justify-content:space-between;gap:12px"><div class="cv-pre" style="font-size:14px"><%= c.description %></div>
+        <div style="white-space:nowrap"><%- include('partials/tprm_status', { text: ctLabel(s), tone: ctTone(s.status) }) %><% if (s.overdue) { %> <%- include('partials/tprm_status', { text: 'Overdue', tone: 'problem', attrs: 'data-tprm-portal-condition-overdue' }) %><% } %></div></div>
+      <div class="cv-s">Owner: <%= ct.ownerLabels[c.owner] || '-' %> · Due <%= ctDay(c.due_date) %>
         <% if (c.status === 'waived' && c.waive_until) { %> · Waived until <%= ctDay(c.waive_until) %><% } %>
-        <% if (c.status === 'verified') { %> · Verified <%= ctDay(c.verified_at) %><% } %>
+        <% if (c.status === 'verified') { %> · Met <%= ctDay(c.verified_at) %><% } %>
         <% if (c.carriedFromVersion) { %> · <span data-tprm-portal-condition-carried="<%= c.carriedFromVersion %>">Met on version <%= c.carriedFromVersion %> and kept on this one</span><% } %></div>
-      <% if (c.owner !== 'client') { %>
-        <div class="meta text-xs tpu-mt-4">Your consultants collect the proof for this condition from the supplier.</div>
-      <% } %>
-      <% c.proofs.forEach(p => { %>
-        <div class="tprm-portal-proof" data-tprm-portal-proof="<%= p.id %>">
-          <div class="text-xs"><strong><%= p.submitted_by_name || 'Your organisation' %></strong> · <%= ctDay(p.submitted_at) %></div>
-          <% if (p.note) { %><div class="tpu-pre tpu-mt-2"><%= p.note %></div><% } %>
-          <% if (p.files.length) { %><div class="text-xs tpu-mt-2"><% p.files.forEach((f, i) => { %><%= i ? ' · ' : '' %><a href="<%= ctBase %>/files/<%= f.id %>/download" data-tprm-portal-proof-file="<%= f.id %>"><%= f.original_name %></a> <span class="meta">(<%= ctSize(f.size_bytes) %>)</span><% }) %></div><% } %>
-          <div class="meta text-xs tpu-mt-2" data-tprm-portal-proof-review="<%= p.review_status %>"><%= ctReview[p.review_status] %><% if (p.review_status !== 'pending' && p.reviewed_at) { %> <span data-tprm-portal-proof-reviewer>by <%= p.reviewed_by_name || 'your consultants' %>, <%= ctDay(p.reviewed_at) %></span><% } %><% if (p.changes_comment) { %>: <span data-tprm-portal-changes-comment><%= p.changes_comment %></span><% } %></div>
+      <% if (c.owner !== 'client') { %><div class="cv-s">Your consultants collect the evidence for this condition from the supplier; you see its status here.</div><% } %>
+      <% c.proofs.forEach(pr => { %>
+        <div class="cv-thread" data-tprm-portal-proof="<%= pr.id %>">
+          <div class="cv-s"><b><%= pr.submitted_by_name || 'Your organisation' %></b> · <%= ctDay(pr.submitted_at) %></div>
+          <% if (pr.note) { %><div class="cv-pre"><%= pr.note %></div><% } %>
+          <% if (pr.files.length) { %><div class="cv-small"><% pr.files.forEach((f, i) => { %><%= i ? ' · ' : '' %><a href="<%= ctBase %>/files/<%= f.id %>/download" data-tprm-portal-proof-file="<%= f.id %>"><%= f.original_name %></a> <span class="cv-s">(<%= ctSize(f.size_bytes) %>)</span><% }) %></div><% } %>
+          <div class="cv-s" data-tprm-portal-proof-review="<%= pr.review_status %>"><%= ctReview[pr.review_status] %><% if (pr.review_status !== 'pending' && pr.reviewed_at) { %> <span data-tprm-portal-proof-reviewer>by <%= pr.reviewed_by_name || 'your consultants' %>, <%= ctDay(pr.reviewed_at) %></span><% } %><% if (pr.changes_comment) { %>: <span data-tprm-portal-changes-comment><%= pr.changes_comment %></span><% } %></div>
         </div>
       <% }) %>
       <% if (c.canSubmit) { %>
-        <form method="POST" action="<%= ctBase %>/<%= c.id %>/proofs" enctype="multipart/form-data" class="tprm-portal-proof-form" data-tprm-portal-proof-form>
+        <form method="POST" action="<%= ctBase %>/<%= c.id %>/proofs" enctype="multipart/form-data" class="cv-form cv-mt" data-tprm-portal-proof-form>
           <input type="hidden" name="_csrf" value="<%= ctCsrf %>">
           <input type="hidden" name="row_version" value="<%= c.row_version %>">
-          <div data-tp-file><label class="label" for="ct-files-<%= c.id %>">Files <span class="meta text-xs">(up to <%= ct.limits.filesPerProof %>, 50 MB each)</span></label>
-            <input class="input" id="ct-files-<%= c.id %>" type="file" name="files" multiple></div>
-          <div><label class="label" for="ct-note-<%= c.id %>">Note</label>
-            <textarea class="input" id="ct-note-<%= c.id %>" name="note" rows="2" maxlength="<%= ct.limits.note %>"></textarea></div>
-          <div class="tpu-end"><button class="btn btn-primary btn-xs" type="submit" data-tprm-portal-proof-submit>Send proof</button></div>
+          <div data-tp-file><label for="ct-files-<%= c.id %>">Files <span class="cv-s">(up to <%= ct.limits.filesPerProof %>, 50 MB each)</span></label>
+            <input class="cv-in" id="ct-files-<%= c.id %>" type="file" name="files" multiple></div>
+          <label for="ct-note-<%= c.id %>">Note</label>
+          <textarea class="cv-in" id="ct-note-<%= c.id %>" name="note" rows="2" maxlength="<%= ct.limits.note %>"></textarea>
+          <div class="cv-form-actions"><button class="cv-btn" type="submit" data-tprm-portal-proof-submit>Send evidence</button></div>
         </form>
       <% } %>
     </div>
   <% }) %>
-</div>
+</section>

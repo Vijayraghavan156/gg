@@ -577,7 +577,7 @@ test('item 13: "valid until" is required for approve and approve with conditions
   assert.deepEqual([row.status, row.valid_until], ['issued', null]);
   const owner = await sessionFor(main.owner);
   page = await owner.get(recPage(ctx.ws, rid));
-  assert.match(page.text, /data-tprm-portal-rec-valid-until="not_needed">no expiry \(not needed for Do not onboard\)/);
+  assert.match(page.text, /data-tprm-portal-rec-valid-until="not_needed">No expiry \(not needed for Do not onboard\)/);
   res = await decide(ctx.ws, rid, { outcome: 'reject' });
   assert.equal(res.status, 302);
   let approval = await D.currentApproval(db, await wsRow(ctx.ws), ctx.tp);

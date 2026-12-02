@@ -183,7 +183,7 @@ test('the client export holds what the client list shows with the client filters
     assert.equal(res.status, 200);
     assert.match(res.headers['content-type'], /^text\/csv/);
     const rows = parse(res.text);
-    assert.deepEqual(rows[0], ['Third party', 'Service type', 'Tier', 'Stage', 'Decision', 'Residual risk', 'Open issues', 'Conditions done', 'Next review', 'Owner']);
+    assert.deepEqual(rows[0], ['Third party', 'Service type', 'Criticality', 'Where it stands', 'Decision', 'Risk that remains', 'Open findings', 'Conditions done', 'Next review', 'Owner']);
     const names = rows.slice(1).map(r => r[0]);
     assert.equal(names.length, 3);
     assert.ok(names.includes(`'=HYPERLINK("http://evil.test","x")`));

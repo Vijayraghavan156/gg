@@ -236,7 +236,7 @@ function registerRoutes(app, deps) {
       const result = await conditions.submitProof(db, portalActor(req, res), { via: 'portal', conditionId: req.params.cid }, staged, req.body);
       await logAction(req.user.id, req.workspace.id, 'tprm_condition_proof_submitted', 'tp_condition', Number(req.params.cid),
         { proof_id: result.proof.id, files: result.proof.files.length }, auditCtx(req));
-      return res.redirect(withToast(back, 'Your proof has been sent to your consultants'));
+      return res.redirect(withToast(back, 'Your evidence has been sent to your consultants'));
     } catch (err) {
       removeFiles(staged);
       if (err instanceof TprmError && (err.status === 400 || err.status === 409)) {

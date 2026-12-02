@@ -65,7 +65,7 @@ function register(app, deps) {
       if (!isClient(req) || res.locals.tpPortalEnabled !== true) return notFound(req, res);
       const on = (req.body || {}).value !== 'off';
       await clientTeam.setThirdPartyEmail(db, req.user.id, on);
-      return res.redirect(withToast(tpAccount(req.workspace), on ? 'Third-party risk emails turned on' : 'Third-party risk emails turned off'));
+      return res.redirect(withToast(tpAccount(req.workspace), on ? 'Supplier assurance emails turned on' : 'Supplier assurance emails turned off'));
     } catch (err) { return next(err); }
   });
 

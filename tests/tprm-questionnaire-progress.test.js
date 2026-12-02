@@ -174,7 +174,7 @@ test('the client sees questionnaire status, dates and the share answered, counte
   const link = await db.prepare('SELECT created_at, expires_at FROM tp_vendor_requests WHERE assessment_id=? ORDER BY id DESC LIMIT 1').get(a);
   const day = require('../lib/tprm/format').forZone('UTC', { ymdInZone: require('../lib/dates').ymdInZone }).day;
   const dueDay = day(new Date(link.expires_at).toISOString().slice(0, 10));
-  assert.match(page.text.match(/<dd data-tprm-cv-questionnaire-due>[^<]*<\/dd>/)[0], new RegExp(dueDay));
+  assert.match(page.text.match(/data-tprm-cv-questionnaire-due>[^<]*</)[0], new RegExp(dueDay));
 
   const q = await qRow(a);
   const ids = q.sections.flatMap(s => s.ids).slice(0, 3);
@@ -191,9 +191,9 @@ test('the client sees questionnaire status, dates and the share answered, counte
   assert.match(page.text, new RegExp(`${counts.answered} of ${counts.total} questions`));
   for (const id of ids) assert.doesNotMatch(page.text, new RegExp(`Policy for ${id}`), 'no answer text reaches the client');
 
-  const list = await c.get(portal(A.id));
+  const list = await c.get(`${portal(A.id)}/third-parties`);
   assert.match(list.text, /data-tprm-cv-q-progress="in_progress"/);
-  assert.match(list.text, new RegExp(`Questionnaire: being answered, ${percent}% answered`));
+  assert.match(list.text, new RegExp(`data-tprm-cv-q-progress="in_progress"[\\s\\S]*?>${percent}%<`));
   const dates = list.text.match(/<span[^>]*data-tprm-cv-q-dates>[^<]*<\/span>/)[0];
   assert.match(dates, /Sent /);
   assert.match(dates, new RegExp(`due ${dueDay}`));
@@ -209,7 +209,7 @@ test('the client sees questionnaire status, dates and the share answered, counte
   assert.equal((await qRow(a)).status, 'submitted');
   page = await c.get(`${portal(A.id)}/third-parties/${tp}`);
   assert.match(page.text, /data-tprm-cv-questionnaire="submitted"/);
-  assert.match((await c.get(portal(A.id))).text, /data-tprm-cv-q-progress="submitted"/);
+  assert.match((await c.get(`${portal(A.id)}/third-parties`)).text, /data-tprm-cv-q-progress="submitted"/);
 });
 
 test('no progress shows without an open review, and other clients and firm users never see it', async () => {
@@ -219,7 +219,7 @@ test('no progress shows without an open review, and other clients and firm users
   const page = await s.get(`${portal(B.id)}/third-parties/${idle}`);
   assert.equal(page.status, 200);
   assert.doesNotMatch(page.text, /data-tprm-cv-questionnaire=/);
-  assert.doesNotMatch((await s.get(portal(B.id))).text, /data-tprm-cv-q-progress/);
+  assert.doesNotMatch((await s.get(`${portal(B.id)}/third-parties`)).text, /data-tprm-cv-q-progress/);
 
   const C = await tprmClient('Progress Client C');
   const other = await supplier(C.id, 'C Supplier');
@@ -256,9 +256,9 @@ test('the client progress uses a light count that matches the supplier page, and
   assert.equal((await s.get(portal(D.id))).status, 200);
   vendorAnswers.pageData = async () => { throw new Error('the full supplier page was built'); };
   try {
-    const home = await s.get(portal(D.id));
+    const home = await s.get(`${portal(D.id)}/third-parties`);
     assert.equal(home.status, 200);
-    assert.match(home.text, new RegExp(`Questionnaire: being answered, ${Math.round((light.answered / light.total) * 100)}% answered`));
+    assert.match(home.text, new RegExp(`data-tprm-cv-q-progress="in_progress"[\\s\\S]*?>${Math.round((light.answered / light.total) * 100)}%<`));
     const page = await s.get(`${portal(D.id)}/third-parties/${tp}`);
     assert.match(page.text, new RegExp(`${light.answered} of ${light.total} questions`));
     clientView.thirdParty = async () => { throw new Error('the full client page was built'); };
@@ -296,5 +296,5 @@ test('a questionnaire the supplier has started shows as being answered even whil
   const page = await c.get(`${portal(E.id)}/third-parties/${tp}`);
   assert.match(page.text, /data-tprm-cv-questionnaire="in_progress"/);
   assert.match(page.text, /data-tprm-cv-questionnaire-percent="0"/);
-  assert.match((await c.get(portal(E.id))).text, /data-tprm-cv-q-progress="in_progress"/);
+  assert.match((await c.get(`${portal(E.id)}/third-parties`)).text, /data-tprm-cv-q-progress="in_progress"/);
 });
