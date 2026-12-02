@@ -205,7 +205,7 @@ async function decide(session, ws, rid, body, { csrf } = {}) {
 const PDF = '%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n';
 const CLIENT_COND = { 'conditions[1][description]': 'Sign the data processing agreement', 'conditions[1][owner]': 'client', 'conditions[1][due_date]': DUE };
 const condsOf = async rid => db.prepare('SELECT *, due_date::text AS due_date FROM tp_conditions WHERE recommendation_id=? ORDER BY position').all(rid);
-const unusedWaitingCount = text => { const m = text.match(/data-tprm-cv-nav="needs"><span>Needs you<\/span>(?:<span class="cv-nav-n">(\d+)<\/span>)?/); return m ? Number(m[1] || 0) : NaN; };
+const unusedWaitingCount = text => { const m = text.match(/data-tprm-cv-nav="needs"><span>To do<\/span>(?:<span class="cv-nav-n">(\d+)<\/span>)?/); return m ? Number(m[1] || 0) : NaN; };
 const quoteless = text => String(text).replace(/&#34;|&quot;/g, '"').replace(/&#39;/g, '\'');
 
 async function portalProof(session, ws, rid, cid) {
@@ -223,7 +223,7 @@ const visible = html => String(html).replace(/<script[\s\S]*?<\/script>/g, ' ').
 const BANNED = [/\btiers?\b/i, /\bresidual\b/i, /\bproofs?\b/i, /before controls|after controls/i, /\bA\.\d+\.\d+\b/, /\bspend\b/i];
 const pagesOf = (ws, tp, rid) => [
   portal(ws), `${portal(ws)}/needs-you`, `${portal(ws)}/third-parties`, `${portal(ws)}/coming-up`, `${portal(ws)}/requests`,
-  `${portal(ws)}/reports`, `${portal(ws)}/account`, `${portal(ws)}/requests/new`, `${portal(ws)}/concentration`,
+  `${portal(ws)}/reports`, `${portal(ws)}/account`, `${portal(ws)}/requests/new`, `${portal(ws)}/concentration`, `${portal(ws)}/findings`,
   ...(tp ? ['', '?tab=issues', '?tab=conditions', '?tab=questionnaires', '?tab=documents', '?tab=scoping', '?tab=contracts', '?tab=reviews']
     .map(t => `${portal(ws)}/third-parties/${tp}${t}`) : []),
   ...(rid ? [recPage(ws, rid)] : []),
@@ -302,7 +302,7 @@ test('the board, the donut, the list and Reports count the same third parties, a
   assert.match(endedList, new RegExp(`data-tprm-portal-row="${ended}"`));
   const menu = count(home, /data-tprm-cv-nav="parties"><span>Third parties<\/span><span class="cv-nav-n">(\d+)</);
   assert.equal(menu, 4);
-  assert.equal(count(home, /data-tprm-cv-nav="needs"><span>Needs you<\/span><span class="cv-nav-n">(\d+)</), 1);
+  assert.equal(count(home, /data-tprm-cv-nav="needs"><span>To do<\/span><span class="cv-nav-n">(\d+)</), 1);
 });
 
 test('the risk map shades by criticality and risk that remains and names who is in the Act zone', async () => {
@@ -391,7 +391,11 @@ test('Needs you, Coming up and the menu agree on what waits for the client', asy
   needs = (await owner.get(`${portal(c.id)}/needs-you`)).text;
   assert.match(needs, /data-tprm-portal-own-condition=/);
   assert.match(needs, /data-tprm-cv-done-item="decision"/);
-  assert.match(needs, /data-tprm-cv-nav="needs"><span>Needs you<\/span><span class="cv-nav-n">1</);
+  assert.match(needs, /data-tprm-cv-nav="needs"><span>To do<\/span><span class="cv-nav-n">1</);
+  const home = (await owner.get(portal(c.id))).text;
+  assert.doesNotMatch(home, /Nothing needs you right now/, 'the banner does not say nothing is needed while evidence is owed');
+  assert.match(home, /data-tprm-cv-evidence-waiting="1"[\s\S]*?1 condition needs your evidence[\s\S]*?Needs Co:/);
+  assert.match(home, /class="cv-btn cv-btn-p" href="[^"]*\/recommendations\/\d+#condition-\d+" data-tprm-cv-evidence-link>Send evidence</);
 });
 
 test('the Account password link posts to the reset page and answers with the usual notice', async () => {
@@ -405,4 +409,36 @@ test('the Account password link posts to the reset page and answers with the usu
   assert.ok([200, 302, 303].includes(res.status), `the reset request is accepted (${res.status})`);
   assert.doesNotMatch(String(res.text || ''), /Email is required/);
   assert.equal((await db.prepare('SELECT COUNT(*)::int n FROM password_reset_tokens WHERE user_id=?').get(c.owner.id)).n, 1, 'a reset link is issued');
+});
+
+test('findings are clickable: the severity bars open a list across third parties, each finding links to its supplier', async () => {
+  const c = await tprmClient('Pages Findings Client');
+  const one = await confirmed(c, 'Alpha Print Co', { status: 'proposed' });
+  await addFinding(one, { severity: 'medium', title: 'Alpha files not encrypted', description: 'Print files sit unencrypted.' });
+  await addFinding(one, { severity: 'high', title: 'Alpha admin without MFA', description: 'One admin account.' });
+  await issued(one, 'approve');
+  const two = await confirmed(c, 'Beta Payroll Co', { status: 'proposed' });
+  await addFinding(two, { severity: 'medium', title: 'Beta logs kept too briefly', description: 'Seven days only.' });
+  await issued(two, 'approve');
+  const s = await sessionFor(c.owner);
+  const home = (await s.get(portal(c.id))).text;
+  const card = home.slice(home.indexOf('data-tprm-cv-findings'), home.indexOf('data-tprm-cv-findings') + 4000);
+  assert.match(card, new RegExp(`href="${portal(c.id)}/findings\\?severity=medium" data-tprm-cv-bar="medium"`));
+  assert.doesNotMatch(card, /data-tprm-cv-bar="critical"/, 'a severity with no findings is not a link');
+  const medium = (await s.get(`${portal(c.id)}/findings?severity=medium`));
+  assert.equal(medium.status, 200);
+  const rows = (medium.text.match(/data-tprm-cv-finding-row="\d+"/g) || []).length;
+  assert.equal(rows, 2, 'both Medium findings are listed, one per supplier');
+  assert.match(medium.text, /Alpha files not encrypted[\s\S]*Alpha Print Co/);
+  assert.match(medium.text, /Beta logs kept too briefly[\s\S]*Beta Payroll Co/);
+  assert.doesNotMatch(medium.text, /Alpha admin without MFA/);
+  const fid = Number((medium.text.match(/data-tprm-cv-finding-row="(\d+)"/) || [])[1]);
+  assert.match(medium.text, new RegExp(`/third-parties/\\d+\\?tab=issues#issue-${fid}"`), 'each finding opens on its supplier page');
+  const onlyBeta = (await s.get(`${portal(c.id)}/findings?tp=${two.tp}`)).text;
+  assert.equal((onlyBeta.match(/data-tprm-cv-finding-row=/g) || []).length, 1);
+  assert.match(onlyBeta, /Beta logs kept too briefly/);
+  const closed = (await s.get(`${portal(c.id)}/findings?status=closed`)).text;
+  assert.match(closed, /No findings match\./);
+  const party = (await s.get(`${portal(c.id)}/third-parties/${one.tp}`)).text;
+  assert.match(party, /href="\?tab=issues#issue-\d+" data-tprm-cv-bar="high"/, 'the supplier chart jumps to that finding');
 });

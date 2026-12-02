@@ -226,7 +226,7 @@ async function clientActor(user, ws, memberRole) {
 const PDF = '%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n';
 const CLIENT_COND = { 'conditions[1][description]': 'Sign the data processing agreement', 'conditions[1][owner]': 'client', 'conditions[1][due_date]': DUE };
 const condsOf = async rid => db.prepare('SELECT *, due_date::text AS due_date FROM tp_conditions WHERE recommendation_id=? ORDER BY position').all(rid);
-const waitingCount = text => { const m = text.match(/data-tprm-cv-nav="needs"><span>Needs you<\/span>(?:<span class="cv-nav-n">(\d+)<\/span>)?/); return m ? Number(m[1] || 0) : NaN; };
+const waitingCount = text => { const m = text.match(/data-tprm-cv-nav="needs"><span>To do<\/span>(?:<span class="cv-nav-n">(\d+)<\/span>)?/); return m ? Number(m[1] || 0) : NaN; };
 const quoteless = text => String(text).replace(/&#34;|&quot;/g, '"').replace(/&#39;/g, '\'');
 
 async function portalProof(session, ws, rid, cid) {

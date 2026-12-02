@@ -68,7 +68,7 @@
     <% } else { %>
       <div class="cv-side-h">Supplier assurance</div>
       <%- cvItem('home', 'Overview', cvBase) %>
-      <%- cvItem('needs', 'Needs you', cvBase + '/needs-you', cvCounts.needs) %>
+      <%- cvItem('needs', 'To do', cvBase + '/needs-you', cvCounts.needs) %>
       <%- cvItem('parties', 'Third parties', cvBase + '/third-parties', cvCounts.parties) %>
       <%- cvItem('coming', 'Coming up', cvBase + '/coming-up', cvCounts.comingUp) %>
       <%- cvItem('requests', 'Requests', cvBase + '/requests', cvCounts.requests) %>
@@ -82,4 +82,5 @@
     </div><% } %>
   </nav>
   <main class="cv-main" id="mainContent">
+  <div class="cv-page">
 <% if (typeof cvNotice !== 'undefined' && cvNotice) { %><div class="cv-notice cv-notice--<%= cvNotice.kind %>" role="status" data-tprm-cv-notice><%= cvNotice.text %></div><% } %>

@@ -33,7 +33,7 @@
   <div><h1>Recommendation for <%= party %></h1>
     <p class="cv-sub"><span class="eyebrow" data-tprm-portal-eyebrow><%= p.typeLabel %> · version <%= r.version %></span> · <%= r.status === 'issued' ? 'issued ' + day(r.issued_at) + ' by ' + firmName : '' %><% if (r.status !== 'issued') { %><%- include('partials/tprm_status', { text: 'Replaced by version ' + dash(r.superseded_by_version), attrs: 'data-tprm-portal-superseded' }) %><% } %><% if (r.status === 'issued') { %> · <a href="<%= base %>/recommendations/<%= r.id %>/report.pdf" data-tprm-portal-report>Download the report (PDF)</a><% } %></p>
     <% if (p.canDecide && !p.decision) { %><a class="cv-btn cv-btn-p cv-phone cv-mt" href="#decision">Go to your decision</a><% } %>
-    <p class="cv-sub"><%= tp.STATUS_LABELS[p.thirdParty.status] %> · <%- ap ? include('partials/tprm_status', { text: headText, tone: headTone, attrs: 'data-tprm-approval="' + escapeHtml(ap.state) + '"' + (ap.pending ? ' data-tprm-portal-pending="' + escapeHtml(ap.pending) + '"' : '') }) : '<span data-tprm-approval=""></span>' %></p>
+    <p class="cv-sub"><%= { proposed: 'Not in use yet', in_use: 'In use', exited: 'Ended' }[p.thirdParty.status] || '' %> · <%- ap ? include('partials/tprm_status', { text: headText, tone: headTone, attrs: 'data-tprm-approval="' + escapeHtml(ap.state) + '"' + (ap.pending ? ' data-tprm-portal-pending="' + escapeHtml(ap.pending) + '"' : '') }) : '<span data-tprm-approval=""></span>' %></p>
   </div>
 </div>
 <div class="cv-grid cv-g-side">

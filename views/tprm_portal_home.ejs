@@ -20,8 +20,8 @@
 <div data-tprm-portal-home>
 <div class="cv-head">
   <div><h1>Supplier assurance at <%= clientName %></h1>
-    <p class="cv-sub"><%= ct.total %> third part<%= ct.total === 1 ? 'y' : 'ies' %> · <span data-tprm-cv-in-use="<%= ct.inUse %>"><%= ct.inUse %> in use</span> · <%= ct.proposed %> proposed · as of <%= tpf.day(o.today) %></p></div>
-  <% if (canRequest) { %><a class="cv-btn" href="<%= base %>/requests/new" data-tprm-cv-new-request>Request a new third party</a><% } %>
+    <p class="cv-sub"><%= ct.total %> third part<%= ct.total === 1 ? 'y' : 'ies' %> · <span data-tprm-cv-in-use="<%= ct.inUse %>"><%= ct.inUse %> in use</span> · <%= ct.proposed %> not in use yet · as of <%= tpf.day(o.today) %></p></div>
+  <% if (canRequest) { %><a class="cv-btn cv-btn-p" href="<%= base %>/requests/new" data-tprm-cv-new-request>Request a new third party</a><% } %>
 </div>
 
 <% if (one) { const r = one.recommendation; %>
@@ -36,11 +36,16 @@
     <div class="d"><% o.decisionsNeeded.slice(0, 3).forEach((r, i) => { %><%= i ? ', ' : '' %><a href="<%= base %>/recommendations/<%= r.recommendation.recommendation_id %>" data-tprm-portal-waiting-link="<%= r.id %>"><%= r.name %></a><% }) %><%= o.decisionsNeeded.length > 3 ? ' and ' + (o.decisionsNeeded.length - 3) + ' more' : '' %>.</div></div>
   <a class="cv-btn cv-btn-p" href="<%= base %>/needs-you">See decisions</a>
 </section>
+<% } else if (o.ownConditions.length) { const oc = o.ownConditions[0]; const n = o.ownConditions.length; %>
+<section class="cv-card cv-needs" role="status" data-tprm-cv-evidence-waiting="<%= n %>">
+  <div style="flex:1"><div class="t"><%= n === 1 ? '1 condition needs your evidence' : n + ' conditions need your evidence' %></div>
+    <div class="d"><% if (n === 1) { %><%= oc.third_party_name %>: <%= oc.description %><%= oc.due_date ? ' Due ' + dayOf(oc.due_date) + '.' : '' %><% } else { %>On <%= [...new Set(o.ownConditions.map(c => c.third_party_name))].slice(0, 3).join(', ') %>. No decision is waiting for you.<% } %></div></div>
+  <a class="cv-btn cv-btn-p" href="<%= n === 1 ? base + '/recommendations/' + oc.recommendation_id + '#condition-' + oc.id : base + '/needs-you' %>" data-tprm-cv-evidence-link><%= n === 1 && canRequest ? 'Send evidence' : 'See them' %></a>
+</section>
 <% } else { %>
 <section class="cv-card cv-needs" data-tprm-cv-nothing-waiting>
   <div style="flex:1"><div class="t">Nothing needs you right now</div>
-    <div class="d"><%= o.ownConditions.length ? o.ownConditions.length + ' condition' + (o.ownConditions.length === 1 ? '' : 's') + ' you own still need' + (o.ownConditions.length === 1 ? 's' : '') + ' evidence.' : 'No decision is waiting for you.' %></div></div>
-  <% if (o.ownConditions.length) { %><a class="cv-btn" href="<%= base %>/needs-you">Open Needs you</a><% } %>
+    <div class="d">No decision is waiting for you, and no condition needs your evidence.</div></div>
 </section>
 <% } %>
 
@@ -48,18 +53,19 @@
   <section class="cv-card" data-tprm-cv-criticality>
     <h2>Your third parties</h2><p class="cv-cap">By criticality</p>
     <div class="cv-crit"><%- o.donut %>
-      <table class="cv-t" style="flex:1"><thead><tr><th class="cv-first">Criticality</th><th class="r">Total</th><th class="r">In use</th><th class="r">Proposed</th></tr></thead><tbody>
-        <% ct.rows.forEach(r => { %><tr data-tprm-cv-crit-row="<%= r.key %>"><td class="cv-first"><%- sq(r.key) %><a href="<%= base %>/third-parties?tier=<%= r.key %>"><%= r.label %></a></td><td class="r b"><%= r.total %></td><td class="r"><%= r.inUse %></td><td class="r"><%= r.proposed %></td></tr><% }) %>
-      </tbody></table></div>
+      <div class="cv-scroll cv-crit-t"><table class="cv-t"><thead><tr><th class="cv-first">Criticality</th><th class="r">Total</th><th class="r">Assessed</th><th class="r">Being assessed</th><th class="r">Not assessed</th></tr></thead><tbody>
+        <% ct.rows.forEach(r => { %><tr data-tprm-cv-crit-row="<%= r.key %>"><td class="cv-first" style="white-space:nowrap"><%- sq(r.key) %><a href="<%= base %>/third-parties?tier=<%= r.key %>"><%= r.label %></a></td><td class="r b"><%= r.total %></td><td class="r" data-tprm-cv-assessed="<%= r.assessed %>"><%= r.assessed %></td><td class="r"><%= r.assessing %></td><td class="r"><%= r.notAssessed %></td></tr><% }) %>
+      </tbody></table></div></div>
   </section>
   <section class="cv-card" data-tprm-cv-findings>
-    <h2>Open findings by severity</h2><p class="cv-cap"><%= o.findings.caption %></p>
+    <h2>Open findings by severity</h2><p class="cv-cap"><%= o.findings.caption %><% if (o.findings.total) { %> · click a bar to see them<% } %></p>
     <%- o.findings.svg %>
+    <% if (o.findings.total) { %><p class="cv-s" style="margin:10px 0 0"><a href="<%= base %>/findings" data-tprm-cv-all-findings>See all open findings</a></p><% } %>
   </section>
 </div>
 
 <div class="cv-key">
-  <div><h2>Where your third parties are</h2><p class="cv-cap"><%= ct.inUse %> in use, <%= ct.proposed %> proposed · at most 3 per stage, the rest under "and N more"</p></div>
+  <div><h2>Where your third parties are</h2><p class="cv-cap"><%= ct.inUse %> in use, <%= ct.proposed %> not in use yet · at most 3 per stage, the rest under "and N more"</p></div>
   <div class="cv-legend" style="margin:0"><% ['critical', 'high', 'medium', 'low', 'none'].forEach(k => { %><span><%- sq(k) %><%= C.CRITICALITY_LABELS[k] %></span><% }) %></div>
 </div>
 <section class="cv-card cv-board cv-mb" data-tprm-cv-board>
@@ -70,7 +76,7 @@
       <% if (!col.count) { %><div class="cv-col-e">None yet</div><% } %>
       <% col.items.forEach(it => { %><div class="cv-col-i" data-tprm-cv-board-item="<%= it.id %>">
         <a href="<%= base %>/third-parties/<%= it.id %>"><%= it.name %></a>
-        <div class="cv-s"><% if (col.key === 'not_started' || col.key === 'scoping') { %><%= it.status === 'proposed' ? 'Proposed' : 'In use' %> · <%- sq(it.tier) %><%= it.tier === 'none' ? 'criticality not set' : C.CRITICALITY_LABELS[it.tier] %>
+        <div class="cv-s"><% if (col.key === 'not_started' || col.key === 'scoping') { %><%= it.status === 'proposed' ? 'Not in use yet' : 'In use' %> · <%- sq(it.tier) %><%= it.tier === 'none' ? 'criticality not set' : C.CRITICALITY_LABELS[it.tier] %>
           <% } else if (col.key === 'decision' || col.key === 'decided') { %><%- crit(it.tier) %><% if (it.remains) { %> <span class="cv-arrow">→</span><%- crit(it.remains) %><% } %><%= col.key === 'decision' ? ' · ' + it.days + ' day' + (it.days === 1 ? '' : 's') : '' %>
           <% } else { %><%- crit(it.tier) %><%= it.due ? ' · due ' + short(it.due) : '' %><%= it.note ? ' · ' + it.note : '' %><% } %></div>
         <% if (col.key === 'decided' && it.note) { %><div class="cv-s"><%= it.note %></div><% } %>

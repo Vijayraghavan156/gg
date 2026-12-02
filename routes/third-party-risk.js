@@ -303,6 +303,12 @@ function register(app, deps) {
     res.locals.cvCounts = cu.counts;
     return res.render('tprm_portal_coming', await portalLocals(req, { cu }));
   }
+  async function renderFindings(req, res) {
+    const base = `/workspaces/${req.workspace.id}/client-portal/third-party-risk`;
+    const fp = await clientPortal.findingsPage(db, req.workspace, req.query || {}, { self: `${base}/findings`, base });
+    res.locals.cvCounts = fp.counts;
+    return res.render('tprm_portal_findings', await portalLocals(req, { fp }));
+  }
   async function renderRequests(req, res) {
     const rq = await clientPortal.requestsPage(db, req.workspace, req.query || {});
     res.locals.cvCounts = rq.counts;
@@ -340,6 +346,13 @@ function register(app, deps) {
     try {
       if (!portalReady(req, res)) return notFound(req, res);
       return await renderComingUp(req, res);
+    } catch (err) { return next(err); }
+  });
+
+  app.get(`${PORTAL}/findings`, requireAuth, requireWorkspace, async (req, res, next) => {
+    try {
+      if (!portalReady(req, res)) return notFound(req, res);
+      return await renderFindings(req, res);
     } catch (err) { return next(err); }
   });
 

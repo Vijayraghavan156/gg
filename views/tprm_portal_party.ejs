@@ -24,7 +24,7 @@
   const tierText = t.current_tier ? C.CRITICALITY_LABELS[t.current_tier] + (t.tier_source === 'provisional_from_client_label' ? ' (provisional)' : '') : 'Not set';
   const sections = cp.sections(base, t.id, { latest: latest ? { id: latest.recommendation_id, version: latest.version } : null, findings: p.issues.length, conditions: p.liveConditions.length, questionnaires: x.questionnaires.length, documents: docCount, reviews: p.reviews.length });
   const titles = { issues: 'Findings', conditions: 'Conditions', questionnaires: 'Questionnaires', documents: 'Documents', scoping: 'Scoping', contracts: 'Contracts', reviews: 'History' };
-  const statusWord = t.status === 'proposed' ? 'Proposed, not in use yet' : t.status === 'exited' ? 'Ended' : 'In use';
+  const statusWord = t.status === 'proposed' ? 'Not in use yet' : t.status === 'exited' ? 'Ended' : 'In use';
   const cst = (c) => cp.conditionState(c);
   const cstLabel = { met: 'Met', evidence: 'Evidence sent', changes: 'Changes asked for', open: 'Open' };
   const cstColour = { met: '#2e9d4e', evidence: '#2a78d6', changes: '#eb6834', open: '#b8bec5' };
@@ -239,7 +239,7 @@
             <input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="row_version" value="<%= c.row_version %>">
             <label for="cv-pf-<%= c.id %>">Files (up to <%= tr.limits.filesPerProof %>, 50 MB each)</label><input class="cv-in" id="cv-pf-<%= c.id %>" type="file" name="files" multiple>
             <label for="cv-pn-<%= c.id %>">Note</label><textarea class="cv-in" id="cv-pn-<%= c.id %>" name="note" rows="2" maxlength="<%= tr.limits.note %>"></textarea>
-            <div class="cv-form-actions"><button class="cv-btn" type="submit">Send evidence</button></div>
+            <div class="cv-form-actions"><button class="cv-btn cv-btn-p" type="submit">Send evidence</button></div>
           </form></details>
         <% } else if (c.status === 'proof_submitted') { %><div class="cv-s">With <%= p.firmName %></div><% } %></li><% }) %></ul>
   </section>

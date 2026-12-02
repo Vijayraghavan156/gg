@@ -61,6 +61,22 @@ test('criticality table counts by fixed categories, in use and proposed', () => 
   assert.deepEqual(cp.criticalityTable([]).rows.map(r => r.total), [0, 0, 0, 0, 0]);
 });
 
+test('assessed means a recommendation was issued or an earlier assessment is recorded; an open review is being assessed', () => {
+  const waiting = row(1, { current_tier: 'high', approval: { pending: 'decision_needed' }, recommendation: { recommendation_id: 1, residual_rating: 'medium' } });
+  const decided = row(2, { current_tier: 'high', approval: { decision: { outcome: 'approve' } } });
+  const answering = row(3, { current_tier: 'high', approval: { pending: 'in_progress', openAssessment: { id: 3 } }, assessmentStatus: 'tier_confirmed', questionnaireStatus: 'sent' });
+  const before = row(4, { current_tier: 'medium', last_assessment_date: '2025-06-01' });
+  const never = row(5, { current_tier: 'medium' });
+  const proposed = row(6, { status: 'proposed' });
+  assert.deepEqual([waiting, decided, answering, before, never, proposed].map(cp.assessmentOf),
+    ['assessed', 'assessed', 'assessing', 'assessed', 'not_assessed', 'not_assessed']);
+  const t = cp.criticalityTable([waiting, decided, answering, before, never, proposed]);
+  const high = t.rows.find(r => r.key === 'high');
+  assert.deepEqual([high.assessed, high.assessing, high.notAssessed], [2, 1, 0]);
+  assert.deepEqual([t.assessed, t.assessing, t.notAssessed], [3, 1, 2]);
+  assert.equal(t.assessed + t.assessing + t.notAssessed, t.total, 'every third party is in exactly one column');
+});
+
 test('the donut copes with no data and with one category at 100%', () => {
   const empty = charts.donut([{ label: 'High', count: 0, colour: '#ef6c00' }], { centre: '0' });
   assert.match(empty, /<svg/);

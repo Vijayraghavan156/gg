@@ -1,0 +1,41 @@
+<%
+  const x = fp;
+  const f = x.filters;
+  const base = '/workspaces/' + ws.id + '/client-portal/third-party-risk';
+  const self = base + '/findings';
+  const C = charts;
+  const sq = k => '<i class="cv-sq" style="background:' + C.COLOURS[k || 'none'] + '"></i>';
+  const statusWord = { open: 'Open', closed: 'Closed', all: 'Open and closed' };
+  const day = v => v ? tpf.day(v) : '';
+%>
+<%- include('tprm_client_top', { title: 'Findings', cvNav: 'findings' }) %>
+<div class="cv-head"><div><h1>Findings</h1><p class="cv-sub">What <%= x.firmName %> found in the reviews issued to you, across all your third parties</p></div></div>
+
+<div class="cv-grid cv-g-side cv-mb">
+  <section class="cv-card cv-tcard" data-tprm-cv-findings-list>
+    <form method="GET" action="<%= self %>" class="cv-filters">
+      <h2 style="flex:1;padding-left:6px"><%= statusWord[f.status] %> findings<% if (f.severity) { %> <span class="cv-s" style="font-weight:400">· <%= C.CRITICALITY_LABELS[f.severity] %> <a href="<%= self %><%= x.qs({ severity: '', page: '' }) %>">Show all severities</a></span><% } %></h2>
+      <label class="cv-sr" for="cv-fsev">Severity</label><select class="cv-in" id="cv-fsev" name="severity"><option value="">Any severity</option><% ['critical', 'high', 'medium', 'low'].forEach(k => { %><option value="<%= k %>" <%= f.severity === k ? 'selected' : '' %>><%= C.CRITICALITY_LABELS[k] %></option><% }) %></select>
+      <label class="cv-sr" for="cv-ftp">Third party</label><select class="cv-in" id="cv-ftp" name="tp"><option value="">Any third party</option><% x.parties.forEach(p => { %><option value="<%= p.id %>" <%= f.tp === p.id ? 'selected' : '' %>><%= p.name %></option><% }) %></select>
+      <label class="cv-sr" for="cv-fst">Status</label><select class="cv-in" id="cv-fst" name="status"><% ['open', 'closed', 'all'].forEach(k => { %><option value="<%= k %>" <%= f.status === k ? 'selected' : '' %>><%= statusWord[k] %></option><% }) %></select>
+      <button class="cv-btn" type="submit">Apply</button>
+    </form>
+    <% if (!x.rows.length) { %><p class="cv-muted" style="padding:6px 12px 12px;margin:0">No findings match.</p><% } else { %>
+    <div class="cv-scroll"><table class="cv-t"><thead><tr><th>Severity</th><th>Finding</th><th>Third party</th><th>Raised</th><th>Status</th></tr></thead><tbody>
+      <% x.rows.forEach(r => { %><tr data-tprm-cv-finding-row="<%= r.id %>" data-tprm-portal-row="<%= r.party.id %>">
+        <td style="white-space:nowrap"><%- sq(r.severity) %><%= C.CRITICALITY_LABELS[r.severity] %></td>
+        <td class="cv-wrap"><a href="<%= r.href %>"><%= r.title %></a><% if (r.summary) { %><span class="cv-s cv-block"><%= r.summary %></span><% } %><% if (r.after) { %><span class="cv-s cv-block">Found after the recommendation</span><% } %></td>
+        <td><a href="<%= base %>/third-parties/<%= r.party.id %>"><%= r.party.name %></a><span class="cv-s cv-block"><%- sq(r.party.tier) %><%= C.CRITICALITY_LABELS[r.party.tier || 'none'] %></span></td>
+        <td style="white-space:nowrap"><%= day(r.created_at) %></td>
+        <td><%= r.status === 'open' ? 'Open' : 'Closed' %></td></tr><% }) %>
+    </tbody></table></div><% } %>
+    <div class="cv-pg"><span><% if (x.rows.length) { %>Showing <%= (x.page - 1) * x.pageSize + 1 %> to <%= (x.page - 1) * x.pageSize + x.rows.length %> of <%= x.count %><% } %></span>
+      <% if (x.pages > 1) { %><nav class="cv-pager" aria-label="Pages"><% for (let p = 1; p <= x.pages; p += 1) { %><a href="<%= self %><%= x.qs({ page: p > 1 ? p : '' }) %>" class="<%= p === x.page ? 'is-on' : '' %>"><%= p %></a><% } %></nav><% } %></div>
+  </section>
+  <section class="cv-card" data-tprm-cv-findings-chart>
+    <h2>By severity</h2><p class="cv-cap"><%= x.total %> <%= f.status === 'all' ? '' : statusWord[f.status].toLowerCase() + ' ' %>finding<%= x.total === 1 ? '' : 's' %><% if (f.tp) { %> on <%= (x.parties.find(p => p.id === f.tp) || {}).name %><% } %> · click a bar to filter</p>
+    <%- x.chart %>
+    <p class="cv-s" style="margin:12px 0 0">Open a finding to see it in full and write to <%= x.firmName %> about it.</p>
+  </section>
+</div>
+<%- include('tprm_client_bottom') %>
