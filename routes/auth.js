@@ -212,7 +212,7 @@ function register(app, deps) {
     const user = await authSecurity.getLoginUserByEmail(db, email);
     const hashToCheck = (user && user.password_hash && user.password_hash !== '!noauth')
       ? user.password_hash
-      : '$2b$12$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvalid.';
+      : authSecurity.dummyPasswordHash();
     const ok = bcrypt.compareSync(password, hashToCheck);
 
     if (!user || !user.active || user.password_hash === '!noauth' || !ok) {
