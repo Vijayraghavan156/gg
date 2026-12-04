@@ -172,10 +172,9 @@ async function confirmed(c, name, { status = 'in_use', owner = true } = {}) {
   assert.equal(started.status, 302);
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ws, tp, a)}/scope`, body)).status, 302);
-  assert.equal((await senior.session.post(`${aBase(ws, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   assert.equal((await assessmentRow(a)).status, 'tier_confirmed');
   const ctx = { ws, tp, a, c };
   if (owner) await nameOwner(ctx, c.owner.id);
@@ -199,10 +198,10 @@ async function issued(ctx, outcome, { rid = null, extra = {}, issueExtra = {} } 
     id = Number(rows[rows.length - 1].id);
   }
   const saved = await consultant.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${id}`, {
-    ...draftBody(outcome, extra), intent: 'submit', row_version: String((await recRow(id)).row_version) });
+    ...draftBody(outcome, extra), row_version: String((await recRow(id)).row_version) });
   assert.equal(saved.status, 302);
-  assert.equal((await recRow(id)).status, 'in_review', `submitted (${toast(saved)})`);
-  const res = await senior.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${id}/issue`, { row_version: String((await recRow(id)).row_version), ...issueExtra });
+  assert.equal((await recRow(id)).status, 'draft', `saved (${toast(saved)})`);
+  const res = await consultant.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${id}/issue`, { row_version: String((await recRow(id)).row_version), ...issueExtra });
   assert.equal(res.status, 302);
   assert.equal((await recRow(id)).status, 'issued', `issued (${toast(res)})`);
   return id;
@@ -294,19 +293,19 @@ test('a recommendation is not issued until a client decision owner is named; it 
   const rid = Number((await recsOf(ctx.a))[0].id);
   let page = await allSteps(consultant.session, aBase(ctx.ws, ctx.tp, ctx.a));
   assert.match(page.text, /data-tprm-rec-owner-needed/, 'the consultant is prompted to name one');
-  const submit = await consultant.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}`, { ...draftBody('approve'), intent: 'submit', row_version: String((await recRow(rid)).row_version) });
+  const submit = await consultant.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}`, { ...draftBody('approve'), row_version: String((await recRow(rid)).row_version) });
   assert.equal(submit.status, 302);
-  page = await allSteps(senior.session, aBase(ctx.ws, ctx.tp, ctx.a));
+  page = await allSteps(consultant.session, aBase(ctx.ws, ctx.tp, ctx.a));
   assert.match(page.text, /data-tprm-rec-issue-owner/, 'the issue form asks for the owner');
-  let res = await senior.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/issue`, { row_version: String((await recRow(rid)).row_version) });
+  let res = await consultant.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/issue`, { row_version: String((await recRow(rid)).row_version) });
   assert.equal(res.status, 302);
   assert.match(toast(res), /Name the client decision owner/);
-  assert.equal((await recRow(rid)).status, 'in_review', 'not issued');
-  await assert.rejects(rec.issue(db, await actorFor(senior, ctx.ws), ctx.tp, ctx.a, rid, { row_version: (await recRow(rid)).row_version }),
+  assert.equal((await recRow(rid)).status, 'draft', 'not issued');
+  await assert.rejects(rec.issue(db, await actorFor(consultant, ctx.ws), ctx.tp, ctx.a, rid, { row_version: (await recRow(rid)).row_version }),
     err => err.status === 400 && /client decision owner/.test(err.message), 'the domain refuses too');
-  res = await senior.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/issue`, { row_version: String((await recRow(rid)).row_version), client_decision_owner_id: String(main.contributor.id) });
+  res = await consultant.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/issue`, { row_version: String((await recRow(rid)).row_version), client_decision_owner_id: String(main.contributor.id) });
   assert.match(toast(res), /client owner or ISMS manager/, 'a contributor cannot be named');
-  res = await senior.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/issue`, { row_version: String((await recRow(rid)).row_version), client_decision_owner_id: String(main.owner.id) });
+  res = await consultant.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/issue`, { row_version: String((await recRow(rid)).row_version), client_decision_owner_id: String(main.owner.id) });
   assert.equal((await recRow(rid)).status, 'issued');
   assert.equal(Number((await assessmentRow(ctx.a)).client_decision_owner_id), main.owner.id);
   const issuedEvent = (await chain(ctx.ws, 'assessment', ctx.a)).find(e => e.action === 'recommendation.issued');
@@ -442,13 +441,17 @@ test('completing the assessment revokes an active questionnaire link in the deci
   const rid = Number((await recsOf(ctx.a))[0].id);
   assert.equal((await consultant.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}`, {
     ...draftBody('approve'), intent: 'save', row_version: String((await recRow(rid)).row_version) })).status, 302);
-  await db.transaction(async () => {
-    await db.exec('ALTER TABLE tp_assessments DISABLE TRIGGER tp_assessments_review_questionnaire');
-    await db.prepare(`UPDATE tp_recommendations SET status='in_review', submitted_at=now(), row_version=row_version+1 WHERE id=?`).run(rid);
-    await db.prepare(`UPDATE tp_assessments SET status='recommendation_in_review', row_version=row_version+1 WHERE id=?`).run(ctx.a);
-    await db.exec('ALTER TABLE tp_assessments ENABLE TRIGGER tp_assessments_review_questionnaire');
-  })();
-  const issue = await senior.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/issue`, { row_version: String((await recRow(rid)).row_version) });
+  const questionnaires = require('../lib/tprm/questionnaires');
+  const gate = questionnaires.recommendationGate;
+  questionnaires.recommendationGate = async () => ({ blocked: null, status: null, notReturned: null });
+  await db.exec('ALTER TABLE tp_recommendations DISABLE TRIGGER tp_recommendations_issue_questionnaire');
+  let issue;
+  try {
+    issue = await consultant.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/issue`, { row_version: String((await recRow(rid)).row_version) });
+  } finally {
+    questionnaires.recommendationGate = gate;
+    await db.exec('ALTER TABLE tp_recommendations ENABLE TRIGGER tp_recommendations_issue_questionnaire');
+  }
   assert.equal(issue.status, 302);
   assert.equal((await recRow(rid)).status, 'issued');
   assert.equal((await db.prepare('SELECT status FROM tp_vendor_requests WHERE id=?').get(link.id)).status, 'active');
@@ -573,21 +576,46 @@ test('a diverging approval lasts until its risk acceptance expires', async () =>
   assert.equal((await tpRow(ctx.tp)).status, 'in_use');
 });
 
-test('reassessment: "Exit" exits the third party; "Continue" sets the next due date from the model interval', async () => {
+test('reassessment: "Exit" puts third party into exiting by a date until ended; "Continue" sets the next due date from the model interval', async () => {
   const exit = await confirmed(main, 'Exit Co', { status: 'in_use' });
   assert.equal((await D.currentApproval(db, await wsRow(exit.ws), exit.tp)).state, 'not_yet_assessed');
   const rid = await issued(exit, 'reject');
-  assert.equal((await decide(await sessionFor(main.owner), exit.ws, rid, { outcome: 'reject' })).status, 302);
+  const exitDate = '2098-09-30';
+  assert.equal((await decide(await sessionFor(main.owner), exit.ws, rid, { outcome: 'reject', planned_exit_date: exitDate })).status, 302);
   let t = await tpRow(exit.tp);
-  assert.equal(t.status, 'exited');
+  assert.equal(t.status, 'exiting');
   assert.equal(t.next_due_date, null);
-  assert.equal((await D.currentApproval(db, await wsRow(exit.ws), exit.tp)).state, 'exited');
+  assert.equal((await D.currentApproval(db, await wsRow(exit.ws), exit.tp)).state, 'exiting');
   const exitEvent = (await chain(exit.ws, 'third_party', exit.tp)).find(e => e.action === 'third_party.client_decision');
-  assert.deepEqual([exitEvent.before_state.status, exitEvent.after_state.status], ['in_use', 'exited']);
+  assert.deepEqual([exitEvent.before_state.status, exitEvent.after_state.status], ['in_use', 'exiting']);
   const exitRow = await db.prepare('SELECT exit_date::text AS exit_date, exit_reason FROM tp_third_parties WHERE id = ?').get(exit.tp);
-  assert.equal(exitRow.exit_date, dates.todayFor(await wsRow(exit.ws)));
-  assert.match(exitRow.exit_reason, /Rejected by the client after a reassessment/);
-  assert.match(exitEvent.after_state.exit_reason || '', /Rejected by the client/);
+  assert.equal(exitRow.exit_date, exitDate);
+  assert.match(exitRow.exit_reason, /Exiting following reassessment decision/);
+
+  const reg = require('../lib/tprm/register');
+  const actor = { user: consultant.user, perms: new Set(['tp.view', 'tp.manage']), ws: await wsRow(exit.ws) };
+  const listed = await reg.listThirdParties(db, actor, {});
+  assert.ok(listed.rows.some(r => Number(r.id) === Number(exit.tp)), 'exiting third party stays on default register');
+  const ended = await reg.completeDueExits(db, { now: new Date('2098-10-01T12:00:00Z') });
+  assert.ok(ended >= 1);
+  assert.equal((await tpRow(exit.tp)).status, 'exited');
+  assert.equal((await D.currentApproval(db, await wsRow(exit.ws), exit.tp)).state, 'exited');
+
+  const manual = await confirmed(main, 'Manual Exit Co', { status: 'in_use' });
+  const mrid = await issued(manual, 'approve_with_conditions');
+  assert.equal((await decide(await sessionFor(main.owner), manual.ws, mrid, { outcome: 'reject', rationale: 'Migrating off by Sep', planned_exit_date: '2098-09-30' })).status, 302);
+  assert.equal((await tpRow(manual.tp)).status, 'exiting');
+  const condMod = require('../lib/tprm/conditions');
+  const tracked = await condMod.portalTracking(db, await wsRow(manual.ws), mrid, main.owner);
+  assert.ok(tracked && tracked.conditions.length === 1, 'conditions remain tracked while exiting');
+  const bareEnd = await consultant.session.post(`/tprm/clients/${manual.ws}/third-parties/${manual.tp}/end-exit`, { row_version: (await tpRow(manual.tp)).row_version });
+  assert.equal(bareEnd.status, 200, 'a bare Mark ended asks first');
+  assert.match(bareEnd.text, /data-tprm-confirm-page/);
+  assert.match(bareEnd.text, /Mark Manual Exit Co as ended\?/);
+  assert.equal((await tpRow(manual.tp)).status, 'exiting', 'asking does not end it');
+  const mRes = await consultant.session.post(`/tprm/clients/${manual.ws}/third-parties/${manual.tp}/end-exit`, { row_version: (await tpRow(manual.tp)).row_version, _tp_confirmed: '1' });
+  assert.equal(mRes.status, 302);
+  assert.equal((await tpRow(manual.tp)).status, 'exited');
 
   const cont = await confirmed(main, 'Continue Co', { status: 'in_use' });
   const rid2 = await issued(cont, 'approve');
@@ -739,6 +767,9 @@ test('the decision form is CSRF-protected', async () => {
   const ctx = await confirmed(main, 'Csrf Co', { status: 'proposed' });
   const rid = await issued(ctx, 'approve');
   const ownerSession = await sessionFor(main.owner);
+  const form = (await ownerSession.get(recPage(ctx.ws, rid))).text;
+  assert.match(form, /data-tprm-requested-changes>[\s\S]*?Your review lead will see this beside the conditions\./);
+  assert.doesNotMatch(form, /lead consultant/i);
   assert.equal((await decide(ownerSession, ctx.ws, rid, { outcome: 'approve' }, { csrf: false })).status, 403);
   assert.equal((await decide(ownerSession, ctx.ws, rid, { outcome: 'approve', _csrf: 'f'.repeat(64) })).status, 403);
   assert.equal((await consultant.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/new-version`, { reason: 'x' }, { csrf: false })).status, 403);
@@ -870,12 +901,16 @@ test('issue comments: the client sees and joins the conversation; internal notes
   const posted = await owner.post(`${portal(c.id)}/issues/${iid}/comments`, { body: 'Client question here', third_party_id: String(ctx.tp) });
   assert.equal(posted.status, 302);
   assert.match(toast(posted), /Comment added/);
-  const row = await db.prepare("SELECT author_kind, author_user_id, internal, client_visible FROM tp_issue_messages WHERE workspace_id=? AND issue_id=? AND body='Client question here'").get(ctx.ws, iid);
-  assert.deepEqual([row.author_kind, Number(row.author_user_id), row.internal, row.client_visible], ['client', c.owner.id, false, true]);
+  const row = await db.prepare("SELECT author_kind, author_user_id, internal, client_visible, vendor_visible FROM tp_issue_messages WHERE workspace_id=? AND issue_id=? AND body='Client question here'").get(ctx.ws, iid);
+  assert.deepEqual([row.author_kind, Number(row.author_user_id), row.internal, row.client_visible, row.vendor_visible], ['client', c.owner.id, false, true, false]);
+
+  const sharedClientComment = await owner.post(`${portal(c.id)}/issues/${iid}/comments`, { body: 'Shared client note', share_with_supplier: '1', third_party_id: String(ctx.tp) });
+  assert.equal(sharedClientComment.status, 302);
 
   const vendorView = await issuesLib.vendorList(db, { workspaceId: ctx.ws, assessmentId: ctx.a });
   const vendorBodies = vendorView[0].messages.map(m => m.body);
-  assert.ok(vendorBodies.includes('Client question here'), 'the supplier sees the client comment');
+  assert.ok(!vendorBodies.includes('Client question here'), 'private client comment stays hidden from the supplier by default');
+  assert.ok(vendorBodies.includes('Shared client note'), 'client comment explicitly shared with supplier is visible to the supplier');
   assert.ok(!vendorBodies.includes('SENTINEL-INTERNAL-NOTE'), 'the supplier does not see an internal note');
   const firmView = await issuesLib.forAssessment(db, ctx.ws, ctx.a);
   assert.ok(firmView[0].messages.some(m => m.body === 'SENTINEL-INTERNAL-NOTE' && m.internal), 'the firm sees its internal note');
@@ -935,26 +970,53 @@ test('client details: an owner at the client, business unit and volume, set by t
   assert.equal(Number((await row()).client_owner_user_id), c.owner.id);
 });
 
+test('client view: the Scoping tab names the AI screening question by its number and text, not its code', async () => {
+  const c = await tprmClient('Client View Numbers');
+  const ws = c.id;
+  const tp = await addThirdParty(ws, 'Numbers Party Co', 'in_use');
+  const a = idIn((await consultant.session.post(`/tprm/clients/${ws}/third-parties/${tp}/assessments`, {})).location, /assessments\/(\d+)/);
+  const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
+  for (const [q, x] of Object.entries({ ...LOW, delivery_model: 'vendor_hosted', payments_records: 'no', sites_data: 'no' })) body[`answers[${q}]`] = x;
+  assert.equal((await consultant.session.post(`${aBase(ws, tp, a)}/scope`, body)).status, 302);
+  const qb = `${aBase(ws, tp, a)}/questionnaire`;
+  const prepared = await consultant.session.post(qb, {});
+  assert.equal(prepared.status, 302);
+  const qrow = await db.prepare(`SELECT id, row_version, dynamic_modules FROM tp_questionnaires WHERE assessment_id = ? AND kind = 'primary'`).get(a);
+  assert.ok(qrow, `prepared: ${toast(prepared)} ${prepared.location}`);
+  assert.ok((qrow.dynamic_modules || []).some(m => /AIS-01/.test(m.when || '')), 'AI Services waits on the screening question');
+  await consultant.session.post(`${qb}/links`, { recipient_name: 'Anita Rao', recipient_email: 'anita@numbers.example', row_version: String(qrow.row_version), send_email: '1' });
+  await db.prepare('UPDATE tp_questionnaires SET sent_at = COALESCE(sent_at, now()) WHERE id = ?').run(qrow.id);
+  await nameOwner({ ws, tp, a, c }, c.owner.id);
+  const owner = await sessionFor(c.owner);
+  const tab = (await owner.get(`${portal(ws)}/third-parties/${tp}?tab=scoping`)).text;
+  assert.match(tab, /Added only if needed[\s\S]*?answers Yes to question \d+ \(&#34;[^&]+&#34;\)\./);
+  assert.doesNotMatch(tab, /\b(AIS|ASR)-\d{2}\b/, 'the client sees question numbers, not codes');
+});
+
 test('client view: the Scoping tab shows how the tier was set once the tier is confirmed, as the header does', async () => {
   const c = await tprmClient('Client View Scoping');
   const ws = c.id;
   const tp = await addThirdParty(ws, 'Scoping Party Co', 'in_use');
   const a = idIn((await consultant.session.post(`/tprm/clients/${ws}/third-parties/${tp}/assessments`, {})).location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
-  for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
-  assert.equal((await consultant.session.post(`${aBase(ws, tp, a)}/scope`, body)).status, 302);
+  const scope = async intent => {
+    const body = { services: svc, intent, row_version: String((await assessmentRow(a)).row_version) };
+    for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
+    assert.equal((await consultant.session.post(`${aBase(ws, tp, a)}/scope`, body)).status, 302);
+  };
+  await scope('save');
   const ctx = { ws, tp, a, c };
   await nameOwner(ctx, c.owner.id);
   const owner = await sessionFor(c.owner);
   const scopingTab = () => owner.get(`${portal(ws)}/third-parties/${tp}?tab=scoping`);
 
-  const proposed = await scopingTab();
-  assert.equal(proposed.status, 200);
-  assert.match(proposed.text, /once your consultants confirm it/);
-  assert.doesNotMatch(proposed.text, /data-tprm-cv-scoping=/, 'a proposed tier is not shown');
+  const scoped = await scopingTab();
+  assert.equal(scoped.status, 200);
+  assert.match(scoped.text, /once your consultants confirm it/);
+  assert.doesNotMatch(scoped.text, /data-tprm-cv-scoping=/, 'answers not yet confirmed are not shown');
 
-  assert.equal((await senior.session.post(`${aBase(ws, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
+  await scope('set_tier');
   const confirmedTier = await scopingTab();
   assert.match(confirmedTier.text, new RegExp(`data-tprm-cv-scoping="${a}"`));
   assert.match(confirmedTier.text, /data-tprm-cv-deciding/);
@@ -1028,7 +1090,7 @@ test('client requests: the client asks for a new third party, the firm adds it a
   assert.equal((await db.prepare('SELECT status FROM tp_client_requests WHERE id=?').get(r3.id)).status, 'withdrawn');
 });
 
-test('firm home: tiles and My work, counting only clients the person can reach', async () => {
+test('firm home: client cards and Needs you, counting only clients the person can reach', async () => {
   const c = await tprmClient('Firm Home Reach');
   const owner = await sessionFor(c.owner);
   await owner.get(portal(c.id));
@@ -1043,11 +1105,13 @@ test('firm home: tiles and My work, counting only clients the person can reach',
 
   const home = await consultant.session.get('/tprm');
   assert.equal(home.status, 200);
-  assert.match(home.text, /data-tprm-hub/);
+  assert.match(home.text, /data-tprm-home/);
   assert.match(home.text, /data-tprm-my-work/);
   assert.match(home.text, /data-tprm-work-item="request"[\s\S]*?Hub Request Co/);
-  assert.doesNotMatch(home.text, /SENTINEL-UNREACHABLE-REQUEST/, 'a client the consultant is not on stays out of My work');
-  assert.match(home.text, /data-tprm-pipeline[\s\S]*data-tprm-client-list/, 'the pipeline still comes before the client list');
+  assert.doesNotMatch(home.text, /SENTINEL-UNREACHABLE-REQUEST/, 'a client the consultant is not on stays out of Needs you');
+  assert.doesNotMatch(home.text, new RegExp(`data-tprm-client-row="${hidden}"`), 'nor does it get a card');
+  assert.match(home.text, /data-tprm-client-list[\s\S]*data-tprm-my-work[\s\S]*data-tprm-waiting-others/, 'clients on top, then needs you and waiting on others');
+  assert.doesNotMatch(home.text, /data-tprm-what-changed|since you were last here/, 'the home has no What changed section');
 });
 
 test('register: tiles, extra columns, and starting assessments for several ticked third parties at once', async () => {
@@ -1075,7 +1139,7 @@ test('register: tiles, extra columns, and starting assessments for several ticke
   assert.equal((await db.prepare('SELECT COUNT(*)::int n FROM tp_assessments WHERE workspace_id=?').get(other.id)).n, 0, 'another client\'s third party is never started');
 });
 
-test('firm third-party page: summary cards and the Issues, Conditions, Documents and Contracts tabs', async () => {
+test('firm supplier page: seven tabs, and findings, conditions and files of the review on theirs', async () => {
   const c = await tprmClient('Firm Party Page');
   const ctx = await confirmed(c, 'Firm Page Co');
   const kept = await uploadOne(ctx, 'firm-released.txt', 'released');
@@ -1086,13 +1150,16 @@ test('firm third-party page: summary cards and the Issues, Conditions, Documents
   const base = `/tprm/clients/${c.id}/third-parties/${ctx.tp}`;
   const page = await consultant.session.get(base);
   assert.equal(page.status, 200);
-  assert.match(page.text, /data-tprm-party-cards/);
-  for (const t of ['issues', 'conditions', 'documents', 'contracts']) assert.match(page.text, new RegExp(`data-tprm-tab="${t}"`));
+  assert.match(page.text, /data-tprm-todo/);
+  for (const t of ['overview', 'scoping', 'answers', 'findings', 'documents', 'recommendation', 'history']) assert.match(page.text, new RegExp(`data-tprm-tab="${t}"`));
   const docs = await consultant.session.get(`${base}?tab=documents`);
-  assert.match(docs.text, /firm-released\.txt[\s\S]*?Released|Released[\s\S]*?firm-released\.txt/);
-  assert.match(docs.text, /firm-unreleased\.txt/, 'the firm sees files it has not released');
-  assert.match((await consultant.session.get(`${base}?tab=issues`)).text, /Firm page finding/);
-  assert.match((await consultant.session.get(`${base}?tab=conditions`)).text, /Enforce MFA for all admin accounts/);
+  assert.match(docs.text, /firm-released\.txt<\/a>[\s\S]*?data-label="Client sees it">Yes</);
+  assert.match(docs.text, /firm-unreleased\.txt<\/a>[\s\S]*?data-label="Client sees it">No</, 'the firm sees files it has not released');
+  const findings = (await consultant.session.get(`${base}?tab=findings`)).text;
+  assert.match(findings, /Firm page finding/);
+  assert.doesNotMatch(findings.slice(findings.indexOf('data-tprm-findings-box'), findings.indexOf('data-tprm-conditions-box')), /A\.5\.1/, 'no ISO control reference on the firm page');
+  assert.match(findings, /data-tprm-conditions-row=[\s\S]*?Enforce MFA for all admin accounts/);
+  assert.match((await consultant.session.get(`${base}?tab=conditions`)).text, /Enforce MFA for all admin accounts/, 'the old Conditions tab still opens');
 });
 
 test('finding conversations: the client and the firm talk about a finding that was not shared with the third party', async () => {
@@ -1195,4 +1262,99 @@ test('a client account with third-party risk and no ISO programme opens on Third
   assert.match(home.text, new RegExp(`href="${portal(both.id)}/third-party-risk"`));
   const bothTprm = await bothSession.get(`${portal(both.id)}/third-party-risk`);
   assert.match(bothTprm.text, /data-tprm-cv-nav="portal"/, 'a client with both services keeps the way back to the portal');
+});
+
+test('exiting third party displays Exiting by date on header and register, keeps exact exit date in email, confirms Mark ended, and matches client counts', async () => {
+  const c = await tprmClient('Exiting Display Client');
+  await db.prepare("UPDATE workspaces SET timezone = 'Asia/Kolkata' WHERE id = ?").run(c.id);
+  const ctx = await confirmed(c, 'Exiting Vendor Co', { status: 'in_use' });
+  const tp = ctx.tp;
+  const rid = await issued(ctx, 'reject');
+
+  const owner = await sessionFor(c.owner);
+  await owner.get(`${portal(c.id)}/recommendations/${rid}`);
+  const dec = await owner.post(`${portal(c.id)}/recommendations/${rid}/decision`, {
+    outcome: 'reject',
+    planned_exit_date: '2027-03-31',
+    rationale: 'Planned migration to new provider by March 2027.',
+  });
+  assert.equal(dec.status, 302);
+
+  const firmSup = await consultant.session.get(`/tprm/clients/${c.id}/third-parties/${tp}`);
+  assert.equal(firmSup.status, 200);
+  assert.match(firmSup.text, /Exiting by 31 Mar 2027/);
+  assert.match(firmSup.text, /data-tprm-end-exit[\s\S]*?_tp_confirm_title/);
+
+  const firmReg = await consultant.session.get(`/tprm/clients/${c.id}`);
+  assert.equal(firmReg.status, 200);
+  assert.match(firmReg.text, /Exiting by 31 Mar 2027/);
+  assert.match(firmReg.text, /1 third party: 1 exiting\./, 'exiting is not miscounted as not in use yet');
+  assert.doesNotMatch(firmReg.text, /1 not in use yet/);
+
+  const mail = await db.prepare("SELECT body_text FROM email_outbox WHERE workspace_id=? AND related_type='tprm:consultant_client_decided' ORDER BY id DESC LIMIT 1").get(c.id);
+  assert.ok(mail, 'decision email sent');
+  assert.match(mail.body_text, /Exit by 31 Mar 2027/, 'date-only planned exit date does not shift by one day');
+
+  const portalParty = await owner.get(`${portal(c.id)}/third-parties/${tp}`);
+  assert.equal(portalParty.status, 200);
+  const partyHead = (portalParty.text.match(/data-tprm-cv-party-head[\s\S]*?<p class="cv-sub">([\s\S]*?)<\/p>/) || [])[1] || '';
+  assert.match(partyHead, /Exiting by 31 Mar 2027/);
+  assert.equal((partyHead.match(/Exiting/g) || []).length, 1, 'the client page header says Exiting by the date once');
+  assert.match(portalParty.text, /<dt>Next review<\/dt><dd>None, the supplier is leaving<\/dd>/);
+  assert.doesNotMatch(portalParty.text, /<dd>Exiting/, 'next review is not a status word');
+
+  const portalRec = await owner.get(`${portal(c.id)}/recommendations/${rid}`);
+  const recHeads = [...portalRec.text.matchAll(/<p class="cv-sub">([\s\S]*?)<\/p>/g)].map(m => m[1]);
+  const recStatus = recHeads.find(h => /data-tprm-approval=/.test(h)) || '';
+  assert.equal((recStatus.match(/Exiting/g) || []).length, 1, 'the recommendation header says Exiting by the date once');
+
+  const firmCsv = await consultant.session.get(`/tprm/clients/${c.id}/register.csv`);
+  assert.equal(firmCsv.status, 200);
+  assert.match(firmCsv.text, /\r\nExiting Vendor Co,Exiting by 31 Mar 2027,/, 'the firm register export gives the exit date as the client export does');
+
+  const clientSees = async label => {
+    const party = await owner.get(`${portal(c.id)}/third-parties/${tp}`);
+    assert.equal(party.status, 200);
+    const head = ((party.text.match(/data-tprm-cv-party-head[\s\S]*?<p class="cv-sub">([\s\S]*?)<\/p>/) || [])[1] || '').trim();
+    const reg = await owner.get(`${portal(c.id)}/third-parties`);
+    assert.equal(reg.status, 200);
+    const row = (reg.text.match(new RegExp(`data-tprm-portal-row="${tp}"[\\s\\S]*?<td data-tprm-cv-stage[^>]*>([\\s\\S]*?)</td>`)) || [])[1] || '';
+    const csv = await owner.get(`${portal(c.id)}/register.csv`);
+    assert.equal(csv.status, 200);
+    const line = csv.text.split('\r\n').find(l => l.startsWith('Exiting Vendor Co,')) || '';
+    assert.doesNotMatch(head, /^·/, `${label}: the header does not start with a separator`);
+    return { head, row: row.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), line };
+  };
+  const decided = await clientSees('decided');
+  assert.match(decided.head, /Exiting by 31 Mar 2027/);
+  assert.equal(decided.row, 'Exiting by 31 Mar 2027', 'the register row says the exit once');
+  assert.match(decided.line, /,Exiting by 31 Mar 2027,/);
+  assert.equal((decided.line.match(/Exiting by/g) || []).length, 1, 'the client export says the exit once');
+
+  await db.prepare("UPDATE tp_third_parties SET status = 'in_use' WHERE id = ?").run(tp);
+  const again = await consultant.session.post(`/tprm/clients/${c.id}/third-parties/${tp}/assessments`, {});
+  assert.equal(again.status, 302, `review started (${toast(again)})`);
+  await db.prepare("UPDATE tp_third_parties SET status = 'exiting' WHERE id = ?").run(tp);
+  const reviewing = await clientSees('review open');
+  assert.match(reviewing.head, /^Exiting by 31 Mar 2027 · <span[^>]*data-tprm-cv-approval="exiting"[^>]*>Assessment in progress</, 'the header keeps the exit date while a review is open');
+  assert.match(reviewing.row, /^Exiting by 31 Mar 2027 · (being scoped|supplier answering|[^·]+ reviewing)$/);
+  assert.match(reviewing.line, /,Exiting by 31 Mar 2027 · [^,]+,Assessment in progress,/);
+
+  const a2 = idIn(again.location, /assessments\/(\d+)/);
+  const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(c.id, tp)).map(r => String(r.id));
+  const scopeBody = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a2)).row_version) };
+  for (const [q, x] of Object.entries(LOW)) scopeBody[`answers[${q}]`] = x;
+  assert.equal((await consultant.session.post(`${aBase(c.id, tp, a2)}/scope`, scopeBody)).status, 302);
+  await nameOwner({ ws: c.id, tp, a: a2, c }, c.owner.id);
+  await issued({ ws: c.id, tp, a: a2, c }, 'approve');
+  const deciding = await clientSees('decision needed');
+  assert.match(deciding.head, /^Exiting by 31 Mar 2027 · /);
+  assert.match(deciding.row, /^Exiting by 31 Mar 2027 · your decision/);
+  assert.match(deciding.line, /,Exiting by 31 Mar 2027 · Your decision,/);
+
+  await db.prepare('UPDATE tp_third_parties SET exit_date = NULL WHERE id = ?').run(tp);
+  const undated = await clientSees('no exit date');
+  assert.match(undated.head, /^Exiting · /);
+  assert.match(undated.row, /^Exiting · your decision/);
+  assert.match(undated.line, /,Exiting · Your decision,/);
 });

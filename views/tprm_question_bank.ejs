@@ -82,14 +82,14 @@
 </form>
 <div class="fx-table" data-tprm-bank-table>
   <table>
-    <thead><tr><th>Number</th><th>Question</th><th>Section</th><th>Lowest tier</th><th>Evidence</th><% if (D) { %><th>In the draft</th><% } %><th></th></tr></thead>
+    <thead><tr><th>Number</th><th>Question</th><th>Section</th><th>Lowest criticality</th><th>Evidence</th><% if (D) { %><th>In the draft</th><% } %><th></th></tr></thead>
     <tbody>
     <% view.rows.forEach(r => { const q = r.q; %>
       <tr data-tprm-bank-row="<%= q.id %>">
         <td class="fx-nowrap"><b><%= q.id %></b></td>
         <td><%= q.theme %><span class="fx-sub"><%= String(q.question || '').length > 160 ? String(q.question).slice(0, 157) + '...' : q.question %></span></td>
         <td><%= r.group %><span class="fx-sub"><%= q.set === 'Base' ? 'Base' : q.set === 'Module' ? 'Module' : 'Rulebook' %></span></td>
-        <td><%= q.min_tier %></td>
+        <td><%= q.min_tier === 'All tiers' ? 'Any criticality' : q.min_tier %></td>
         <td><%= q.evidence_mandatory ? 'Required' : (q.evidence ? 'Asked for' : 'None') %></td>
         <% if (D) { %><td><%= r.added ? 'Added' : r.changed ? 'Changed' : '' %></td><% } %>
         <td><a href="/tprm/settings/question-bank/questions/<%= encodeURIComponent(q.id) %>"><%= canEdit && D ? 'Edit' : 'View' %></a></td>

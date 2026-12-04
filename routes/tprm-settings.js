@@ -9,7 +9,7 @@ const { TprmError } = require('../lib/tprm/errors');
 const BASE = '/tprm/settings/criticality';
 
 function register(app, deps) {
-  const { db, requireAuth, logAction, xlsxUpload } = deps;
+  const { db, requireAuth, logAction, xlsxUpload, upload, resolveUploadPath } = deps;
 
   const forbidden = (req, res) => res.status(403).render('error', {
     user: req.user,
@@ -203,10 +203,14 @@ function register(app, deps) {
       guidance: x.guidance || '', benchmark: x.benchmark || '', guide: saved.get(x.id) || null }));
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     const shown = all.filter(x => (!domain || x.domain === domain) && words.every(w => `${x.id} ${x.theme} ${x.question}`.toLowerCase().includes(w)));
+    const showAll = String(req.query.all || '') === '1';
+    const keep = new URLSearchParams(Object.entries({ q, domain }).filter(([, v]) => v));
+    keep.set('all', '1');
     return res.status(status).render('tprm_marking_guides', {
       user: req.user, active: 'tprm-portfolio', q, domain, domains: [...new Set(all.map(x => x.domain).filter(Boolean))],
-      shown: shown.slice(0, 40), more: Math.max(0, shown.length - 40), total: all.length, written: saved.size,
-      canEdit: access.firmCan(req.user, guides.PERMISSION), errors, values, bankVersion: latest ? latest.version : null,
+      shown: shown.slice(0, 40), more: Math.max(0, shown.length - 40),
+      canEdit: access.firmCan(req.user, guides.PERMISSION), errors, values, showAll,
+      overview: guides.overview(bank.questions, saved, { all: showAll }), base: GUIDE_BASE, allHref: `${GUIDE_BASE}?${keep}#start`,
       firmQuestionnaires: (await require('../lib/tprm/q-templates').list(db, firmId(req))).map(t => ({ id: t.id, name: t.name, questions: t.draftQuestions, withRules: t.withRules || 0 })),
     });
   }
@@ -242,109 +246,85 @@ function register(app, deps) {
   });
 
   const emailTemplates = require('../lib/tprm/email-templates');
-  app.get('/tprm/settings', requireAuth, async (req, res) => {
-    if (!access.isFirmUser(req.user) || !access.firmCan(req.user, 'tp.view') || !req.user.firm_id) {
-      return res.status(403).render('error', { user: req.user, message: 'Settings are for consulting-team accounts.' });
-    }
-    const manage = access.firmCan(req.user, 'tp.settings');
-    const groups = [
-      { title: 'How reviews are done', items: [
-        { href: '/tprm/settings/criticality', label: 'Criticality model', about: 'The questions that set a third party\'s tier, and what each tier needs.', hook: 'data-tprm-criticality-link', show: true },
-        { href: '/tprm/settings/questionnaires', label: 'Questionnaires', about: 'Your own questionnaires, built section by section, and the automatic one by tier.', hook: 'data-tprm-questionnaires-link', show: true },
-        { href: '/tprm/settings/question-bank', label: 'Question bank', about: 'The questions third parties are asked, and when follow-up questions appear.', hook: 'data-tprm-question-bank-link', show: manage },
-        { href: '/tprm/settings/rulebooks', label: 'Rulebooks', about: 'Extra questions for regulated clients.', hook: 'data-tprm-rulebooks-link', show: manage },
-        { href: '/tprm/settings/marking-guides', label: 'Marking rules', about: 'An overview of which questions have rules for reviewers and Brevis.', hook: 'data-tprm-marking-guides-link', show: manage },
-        { href: '/tprm/settings/ai-review', label: 'Brevis', about: 'Brevis, the AI reviewer: whether it runs on its own when a supplier submits.', hook: 'data-tprm-ai-settings-link', show: manage },
-        { href: '/tprm/settings/two-person', label: 'Two-person rules', about: 'Whether someone may confirm a tier or issue a recommendation they wrote.', hook: 'data-tprm-two-person-link', show: manage },
-      ] },
-      { title: 'What clients and third parties see', items: [
-        { href: '/tprm/settings/emails', label: 'Emails', about: 'The wording of the emails you send.', hook: 'data-tprm-emails-link', show: manage },
-        { href: '/tprm/settings/letterhead', label: 'Letterhead', about: 'Your firm\'s name and logo on reports and emails.', hook: 'data-tprm-letterhead-link', show: manage },
-      ] },
-      { title: 'Your team', items: [
-        { href: '/tprm/settings/access', label: 'Who sees what', about: 'Whether consultants see only the third parties they work on.', hook: 'data-tprm-access-link', show: manage },
-      ] },
-      { title: 'Across clients', items: [
-        { href: '/tprm/concentration', label: 'Concentration across clients', about: 'Third parties that many of your clients rely on.', hook: 'data-tprm-firm-concentration-link', show: access.isManager(req.user) },
-      ] },
-    ];
-    return res.render('tprm_settings_index', { user: req.user, active: 'tprm-portfolio', groups, canChange: manage });
+  const settingsIndex = require('../lib/tprm/settings-index');
+  app.get('/tprm/settings', requireAuth, async (req, res, next) => {
+    try {
+      if (!access.isFirmUser(req.user) || !access.firmCan(req.user, 'tp.view') || !req.user.firm_id) {
+        return res.status(403).render('error', { user: req.user, message: 'Settings are for consulting-team accounts.' });
+      }
+      const manage = access.firmCan(req.user, 'tp.settings');
+      const facts = await settingsIndex.facts(db, firmId(req));
+      const marking = guides.overview(facts.bankQuestions, await guides.forFirm(db, firmId(req)));
+      const row = (href, label, about, hook, open) => ({ href, label, about, hook, open, note: !open ? 'Managers only' : manage ? '' : 'You can read' });
+      const groups = [
+        { title: 'How reviews are done', items: [
+          row('/tprm/settings/criticality', 'Criticality model', facts.criticality, 'data-tprm-criticality-link', true),
+          row('/tprm/settings/questionnaires', 'Questionnaires', 'The automatic questionnaire by criticality and service, and your own', 'data-tprm-questionnaires-link', true),
+          row('/tprm/settings/question-bank', 'Question bank', facts.questionBank, 'data-tprm-question-bank-link', true),
+          row(GUIDE_BASE, 'Marking rules', `What a good answer looks like, per question. ${marking.written} of ${marking.total} written so far`, 'data-tprm-marking-guides-link', true),
+          row('/tprm/settings/rulebooks', 'Rulebooks', 'Regulations a client can tick (RBI, SEBI and others) that add questions', 'data-tprm-rulebooks-link', manage),
+        ] },
+        { title: 'Who does what', items: [
+          row('/tprm/settings/access', 'Who sees what', 'Whether consultants see every third party of their clients, or only their own', 'data-tprm-access-link', manage),
+          row('/tprm/settings/confirm-and-issue', 'Who confirms and issues', 'Whether only the lead or a manager confirms a criticality and issues the recommendation', 'data-tprm-deciders-link', manage),
+          row('/tprm/settings/ai-review', 'Brevis', 'The AI review of answers: whether it runs on its own when a supplier submits', 'data-tprm-ai-settings-link', manage),
+        ] },
+        { title: 'What clients and suppliers see', items: [
+          row('/tprm/settings/emails', 'Emails', facts.emails, 'data-tprm-emails-link', true),
+          row('/tprm/settings/letterhead', 'Letterhead', 'The firm name, logo and colour on reports, emails and portals', 'data-tprm-letterhead-link', manage),
+        ] },
+        { title: 'Across clients', items: [
+          row('/tprm/concentration', 'Concentration across clients', 'Third parties that many of your clients rely on', 'data-tprm-firm-concentration-link', access.isManager(req.user)),
+        ] },
+      ];
+      return res.render('tprm_settings_index', { user: req.user, active: 'tprm-portfolio', groups, canChange: manage });
+    } catch (err) { return next(err); }
+  });
+
+  const signatures = require('../lib/tprm/signatures');
+  const PROFILE = '/tprm/profile';
+  const profileGate = (req, res) => {
+    if (access.isFirmUser(req.user) && req.user.firm_id) return true;
+    res.status(403).render('error', { user: req.user, message: 'Your profile here is for consulting-team accounts.' });
+    return false;
+  };
+
+  app.get('/profile', requireAuth, (req, res) => res.redirect(PROFILE));
+
+  app.get(PROFILE, requireAuth, async (req, res, next) => {
+    try {
+      if (!profileGate(req, res)) return undefined;
+      return res.render('tprm_profile', { user: req.user, active: 'tprm-portfolio', ...(await signatures.pageModel(db, req.user)), errors: [] });
+    } catch (err) { return next(err); }
+  });
+
+  app.post(PROFILE, requireAuth, async (req, res, next) => {
+    try {
+      if (!profileGate(req, res)) return undefined;
+      try {
+        const r = await signatures.save(db, req.user, req.body || {});
+        if (r.changed) await logAction(req.user.id, null, r.cleared ? 'tprm_signature_cleared' : 'tprm_signature_saved', 'user', req.user.id, {}, auditCtx(req));
+        return res.redirect(withToast(PROFILE, !r.changed ? 'No changes to save' : r.cleared ? 'Signature removed' : 'Signature saved'));
+      } catch (err) {
+        if (!(err instanceof TprmError) || err.status !== 400) throw err;
+        return res.status(400).render('tprm_profile', { user: req.user, active: 'tprm-portfolio', ...(await signatures.pageModel(db, req.user, err.values || null)), errors: err.errors || [err.message] });
+      }
+    } catch (err) { return next(err); }
   });
 
   const EMAIL_BASE = '/tprm/settings/emails';
-  const emailLabels = () => ({ vendor_invitation: 'the questionnaire invitation to the third party', ...require('../lib/tprm/messages').KIND_LABELS });
-  async function firmDisplayName(req) {
-    const lh = await require('../lib/tprm/letterhead').getLetterhead(db, firmId(req)).catch(() => null);
-    return lh ? lh.displayName : '';
-  }
-
-  app.get(EMAIL_BASE, requireAuth, async (req, res, next) => {
-    try {
-      if (!access.isFirmUser(req.user) || !access.firmCan(req.user, 'tp.view') || !req.user.firm_id) {
-        return res.status(403).render('error', { user: req.user, message: 'Emails are for consulting-team accounts.' });
-      }
-      const saved = await emailTemplates.forFirm(db, firmId(req));
-      const labels = emailLabels();
-      const firmName = await firmDisplayName(req);
-      const open = String(req.query.kind || '');
-      const list = [];
-      for (const k of emailTemplates.kinds()) {
-        const std = await emailTemplates.preview(k, null, firmName);
-        list.push({ kind: k, label: labels[k] || k.replace(/_/g, ' '), audience: emailTemplates.audienceOf(k), subject: std.subject, saved: saved.get(k) || null, editable: emailTemplates.editable(k) });
-      }
-      return res.render('tprm_email_templates', { user: req.user, active: 'tprm-portfolio', list, open, canEdit: access.firmCan(req.user, emailTemplates.PERMISSION), limits: emailTemplates.LIMITS });
-    } catch (err) { return next(err); }
-  });
-
-  app.get(`${EMAIL_BASE}/:kind/preview`, requireAuth, async (req, res, next) => {
-    try {
-      if (!access.isFirmUser(req.user) || !access.firmCan(req.user, 'tp.view') || !req.user.firm_id) return res.status(403).end();
-      const kind = String(req.params.kind);
-      if (!emailTemplates.kinds().includes(kind)) return res.status(404).end();
-      let override = await emailTemplates.overrideFor(db, firmId(req), kind);
-      if (req.query.v) {
-        const v = await emailTemplates.version(db, firmId(req), kind, req.query.v);
-        if (!v) return res.status(404).end();
-        override = v.is_standard ? null : v;
-      }
-      return sendPreview(res, await emailTemplates.preview(kind, override, await firmDisplayName(req)), req.query.as === 'text');
-    } catch (err) { return next(err); }
-  });
-
-  function sendPreview(res, m, asText) {
-    res.set('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:");
-    res.set('X-Content-Type-Options', 'nosniff');
-    res.set('Cache-Control', 'no-store');
-    if (asText) return res.type('text/html; charset=utf-8').render('tprm_email_preview_frame', { subject: m.subject, text: m.text || require('../lib/email').htmlToText(m.html) });
-    return res.type('text/html; charset=utf-8').end(Buffer.from(m.html, 'utf8'));
-  }
-
-  const editUrl = kind => `${EMAIL_BASE}/${encodeURIComponent(kind)}/edit`;
-  const markup = require('../lib/tprm/email-markup');
-
-  async function renderEditor(req, res, kind, { draft = null, errors = [], notice = '', status = 200 } = {}) {
-    const saved = (await emailTemplates.forFirm(db, firmId(req))).get(kind) || null;
-    const firmName = await firmDisplayName(req);
-    const std = await emailTemplates.preview(kind, null, firmName);
-    const source = draft || emailTemplates.editorSource(saved);
-    const fields = (await emailTemplates.fieldsFor(kind)).map(f => ({ key: f, label: markup.FIELD_LABELS[f] }));
-    const label = emailLabels()[kind] || kind.replace(/_/g, ' ');
-    return res.status(status).render('tprm_email_editor', {
-      user: req.user, active: 'tprm-portfolio', kind, label, audience: emailTemplates.audienceOf(kind), saved, source, std, fields, errors, notice,
-      editorHtml: { opening: markup.editorHtml(source.opening), closing: markup.editorHtml(source.closing) },
-      versions: await emailTemplates.versions(db, firmId(req), kind), limits: emailTemplates.LIMITS, canEdit: emailTemplates.canEdit(req.user),
-      draftPosted: !!draft, toEmail: req.user.email || '',
-    });
-  }
-
-  const editorGate = (req, res) => {
+  const emailPage = require('../lib/tprm/email-page');
+  const emailGate = (req, res) => {
     if (!access.isFirmUser(req.user) || !access.firmCan(req.user, 'tp.view') || !req.user.firm_id) {
       res.status(403).render('error', { user: req.user, message: 'Emails are for consulting-team accounts.' });
-      return null;
+      return false;
     }
+    return true;
+  };
+  const emailKind = (req, res) => {
     const kind = String(req.params.kind);
     if (!emailTemplates.editable(kind)) {
-      res.status(404).render('error', { user: req.user, message: 'This email does not exist, or it keeps the simple wording form.' });
+      res.status(404).render('error', { user: req.user, message: 'This email does not exist.' });
       return null;
     }
     return kind;
@@ -354,13 +334,357 @@ function register(app, deps) {
     res.status(403).render('error', { user: req.user, message: 'Only a manager can change the emails.' });
     return false;
   };
-  const draftOf = body => ({ subject: String(body.subject || ''), headline: String(body.headline || ''), opening: String(body.opening || ''), closing: String(body.closing || '') });
+  const editUrl = (kind, extra = '') => `${EMAIL_BASE}/${encodeURIComponent(kind)}/edit${extra}`;
+  const exampleOf = req => (!emailTemplates.canEdit(req.user) ? null : /^\d{1,12}$/.test(String((req.body && req.body.example) || req.query.example || '')) ? Number((req.body && req.body.example) || req.query.example) : null);
 
-  app.get(`${EMAIL_BASE}/:kind/edit`, requireAuth, async (req, res, next) => {
+  const ownPage = require('../lib/tprm/own-email-page');
+  const ownEmails = require('../lib/tprm/own-emails');
+  const ownKindOf = req => (/^\d{1,12}$/.test(String(req.params.id)) ? ownEmails.kindOf(req.params.id) : null);
+  const ownUrl = (kind, extra = '') => (kind ? `${EMAIL_BASE}/own/${ownEmails.idOf(kind)}/edit${extra}` : `${EMAIL_BASE}/new/edit${extra}`);
+  const roleOf = req => String((req.body && req.body.preview_to) || req.query.preview_to || '');
+
+  async function renderOwn(req, res, kind, { draft = null, errors = [], notice = '', status = 200 } = {}) {
     try {
-      const kind = editorGate(req, res);
-      if (!kind) return undefined;
-      return await renderEditor(req, res, kind);
+      const model = await ownPage.pageModel(db, req.user, kind, { draft, exampleId: exampleOf(req), role: roleOf(req), who: String(req.query.who || (req.body && req.body.who) || '') === '1' });
+      return res.status(status).render('tprm_email_rule', { user: req.user, active: 'tprm-portfolio', ...model, errors, notice, draftPosted: !!draft, toEmail: req.user.email || '' });
+    } catch (err) {
+      if (err instanceof TprmError && err.status === 404) return res.status(404).render('error', { user: req.user, message: err.message });
+      throw err;
+    }
+  }
+
+  async function postOwn(req, res, kind) {
+    const body = req.body || {};
+    const ex = exampleOf(req);
+    if (body.intent === 'test' || body.intent === 'who') {
+      const draft = await ownPage.draftFromForm(db, req.user, kind, body);
+      const d = { cfg: draft.cfg, wording: draft.wording };
+      if (draft.errors.length) return await renderOwn(req, res, kind, { draft: d, errors: draft.errors, status: 400 });
+      if (body.intent === 'who') { req.query.who = '1'; return await renderOwn(req, res, kind, { draft: d }); }
+      try {
+        const r = await ownPage.sendTest(db, req.user, draft.item, ex, roleOf(req));
+        await logAction(req.user.id, null, 'tprm_email_template_test_sent', 'tp_email_template', null, { kind: kind || 'new' }, auditCtx(req));
+        return await renderOwn(req, res, kind, { draft: d, notice: `Test email sent to ${r.to}, with the example's details. Your changes are not saved yet.` });
+      } catch (err) {
+        if (err instanceof TprmError && err.status === 400) return await renderOwn(req, res, kind, { draft: d, errors: [err.message], status: 400 });
+        throw err;
+      }
+    }
+    try {
+      const r = await ownEmails.save(db, req.user, kind, body);
+      await logAction(req.user.id, null, r.created ? 'tprm_own_email_created' : 'tprm_email_template_saved', 'tp_email_template', r.id, { kind: r.kind, intent: String(body.intent || 'save') }, auditCtx(req));
+      const toast = r.created ? (r.cfg.enabled ? 'Email created and turned on' : 'Email created. It is off until you turn it on.')
+        : body.intent === 'off' ? 'Turned off. Nothing more of this email is sent.' : body.intent === 'on' ? 'Turned on' : 'Email saved';
+      return res.redirect(withToast(ownUrl(r.kind, ex ? `?example=${ex}` : ''), toast));
+    } catch (err) {
+      if (err instanceof TprmError && err.status === 400) return await renderOwn(req, res, kind, { draft: err.draft || null, errors: err.errors || [err.message], status: 400 });
+      if (err instanceof TprmError && err.status === 409) return res.redirect(withToast(ownUrl(kind), err.message, 'error'));
+      if (err instanceof TprmError && err.status === 404) return res.status(404).render('error', { user: req.user, message: err.message });
+      throw err;
+    }
+  }
+
+  async function ownPreview(req, res, kind, draftBody) {
+    if (!access.isFirmUser(req.user) || !access.firmCan(req.user, 'tp.view') || !req.user.firm_id) return res.status(403).end();
+    const as = asOf((draftBody && draftBody.as) || req.query.as);
+    if (!draftBody && kind && req.query.v) {
+      const m = await ownPage.versionPreview(db, firmId(req), kind, req.query.v, exampleOf(req), req.user.id);
+      if (!m) return res.status(404).end();
+      return sendPreview(res, m, as);
+    }
+    let item;
+    if (draftBody) {
+      const draft = await ownPage.draftFromForm(db, req.user, kind, draftBody);
+      if (draft.errors.length) {
+        res.set('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'");
+        res.set('X-Content-Type-Options', 'nosniff');
+        return res.status(200).type('text/html; charset=utf-8').render('tprm_email_preview_frame', { errors: draft.errors });
+      }
+      item = draft.item;
+    } else {
+      item = kind ? await ownEmails.load(db, firmId(req), kind) : ownPage.blankItem();
+      if (!item || item.archived) return res.status(404).end();
+    }
+    return sendPreview(res, await ownPage.preview(db, firmId(req), item, { exampleId: exampleOf(req), as, role: roleOf(req), viewerId: req.user.id }), as);
+  }
+
+  const ownRoute = fn => async (req, res, next) => {
+    try {
+      if (!emailGate(req, res)) return undefined;
+      const kind = ownKindOf(req);
+      if (!kind) return res.status(404).render('error', { user: req.user, message: 'This email does not exist.' });
+      return await fn(req, res, kind);
+    } catch (err) { return next(err); }
+  };
+
+  app.get(`${EMAIL_BASE}/new/edit`, requireAuth, async (req, res, next) => {
+    try {
+      if (!emailGate(req, res) || !managerOnly(req, res)) return undefined;
+      return await renderOwn(req, res, null);
+    } catch (err) { return next(err); }
+  });
+  app.post(`${EMAIL_BASE}/new/edit`, requireAuth, async (req, res, next) => {
+    try {
+      if (!emailGate(req, res) || !managerOnly(req, res)) return undefined;
+      return await postOwn(req, res, null);
+    } catch (err) { return next(err); }
+  });
+  app.get(`${EMAIL_BASE}/new/preview`, requireAuth, async (req, res, next) => {
+    try { return await ownPreview(req, res, null, null); } catch (err) { return next(err); }
+  });
+  app.post(`${EMAIL_BASE}/new/preview`, requireAuth, async (req, res, next) => {
+    try { return await ownPreview(req, res, null, req.body || {}); } catch (err) { return next(err); }
+  });
+  app.get(`${EMAIL_BASE}/own/:id/edit`, requireAuth, ownRoute((req, res, kind) => renderOwn(req, res, kind)));
+  app.post(`${EMAIL_BASE}/own/:id/edit`, requireAuth, ownRoute((req, res, kind) => (managerOnly(req, res) ? postOwn(req, res, kind) : undefined)));
+  app.get(`${EMAIL_BASE}/own/:id/preview`, requireAuth, async (req, res, next) => {
+    try { const kind = ownKindOf(req); if (!kind) return res.status(404).end(); return await ownPreview(req, res, kind, null); } catch (err) { return next(err); }
+  });
+  app.post(`${EMAIL_BASE}/own/:id/preview`, requireAuth, async (req, res, next) => {
+    try { const kind = ownKindOf(req); if (!kind) return res.status(404).end(); return await ownPreview(req, res, kind, req.body || {}); } catch (err) { return next(err); }
+  });
+  app.get(`${EMAIL_BASE}/own/:id/delete`, requireAuth, ownRoute(async (req, res, kind) => {
+    if (!managerOnly(req, res)) return undefined;
+    const item = await ownEmails.load(db, firmId(req), kind);
+    if (!item || item.archived) return res.status(404).render('error', { user: req.user, message: 'This email does not exist.' });
+    return res.render('tprm_email_own_delete', { user: req.user, active: 'tprm-portfolio', id: item.id, name: item.cfg.name, when: ownEmails.whenText(item.cfg),
+      who: ownEmails.whoText(item.cfg), on: item.cfg.enabled, rowVersion: item.row ? item.row.row_version : 0 });
+  }));
+  app.post(`${EMAIL_BASE}/own/:id/delete`, requireAuth, ownRoute(async (req, res, kind) => {
+    if (!managerOnly(req, res)) return undefined;
+    try {
+      const r = await ownEmails.archive(db, req.user, kind, (req.body || {}).row_version);
+      await logAction(req.user.id, null, 'tprm_own_email_deleted', 'tp_email_template', ownEmails.idOf(kind), { kind }, auditCtx(req));
+      return res.redirect(withToast(EMAIL_BASE, `Deleted "${r.name}". It is no longer sent.`));
+    } catch (err) {
+      if (err instanceof TprmError && err.status === 404) return res.status(404).render('error', { user: req.user, message: err.message });
+      if (err instanceof TprmError && err.status === 409) return res.redirect(withToast(ownUrl(kind), err.message, 'error'));
+      throw err;
+    }
+  }));
+  app.post(`${EMAIL_BASE}/own/:id/versions/:vid/restore`, requireAuth, ownRoute(async (req, res, kind) => {
+    if (!managerOnly(req, res)) return undefined;
+    try {
+      await ownEmails.restore(db, req.user, kind, req.params.vid, (req.body || {}).row_version);
+      await logAction(req.user.id, null, 'tprm_email_template_restored', 'tp_email_template', ownEmails.idOf(kind), { kind, version: Number(req.params.vid) }, auditCtx(req));
+      return res.redirect(withToast(ownUrl(kind), 'Earlier version put back'));
+    } catch (err) {
+      if (err instanceof TprmError && [400, 404, 409].includes(err.status)) return res.redirect(withToast(ownUrl(kind), err.message, 'error'));
+      throw err;
+    }
+  }));
+
+  const emailClients = require('../lib/tprm/email-clients');
+  const clientId = req => (/^\d{1,12}$/.test(String(req.params.wsId)) ? Number(req.params.wsId) : null);
+  const mainUrl = kind => (ownEmails.isOwn(kind) ? ownUrl(kind) : editUrl(kind));
+  const clientUrl = (kind, ws, extra = '') => `${mainUrl(kind).replace(/\/edit$/, '')}/clients/${ws}/edit${extra}`;
+
+  async function renderClient(req, res, kind, { draft = null, errors = [], notice = '', status = 200 } = {}) {
+    try {
+      const model = await emailClients.pageModel(db, req.user, kind, clientId(req), { draft, exampleId: exampleOf(req), role: roleOf(req) });
+      return res.status(status).render('tprm_email_rule', { user: req.user, active: 'tprm-portfolio', ...model, errors, notice, draftPosted: !!draft, toEmail: req.user.email || '' });
+    } catch (err) {
+      if (err instanceof TprmError && err.status === 404) return res.status(404).render('error', { user: req.user, message: err.message });
+      throw err;
+    }
+  }
+
+  async function postClient(req, res, kind) {
+    const body = req.body || {};
+    const ws = clientId(req);
+    if (body.intent === 'test') {
+      const p = await emailClients.previewItem(db, req.user, kind, ws, body);
+      if (!p) return res.status(404).render('error', { user: req.user, message: 'This client does not exist.' });
+      const d = { wording: p.item.cfg.wording };
+      if (p.errors.length) return await renderClient(req, res, kind, { draft: d, errors: p.errors, status: 400 });
+      try {
+        const r = p.item.own ? await ownPage.sendTest(db, req.user, p.item, exampleOf(req), roleOf(req)) : await emailPage.sendTest(db, req.user, kind, p.item, exampleOf(req));
+        await logAction(req.user.id, null, 'tprm_email_template_test_sent', 'tp_email_template', null, { kind, client: ws }, auditCtx(req));
+        return await renderClient(req, res, kind, { draft: d, notice: `Test email sent to ${r.to}, with the example's details. Your changes are not saved yet.` });
+      } catch (err) {
+        if (err instanceof TprmError && err.status === 400) return await renderClient(req, res, kind, { draft: d, errors: [err.message], status: 400 });
+        throw err;
+      }
+    }
+    if (body.intent === 'remove') return await removeClient(req, res, kind);
+    try {
+      const r = await emailClients.save(db, req.user, kind, ws, body);
+      await logAction(req.user.id, null, 'tprm_email_client_version_saved', 'tp_email_template', null, { kind, client: ws, removed: !!r.removed }, auditCtx(req));
+      if (r.same || r.removed) return res.redirect(withToast(mainUrl(kind), r.removed ? `The version for ${r.client.name} matched your firm's wording, so it was removed` : `Nothing saved: the wording for ${r.client.name} is the same as your firm's`));
+      return res.redirect(withToast(clientUrl(kind, ws), `Version for ${r.client.name} saved`));
+    } catch (err) {
+      if (err instanceof TprmError && err.status === 400) return await renderClient(req, res, kind, { draft: err.draft || null, errors: err.errors || [err.message], status: 400 });
+      if (err instanceof TprmError && err.status === 409) return res.redirect(withToast(clientUrl(kind, ws), err.message, 'error'));
+      if (err instanceof TprmError && err.status === 404) return res.status(404).render('error', { user: req.user, message: err.message });
+      throw err;
+    }
+  }
+
+  async function removeClient(req, res, kind) {
+    try {
+      const r = await emailClients.remove(db, req.user, kind, clientId(req), (req.body || {}).row_version);
+      await logAction(req.user.id, null, 'tprm_email_client_version_removed', 'tp_email_template', null, { kind, client: clientId(req) }, auditCtx(req));
+      return res.redirect(withToast(mainUrl(kind), `Removed the version for ${r.name}. They get your firm's wording again.`));
+    } catch (err) {
+      if (err instanceof TprmError && [404, 409].includes(err.status)) return res.redirect(withToast(mainUrl(kind), err.message, 'error'));
+      throw err;
+    }
+  }
+
+  async function clientPreview(req, res, kind, body) {
+    if (!access.isFirmUser(req.user) || !access.firmCan(req.user, 'tp.view') || !req.user.firm_id) return res.status(403).end();
+    const p = await emailClients.previewItem(db, req.user, kind, clientId(req), body);
+    if (!p) return res.status(404).end();
+    if (p.errors.length) {
+      res.set('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'");
+      res.set('X-Content-Type-Options', 'nosniff');
+      return res.status(200).type('text/html; charset=utf-8').render('tprm_email_preview_frame', { errors: p.errors });
+    }
+    const as = asOf((body && body.as) || req.query.as);
+    const m = p.item.own
+      ? await ownPage.preview(db, firmId(req), p.item, { exampleId: exampleOf(req), as, role: roleOf(req), viewerId: req.user.id })
+      : await emailPage.preview(db, firmId(req), kind, { item: p.item, exampleId: exampleOf(req), as, viewerId: req.user.id });
+    return sendPreview(res, m, as);
+  }
+
+  const clientRoute = (resolve, fn, { manager = false } = {}) => async (req, res, next) => {
+    try {
+      if (!emailGate(req, res)) return undefined;
+      const kind = resolve(req, res);
+      if (!kind) return res.headersSent ? undefined : res.status(404).render('error', { user: req.user, message: 'This email does not exist.' });
+      if (!clientId(req) && req.params.wsId !== undefined) return res.status(404).render('error', { user: req.user, message: 'This client does not exist.' });
+      if (manager && !managerOnly(req, res)) return undefined;
+      return await fn(req, res, kind);
+    } catch (err) { return next(err); }
+  };
+  const previewRoute = (resolve, post) => async (req, res, next) => {
+    try {
+      const kind = resolve(req, null);
+      if (!kind || !clientId(req)) return res.status(404).end();
+      return await clientPreview(req, res, kind, post ? (req.body || {}) : null);
+    } catch (err) { return next(err); }
+  };
+  const stdKind = (req, res) => {
+    const kind = String(req.params.kind);
+    if (emailTemplates.editable(kind)) return kind;
+    if (res) res.status(404).render('error', { user: req.user, message: 'This email does not exist.' });
+    return null;
+  };
+  const pick = (req, res, kind) => {
+    const ws = /^\d{1,12}$/.test(String(req.query.client || '')) ? Number(req.query.client) : null;
+    return res.redirect(ws ? clientUrl(kind, ws) : withToast(mainUrl(kind), 'Choose a client first', 'error'));
+  };
+  for (const [prefix, resolve] of [[`${EMAIL_BASE}/own/:id`, req => ownKindOf(req)], [`${EMAIL_BASE}/:kind`, stdKind]]) {
+    app.get(`${prefix}/clients`, requireAuth, clientRoute(resolve, pick));
+    app.get(`${prefix}/clients/:wsId/edit`, requireAuth, clientRoute(resolve, (req, res, kind) => renderClient(req, res, kind)));
+    app.post(`${prefix}/clients/:wsId/edit`, requireAuth, clientRoute(resolve, postClient, { manager: true }));
+    app.post(`${prefix}/clients/:wsId/remove`, requireAuth, clientRoute(resolve, removeClient, { manager: true }));
+    app.get(`${prefix}/clients/:wsId/preview`, requireAuth, previewRoute(resolve, false));
+    app.post(`${prefix}/clients/:wsId/preview`, requireAuth, previewRoute(resolve, true));
+  }
+
+  const emailFiles = require('../lib/tprm/email-files');
+  const fileLimiter = require('../lib/rate-limit').createFixedWindowLimiter({ windowMs: 15 * 60 * 1000, max: 120 });
+  const acceptFile = (req, res, next) => {
+    if (!upload) return res.status(503).render('error', { user: req.user, message: 'Files cannot be attached on this server.' });
+    return upload.single('file')(req, res, err => {
+      if (!err) return next();
+      const kind = req.params.id ? ownKindOf(req) : String(req.params.kind);
+      const msg = err.code === 'LIMIT_FILE_SIZE' ? `The file is too large. Each file can be at most ${emailFiles.LIMITS.fileBytes / 1048576} MB.` : 'The file could not be read. Nothing was attached: choose it again.';
+      return res.redirect(withToast(`${mainUrl(kind)}#em-files`, msg, 'error'));
+    });
+  };
+  const fileRoute = resolve => async (req, res, next) => {
+    try {
+      if (!emailGate(req, res)) return undefined;
+      const kind = resolve(req, res);
+      if (!kind) return res.headersSent ? undefined : res.status(404).render('error', { user: req.user, message: 'This email does not exist.' });
+      if (!managerOnly(req, res)) return undefined;
+      return next();
+    } catch (err) { return next(err); }
+  };
+  for (const [prefix, resolve] of [[`${EMAIL_BASE}/own/:id`, req => ownKindOf(req)], [`${EMAIL_BASE}/:kind`, stdKind]]) {
+    app.post(`${prefix}/files`, requireAuth, fileRoute(resolve), acceptFile, async (req, res, next) => {
+      const kind = resolve(req, null);
+      try {
+        const r = await emailFiles.add(db, req.user, kind, req.file, (req.body || {}).row_version);
+        await logAction(req.user.id, null, 'tprm_email_file_attached', 'tp_email_file', r.id, { kind }, auditCtx(req));
+        return res.redirect(withToast(`${mainUrl(kind)}#em-files`, `Attached "${r.name}"`));
+      } catch (err) {
+        if (err instanceof TprmError && [400, 404, 409].includes(err.status)) return res.redirect(withToast(`${mainUrl(kind)}#em-files`, err.message, 'error'));
+        return next(err);
+      }
+    });
+    app.post(`${prefix}/files/:fileId/remove`, requireAuth, fileRoute(resolve), async (req, res, next) => {
+      const kind = resolve(req, null);
+      try {
+        const r = await emailFiles.remove(db, req.user, kind, req.params.fileId, (req.body || {}).row_version);
+        await logAction(req.user.id, null, 'tprm_email_file_removed', 'tp_email_file', Number(req.params.fileId) || null, { kind }, auditCtx(req));
+        return res.redirect(withToast(`${mainUrl(kind)}#em-files`, `Removed "${r.name}"`));
+      } catch (err) {
+        if (err instanceof TprmError && [400, 404, 409].includes(err.status)) return res.redirect(withToast(`${mainUrl(kind)}#em-files`, err.message, 'error'));
+        return next(err);
+      }
+    });
+  }
+
+  app.get(`${emailFiles.PATH}:token`, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.set('Referrer-Policy', 'no-referrer');
+    res.set('X-Robots-Tag', 'noindex, nofollow');
+    res.set('X-Content-Type-Options', 'nosniff');
+    const gone = () => res.status(404).render('error', { user: null, message: 'This download link has ended or does not exist. Ask whoever sent you the email for a new one.' });
+    try {
+      const ip = String(req.ip || (req.socket && req.socket.remoteAddress) || '');
+      if (!fileLimiter.hit(ip).allowed) return res.status(429).render('error', { user: null, message: 'Too many downloads in a short time. Try again in a few minutes.' });
+      const f = await emailFiles.open(db, req.params.token);
+      if (!f) return gone();
+      const target = resolveUploadPath ? await resolveUploadPath(f.stored_path, f.firm_id, 0) : null;
+      if (!target || !require('fs').existsSync(target)) return gone();
+      res.set('Content-Type', f.mime_type);
+      return res.download(target, f.original_name, { headers: { 'Content-Type': f.mime_type } }, err => { if (err && !res.headersSent) gone(); });
+    } catch (err) {
+      console.error('[tprm.email_files] a download failed:', err && err.name ? err.name : 'error');
+      return res.headersSent ? undefined : gone();
+    }
+  });
+
+  app.get(`${EMAIL_BASE}/:kind/reset`, requireAuth, clientRoute(stdKind, async (req, res, kind) => {
+    const item = await require('../lib/tprm/email-rules').load(db, firmId(req), kind);
+    const clients = (await emailClients.listFor(db, firmId(req), item)).have;
+    if (!clients.length) return res.redirect(editUrl(kind));
+    return res.render('tprm_email_reset', { user: req.user, active: 'tprm-portfolio', kind, name: item.rule.name(item.cfg), clients, rowVersion: item.row ? item.row.row_version : 0 });
+  }, { manager: true }));
+
+  app.get(EMAIL_BASE, requireAuth, async (req, res, next) => {
+    try {
+      if (!emailGate(req, res)) return undefined;
+      const model = await emailPage.listModel(db, firmId(req), req.query || {});
+      return res.render('tprm_email_templates', { user: req.user, active: 'tprm-portfolio', ...model, canEdit: emailTemplates.canEdit(req.user) });
+    } catch (err) { return next(err); }
+  });
+
+  function sendPreview(res, m, as) {
+    res.set('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:");
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Cache-Control', 'no-store');
+    if (as === 'text') return res.type('text/html; charset=utf-8').render('tprm_email_preview_frame', { subject: m.subject, text: m.text || require('../lib/email').htmlToText(m.html) });
+    return res.type('text/html; charset=utf-8').end(Buffer.from(m.html, 'utf8'));
+  }
+  const asOf = v => (['text', 'copy'].includes(String(v)) ? String(v) : 'html');
+
+  app.get(`${EMAIL_BASE}/:kind/preview`, requireAuth, async (req, res, next) => {
+    try {
+      if (!access.isFirmUser(req.user) || !access.firmCan(req.user, 'tp.view') || !req.user.firm_id) return res.status(403).end();
+      const kind = String(req.params.kind);
+      if (!emailTemplates.editable(kind)) return res.status(404).end();
+      const as = asOf(req.query.as);
+      if (req.query.v) {
+        const m = await emailPage.versionPreview(db, firmId(req), kind, req.query.v, exampleOf(req), req.user.id);
+        if (!m) return res.status(404).end();
+        return sendPreview(res, m, as);
+      }
+      return sendPreview(res, await emailPage.preview(db, firmId(req), kind, { exampleId: exampleOf(req), as, viewerId: req.user.id }), as);
     } catch (err) { return next(err); }
   });
 
@@ -370,40 +694,61 @@ function register(app, deps) {
       const kind = String(req.params.kind);
       if (!emailTemplates.editable(kind)) return res.status(404).end();
       const body = req.body || {};
-      const { override, errors } = await emailTemplates.draftOverride(kind, { ...draftOf(body), format: 'rich' });
-      if (errors.length) {
+      const draft = await emailPage.draftFromForm(db, req.user, kind, body);
+      if (draft.errors.length) {
         res.set('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'");
         res.set('X-Content-Type-Options', 'nosniff');
-        return res.status(200).type('text/html; charset=utf-8').render('tprm_email_preview_frame', { errors });
+        return res.status(200).type('text/html; charset=utf-8').render('tprm_email_preview_frame', { errors: draft.errors });
       }
-      return sendPreview(res, await emailTemplates.preview(kind, override, await firmDisplayName(req)), body.as === 'text');
+      const as = asOf(body.as);
+      return sendPreview(res, await emailPage.preview(db, firmId(req), kind, { item: draft.item, exampleId: exampleOf(req), as, viewerId: req.user.id }), as);
+    } catch (err) { return next(err); }
+  });
+
+  async function renderRule(req, res, kind, { draft = null, errors = [], notice = '', status = 200 } = {}) {
+    const model = await emailPage.pageModel(db, req.user, kind, { draft, exampleId: exampleOf(req), who: String(req.query.who || (req.body && req.body.who) || '') === '1' });
+    return res.status(status).render('tprm_email_rule', { user: req.user, active: 'tprm-portfolio', ...model, errors, notice, draftPosted: !!draft, toEmail: req.user.email || '' });
+  }
+
+  app.get(`${EMAIL_BASE}/:kind/edit`, requireAuth, async (req, res, next) => {
+    try {
+      if (!emailGate(req, res)) return undefined;
+      const kind = emailKind(req, res);
+      if (!kind) return undefined;
+      return await renderRule(req, res, kind);
     } catch (err) { return next(err); }
   });
 
   app.post(`${EMAIL_BASE}/:kind/edit`, requireAuth, async (req, res, next) => {
     try {
-      const kind = editorGate(req, res);
+      if (!emailGate(req, res)) return undefined;
+      const kind = emailKind(req, res);
       if (!kind || !managerOnly(req, res)) return undefined;
       const body = req.body || {};
-      const draft = draftOf(body);
-      if (body.intent === 'test') {
-        const { override, errors } = await emailTemplates.draftOverride(kind, { ...draft, format: 'rich' });
-        if (errors.length) return await renderEditor(req, res, kind, { draft, errors, status: 400 });
+      const ex = exampleOf(req);
+      const back = editUrl(kind, ex ? `?example=${ex}` : '');
+      if (body.intent === 'test' || body.intent === 'who') {
+        const draft = await emailPage.draftFromForm(db, req.user, kind, body);
+        if (draft.errors.length) return await renderRule(req, res, kind, { draft: { cfg: draft.cfg, wording: draft.wording }, errors: draft.errors, status: 400 });
+        if (body.intent === 'who') { req.query.who = '1'; return await renderRule(req, res, kind, { draft: { cfg: draft.cfg, wording: draft.wording } }); }
         try {
-          const r = await emailTemplates.sendTest(req.user, kind, override, await firmDisplayName(req));
+          const r = await emailPage.sendTest(db, req.user, kind, draft.item, ex);
           await logAction(req.user.id, null, 'tprm_email_template_test_sent', 'tp_email_template', null, { kind }, auditCtx(req));
-          return await renderEditor(req, res, kind, { draft, notice: `Test email sent to ${r.to}, with sample details. Your changes are not saved yet.` });
+          return await renderRule(req, res, kind, { draft: { cfg: draft.cfg, wording: draft.wording }, notice: `Test email sent to ${r.to}, with the example's details. Your changes are not saved yet.` });
         } catch (err) {
-          if (err instanceof TprmError && err.status === 400) return await renderEditor(req, res, kind, { draft, errors: [err.message], status: 400 });
+          if (err instanceof TprmError && err.status === 400) return await renderRule(req, res, kind, { draft: { cfg: draft.cfg, wording: draft.wording }, errors: [err.message], status: 400 });
           throw err;
         }
       }
       try {
-        const r = await emailTemplates.save(db, req.user, kind, body.intent === 'reset' ? { reset: '1', row_version: body.row_version } : { ...draft, format: 'rich', row_version: body.row_version });
-        await logAction(req.user.id, null, 'tprm_email_template_saved', 'tp_email_template', null, { kind, reset: !!r.reset, format: 'rich' }, auditCtx(req));
-        return res.redirect(withToast(editUrl(kind), r.reset ? 'Back to the standard wording' : 'Email saved'));
+        const r = await emailPage.saveFromForm(db, req.user, kind, body);
+        if (r.confirm) return res.redirect(`${EMAIL_BASE}/${encodeURIComponent(kind)}/reset`);
+        await logAction(req.user.id, null, 'tprm_email_template_saved', 'tp_email_template', null, { kind, reset: !!r.reset, intent: String(body.intent || 'save') }, auditCtx(req));
+        const toast = r.reset ? 'Back to the standard email' : body.intent === 'off' ? 'Turned off. Nothing more of this email is sent.' : body.intent === 'on' ? 'Turned on' : 'Email saved';
+        return res.redirect(withToast(back, toast));
       } catch (err) {
-        if (err instanceof TprmError && [400, 409].includes(err.status)) return await renderEditor(req, res, kind, { draft, errors: err.errors || [err.message], status: err.status });
+        if (err instanceof TprmError && err.status === 400) return await renderRule(req, res, kind, { draft: err.draft || null, errors: err.errors || [err.message], status: 400 });
+        if (err instanceof TprmError && err.status === 409) return res.redirect(withToast(back, err.message, 'error'));
         throw err;
       }
     } catch (err) { return next(err); }
@@ -411,12 +756,13 @@ function register(app, deps) {
 
   app.post(`${EMAIL_BASE}/:kind/versions/:vid/restore`, requireAuth, async (req, res, next) => {
     try {
-      const kind = editorGate(req, res);
+      if (!emailGate(req, res)) return undefined;
+      const kind = emailKind(req, res);
       if (!kind || !managerOnly(req, res)) return undefined;
       try {
         const r = await emailTemplates.restore(db, req.user, kind, req.params.vid, (req.body || {}).row_version);
         await logAction(req.user.id, null, 'tprm_email_template_restored', 'tp_email_template', null, { kind, version: Number(req.params.vid) }, auditCtx(req));
-        return res.redirect(withToast(editUrl(kind), r.reset ? 'Back to the standard wording' : 'Earlier version put back'));
+        return res.redirect(withToast(editUrl(kind), r.reset ? 'Back to the standard email' : 'Earlier version put back'));
       } catch (err) {
         if (err instanceof TprmError && [400, 404, 409].includes(err.status)) return res.redirect(withToast(editUrl(kind), err.message, 'error'));
         throw err;
@@ -687,39 +1033,26 @@ function register(app, deps) {
     res.redirect(withToast('/tprm/settings/access', result.changed ? 'Saved' : 'No changes to save'));
   });
 
-  const TP_BASE = '/tprm/settings/two-person';
-  const twoPerson = require('../lib/tprm/two-person');
-  const tpForbidden = (req, res) => res.status(403).render('error', {
-    user: req.user,
-    message: 'The firm\'s two-person rules can be changed by managers only.',
+  const deciders = require('../lib/tprm/deciders');
+  const DECIDERS_BASE = '/tprm/settings/confirm-and-issue';
+  const canDecidersSettings = req => access.isFirmUser(req.user) && !!req.user.firm_id && deciders.isManager(req.user);
+  const decidersForbidden = (req, res) => res.status(403).render('error', { user: req.user, message: deciders.FORBIDDEN });
+  app.get(DECIDERS_BASE, requireAuth, async (req, res) => {
+    if (!canDecidersSettings(req)) return decidersForbidden(req, res);
+    res.render('tprm_settings_deciders', { user: req.user, active: 'tprm-portfolio', setting: await deciders.setting(db, firmId(req)), label: deciders.LABEL });
   });
-  const canTwoPerson = req => access.isFirmUser(req.user) && !!req.user.firm_id && access.firmCan(req.user, twoPerson.SETTINGS_PERMISSION);
-
-  app.get(TP_BASE, requireAuth, async (req, res) => {
-    if (!canTwoPerson(req)) return tpForbidden(req, res);
-    res.render('tprm_settings_two_person', {
-      user: req.user,
-      active: 'tprm-portfolio',
-      setting: await twoPerson.settingsFor(db, firmId(req)),
-    });
-  });
-
-  app.post(TP_BASE, requireAuth, async (req, res) => {
-    if (!canTwoPerson(req)) return tpForbidden(req, res);
+  app.post(DECIDERS_BASE, requireAuth, async (req, res) => {
+    if (!canDecidersSettings(req)) return decidersForbidden(req, res);
     try {
-      const result = await twoPerson.setSettings(db, req.user, req.body);
+      const result = await deciders.set(db, req.user, req.body);
       if (result.changed) {
-        await logAction(req.user.id, null, 'tprm_two_person_rules_changed', 'firm', firmId(req), {
-          before: { managers_self_approve_tiers: result.before.selfApproveTiers,
-            managers_self_issue_recommendations: result.before.selfIssueRecommendations },
-          after: { managers_self_approve_tiers: result.after.selfApproveTiers,
-            managers_self_issue_recommendations: result.after.selfIssueRecommendations },
-        }, auditCtx(req));
+        await logAction(req.user.id, null, 'tprm_decider_setting_changed', 'firm', firmId(req), { lead_or_manager_decides: result.enabled }, auditCtx(req));
       }
-      res.redirect(withToast(TP_BASE, result.changed ? 'Two-person rules saved' : 'No changes to save'));
+      res.redirect(withToast(DECIDERS_BASE, !result.changed ? 'No changes to save'
+        : result.enabled ? 'Saved: only the review lead or a manager confirms criticality and issues recommendations' : 'Saved: anyone who manages third parties confirms criticality, and the author issues'));
     } catch (err) {
-      if (err instanceof TprmError && err.status === 409) return res.redirect(withToast(TP_BASE, err.message, 'error'));
-      if (err instanceof TprmError && err.status === 403) return tpForbidden(req, res);
+      if (err instanceof TprmError && err.status === 409) return res.redirect(withToast(DECIDERS_BASE, err.message, 'error'));
+      if (err instanceof TprmError && err.status === 403) return decidersForbidden(req, res);
       throw err;
     }
   });

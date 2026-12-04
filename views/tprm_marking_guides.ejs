@@ -1,29 +1,82 @@
 <%- include('partials/header', { title: 'Marking rules · Third-party risk', user, active }) %>
-<% const v = values || {}; const csrf = typeof csrfToken !== 'undefined' ? csrfToken : ''; %>
-<nav class="tprm-crumbs" aria-label="Breadcrumb"><a href="/tprm">Third-party risk</a><span class="tprm-crumb-sep" aria-hidden="true">/</span><span aria-current="page">Marking rules</span></nav>
-<div class="tprm-head" data-tprm-marking-guides>
-  <div class="tprm-head-main">
-    <h1 class="page-title">Marking rules</h1>
-    <p class="tprm-status-line">An overview of your firm's marking rules: a valid answer, satisfactory when, partly satisfactory when, and red flags. You write them on each question's own page. Reviewers see them beside the supplier's answer, and Brevis judges answers against them.</p>
-    <p class="fx-muted fx-sm"><%= written %> of <%= total %> question bank questions have marking rules<%= bankVersion ? ' · question bank version ' + bankVersion : '' %>. A question without them shows the question's own guidance.</p>
-    <% if ((firmQuestionnaires || []).length) { %><p class="fx-muted fx-sm" data-tprm-guides-firm>Your questionnaires: <% firmQuestionnaires.forEach((t, i) => { %><%= i ? '; ' : '' %><a class="fx-link qb-plain" href="/tprm/settings/questionnaires/<%= t.id %>"><%= t.name %></a>, <%= t.withRules %> of <%= t.questions %> with marking rules<% }) %>.</p><% } %>
-  </div>
+<% const v = values || {}; const csrf = typeof csrfToken !== 'undefined' ? csrfToken : ''; const o = overview; const s = o.start;
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
+  const rest = o.total - o.written; %>
+<div class="fh st">
+<div class="rg-head" data-tprm-marking-guides>
+  <nav class="rg-crumbs" aria-label="Breadcrumb"><a href="/tprm">Third-party risk</a><span aria-hidden="true"> / </span><a href="/tprm/settings">Settings</a><span aria-hidden="true"> / </span><span aria-current="page">Marking rules</span></nav>
+  <h1 class="page-title fh-title">Marking rules</h1>
+  <p class="fh-sub" data-tprm-guides-summary><%= o.written %> of <%= plural(o.total, 'question') %> <%= o.total === 1 ? 'has' : 'have' %> the firm's own marking rules.<% if (rest) { %> <%= o.benchmarked ? o.benchmarked + (o.benchmarked === 1 ? ' already has' : ' already have') : 'None of the rest has' %> a benchmark to start from.<% } %></p>
 </div>
-<% if (errors.length) { %><div class="callout tprm-callout-error" role="alert" data-tprm-form-errors><div class="callout-title">Nothing was saved</div><ul class="tprm-list"><% errors.forEach(e => { %><li><%= e %></li><% }) %></ul></div><% } %>
-<form method="GET" action="/tprm/settings/marking-guides" class="fx-filters">
-  <label class="sr-only" for="mg-q">Search</label><input class="input" id="mg-q" type="search" name="q" value="<%= q %>" placeholder="Question number or words, for example IAM-03 or backup">
-  <label class="sr-only" for="mg-d">Domain</label><select class="select" id="mg-d" name="domain"><option value="">Every domain</option><% domains.forEach(d => { %><option value="<%= d %>"<%= domain === d ? ' selected' : '' %>><%= d %></option><% }) %></select>
-  <button class="btn btn-secondary btn-xs" type="submit">Show</button>
-</form>
-<% if (!q && !domain) { %><p class="fx-muted fx-sm">Search for a question or pick a domain to see its marking rules.</p><% } else { %>
-<p class="fx-muted fx-sm"><%= shown.length + more %> question<%= shown.length + more === 1 ? '' : 's' %> found<%= more ? ', showing the first 40: narrow the search to see the rest' : '' %>.</p>
-<% shown.forEach(x => { const g = x.guide || {}; %>
-  <section class="fx-card fx-mt" id="guide-<%= x.id %>" data-tprm-guide-row="<%= x.id %>">
-    <h2 class="fx-h4"><span class="fx-strong"><%= x.id %> <%= x.theme %></span><span><%= x.domain %><%= x.guide ? ' · by ' + (x.guide.updated_by_name || 'your firm') : ' · no marking rules yet' %></span></h2>
-    <p class="fx-sm"><%= x.question %></p>
-    <% if (x.guide) { %><ul class="fx-guide-list"><% [['valid_answer', 'A valid answer'], ['satisfactory', 'Satisfactory when'], ['partly', 'Partly satisfactory when'], ['red_flags', 'Red flags']].forEach(([k, l]) => { if (g[k]) { %><li><b><%= l %>:</b> <%= g[k] %></li><% } }) %></ul><% } %>
-    <a class="fx-link qb-plain" href="/tprm/settings/question-bank/questions/<%= encodeURIComponent(x.id) %>#reviewers" data-tprm-guide-edit="<%= x.id %>"><%= canEdit ? (x.guide ? 'Change them on the question page' : 'Write them on the question page') : 'Open the question' %></a>
+<div class="st-cols">
+<div class="st-main">
+  <section class="fh-box" id="start" aria-labelledby="st-start-h" data-tprm-guides-start>
+    <div class="fh-box-head">
+      <h2 class="fh-h2" id="st-start-h">Start here: written answers asked at High and Critical</h2>
+      <% if (s.total) { %><p class="fh-cap"><%= plural(s.total, 'question') %>. Written answers are the hardest to judge the same way twice, and these go to the most critical suppliers.</p><% } %>
+    </div>
+    <% if (!s.total) { %>
+      <p class="fh-empty" data-tprm-guides-start-done>Every written answer asked at High and Critical has the firm's own marking rules.</p>
+    <% } else { %>
+      <div class="fh-scroll">
+      <table class="fh-table st-start">
+        <thead><tr><th scope="col">Question</th><th scope="col">Domain</th><th scope="col">Asked from</th><th scope="col">Benchmark</th><th scope="col"><span class="sr-only">Rules</span></th></tr></thead>
+        <tbody>
+        <% s.rows.forEach(x => { const href = '/tprm/settings/question-bank/questions/' + encodeURIComponent(x.id) + '#reviewers'; %>
+          <tr data-tprm-guide-start="<%= x.id %>">
+            <td><span class="st-id"><%= x.id %></span> <b class="st-theme"><%= x.theme %></b></td>
+            <td class="st-domain" data-label="Domain"><%= x.domain %></td>
+            <td class="fh-nowrap" data-label="Asked from"><i class="fh-sq" style="background:<%= x.colour %>"></i><%= x.tier %></td>
+            <td data-label="Benchmark"><%= x.benchmark ? 'Yes' : '' %><% if (!x.benchmark) { %><span class="fh-muted">None</span><% } %></td>
+            <td class="fh-do"><% if (canEdit) { %><a class="fh-btn" href="<%= href %>" data-tprm-guide-start-edit="<%= x.id %>">Write rules</a><% } else { %><a href="<%= href %>" data-tprm-guide-start-edit="<%= x.id %>">Open the question</a><% } %></td>
+          </tr>
+        <% }) %>
+        </tbody>
+      </table>
+      </div>
+      <% if (!s.all) { %><p class="fh-foot st-more" data-tprm-guides-start-more>Showing <%= s.rows.length %> of <%= s.total %> · <a href="<%= allHref %>" data-tprm-guides-start-all>Show all <%= s.total %></a></p><% } %>
+    <% } %>
   </section>
-<% }) %>
-<% } %>
+
+  <section class="st-find" id="find" aria-labelledby="st-find-h">
+    <h2 class="fh-h2" id="st-find-h">Find any question</h2>
+    <% if ((firmQuestionnaires || []).length) { %><p class="fh-cap" data-tprm-guides-firm>Your questionnaires: <% firmQuestionnaires.forEach((t, i) => { %><%= i ? '; ' : '' %><a href="/tprm/settings/questionnaires/<%= t.id %>"><%= t.name %></a>, <%= t.withRules %> of <%= t.questions %> with marking rules<% }) %>.</p><% } %>
+    <% if (errors.length) { %><div class="callout tprm-callout-error" role="alert" data-tprm-form-errors><div class="callout-title">Nothing was saved</div><ul class="tprm-list"><% errors.forEach(e => { %><li><%= e %></li><% }) %></ul></div><% } %>
+    <form method="GET" action="<%= base %>#find" class="fx-filters">
+      <% if (showAll) { %><input type="hidden" name="all" value="1"><% } %>
+      <label class="sr-only" for="mg-q">Search</label><input class="input" id="mg-q" type="search" name="q" value="<%= q %>" placeholder="Question number or words, for example IAM-03 or backup">
+      <label class="sr-only" for="mg-d">Domain</label><select class="select" id="mg-d" name="domain"><option value="">Every domain</option><% domains.forEach(d => { %><option value="<%= d %>"<%= domain === d ? ' selected' : '' %>><%= d %></option><% }) %></select>
+      <button class="fh-btn" type="submit">Show</button>
+    </form>
+    <% if (!q && !domain) { %><p class="fh-cap">Search for a question or pick a domain to see its marking rules.</p><% } else { %>
+    <p class="fh-cap"><%= shown.length + more %> question<%= shown.length + more === 1 ? '' : 's' %> found<%= more ? ', showing the first 40: narrow the search to see the rest' : '' %>.</p>
+    <% shown.forEach(x => { const g = x.guide || {}; %>
+      <section class="fx-card fx-mt" id="guide-<%= x.id %>" data-tprm-guide-row="<%= x.id %>">
+        <h3 class="fx-h4"><span class="fx-strong"><%= x.id %> <%= x.theme %></span><span><%= x.domain %><%= x.guide ? ' · by ' + (x.guide.updated_by_name || 'your firm') : ' · no marking rules yet' %></span></h3>
+        <p class="fx-sm"><%= x.question %></p>
+        <% if (x.guide) { %><ul class="fx-guide-list"><% [['valid_answer', 'A valid answer'], ['satisfactory', 'Satisfactory when'], ['partly', 'Partly satisfactory when'], ['red_flags', 'Red flags']].forEach(([k, l]) => { if (g[k]) { %><li><b><%= l %>:</b> <%= g[k] %></li><% } }) %></ul><% } %>
+        <a href="/tprm/settings/question-bank/questions/<%= encodeURIComponent(x.id) %>#reviewers" data-tprm-guide-edit="<%= x.id %>"><%= canEdit ? (x.guide ? 'Change them on the question page' : 'Write them on the question page') : 'Open the question' %></a>
+      </section>
+    <% }) %>
+    <% } %>
+  </section>
+</div>
+<aside class="st-side">
+  <section class="fh-box fh-pad" aria-labelledby="st-then-h" data-tprm-guides-then>
+    <h2 class="fh-h2" id="st-then-h">Then</h2>
+    <p class="fh-cap">Still without marking rules</p>
+    <dl class="st-counts">
+      <div><dt><%= o.then.everyTier %></dt><dd>Written answers asked at every criticality</dd></div>
+      <% if (o.then.lowMedium) { %><div><dt><%= o.then.lowMedium %></dt><dd>Written answers asked from Low or Medium</dd></div><% } %>
+      <div><dt><%= o.then.yesNo %></dt><dd>Yes or no answers (rules matter less; evidence does the work)</dd></div>
+    </dl>
+    <p class="st-side-link"><a href="/tprm/settings/question-bank">Browse the question bank</a></p>
+  </section>
+  <section class="fh-box fh-pad" aria-labelledby="st-what-h">
+    <h2 class="fh-h2" id="st-what-h">What a marking rule is</h2>
+    <p class="st-p">A short note on what a satisfactory, partly satisfactory and unsatisfactory answer looks like. Reviewers see it beside each answer, and Brevis uses it when it suggests a conclusion. Only your firm sees it.</p>
+  </section>
+</aside>
+</div>
+</div>
 <%- include('partials/footer') %>

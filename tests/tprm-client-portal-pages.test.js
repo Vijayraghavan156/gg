@@ -161,10 +161,9 @@ async function confirmed(c, name, { status = 'in_use', owner = true } = {}) {
   assert.equal(started.status, 302);
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ws, tp, a)}/scope`, body)).status, 302);
-  assert.equal((await senior.session.post(`${aBase(ws, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   assert.equal((await assessmentRow(a)).status, 'tier_confirmed');
   const ctx = { ws, tp, a, c };
   if (owner) await nameOwner(ctx, c.owner.id);
@@ -188,10 +187,10 @@ async function issued(ctx, outcome, { rid = null, extra = {}, issueExtra = {} } 
     id = Number(rows[rows.length - 1].id);
   }
   const saved = await consultant.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${id}`, {
-    ...draftBody(outcome, extra), intent: 'submit', row_version: String((await recRow(id)).row_version) });
+    ...draftBody(outcome, extra), row_version: String((await recRow(id)).row_version) });
   assert.equal(saved.status, 302);
-  assert.equal((await recRow(id)).status, 'in_review', `submitted (${toast(saved)})`);
-  const res = await senior.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${id}/issue`, { row_version: String((await recRow(id)).row_version), ...issueExtra });
+  assert.equal((await recRow(id)).status, 'draft', `saved (${toast(saved)})`);
+  const res = await consultant.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${id}/issue`, { row_version: String((await recRow(id)).row_version), ...issueExtra });
   assert.equal(res.status, 302);
   assert.equal((await recRow(id)).status, 'issued', `issued (${toast(res)})`);
   return id;

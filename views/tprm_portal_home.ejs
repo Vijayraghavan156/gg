@@ -20,7 +20,7 @@
 <div data-tprm-portal-home>
 <div class="cv-head">
   <div><h1>Supplier assurance at <%= clientName %></h1>
-    <p class="cv-sub"><%= ct.total %> third part<%= ct.total === 1 ? 'y' : 'ies' %> · <span data-tprm-cv-in-use="<%= ct.inUse %>"><%= ct.inUse %> in use</span> · <%= ct.proposed %> not in use yet · as of <%= tpf.day(o.today) %></p></div>
+    <p class="cv-sub"><%= ct.total %> third part<%= ct.total === 1 ? 'y' : 'ies' %> · <span data-tprm-cv-in-use="<%= ct.inUse %>"><%= ct.inUse %> in use</span><% if (ct.exiting) { %> · <span data-tprm-cv-exiting="<%= ct.exiting %>"><%= ct.exiting %> exiting</span><% } %> · <%= ct.proposed %> not in use yet · as of <%= tpf.day(o.today) %></p></div>
   <% if (canRequest) { %><a class="cv-btn cv-btn-p" href="<%= base %>/requests/new" data-tprm-cv-new-request>Request a new third party</a><% } %>
 </div>
 
@@ -65,7 +65,7 @@
 </div>
 
 <div class="cv-key">
-  <div><h2>Where your third parties are</h2><p class="cv-cap"><%= ct.inUse %> in use, <%= ct.proposed %> not in use yet · at most 3 per stage, the rest under "and N more"</p></div>
+  <div><h2>Where your third parties are</h2><p class="cv-cap"><%= ct.inUse %> in use<%= ct.exiting ? ', ' + ct.exiting + ' exiting' : '' %>, <%= ct.proposed %> not in use yet</p></div>
   <div class="cv-legend" style="margin:0"><% ['critical', 'high', 'medium', 'low', 'none'].forEach(k => { %><span><%- sq(k) %><%= C.CRITICALITY_LABELS[k] %></span><% }) %></div>
 </div>
 <section class="cv-card cv-board cv-mb" data-tprm-cv-board>

@@ -1,0 +1,575 @@
+<% const cv = typeof clientVersion !== 'undefined' && clientVersion ? clientVersion : null; %>
+<%- include('partials/header', { title: (cv ? name + ' for ' + cv.name : name) + ' · Emails', user, active }) %>
+<%
+  const csrf = typeof csrfToken !== 'undefined' ? csrfToken : '';
+  const isOwn = typeof own !== 'undefined' && own;
+  const base = isOwn ? basePath : '/tprm/settings/emails/' + encodeURIComponent(kind);
+  const formBase = cv ? base + '/clients/' + cv.id : base;
+  const clientList = typeof clients !== 'undefined' && clients ? clients : null;
+  const fileList = typeof files !== 'undefined' && files ? files : null;
+  const ro = canEdit ? '' : 'disabled';
+  const chk = v => (v ? 'checked' : '');
+  const sel = (a, b) => (String(a) === String(b) ? 'selected' : '');
+  const when = d => (d ? tpf.dayTime(d) : '');
+  const t = cfg.timing || {};
+  const exQ = example ? '?example=' + example : '';
+  const variantCaption = (x, i) => (x.otherwise ? (x.when ? 'Otherwise, show only if ' + x.whenLabel : 'Otherwise') : (x.when ? 'Show only if ' + x.whenLabel : ''));
+  const group = rule.group;
+  const plural = (n, one, many) => n + ' ' + (Number(n) === 1 ? one : (many || one + 's'));
+  const condValue = c => c.field + ':' + c.value;
+  const sendAt = cfg.sendAt || { hour: null, workdays: false };
+  const hours = Array.from({ length: 24 }, (_, h) => h);
+%>
+<div class="fh em" data-tprm-area data-tprm-email-rule="<%= kind %>"<%= cv ? ' data-tprm-email-client-version=' + cv.id : '' %>>
+<nav class="em-crumbs" aria-label="Breadcrumb"><a href="/tprm">Third-party risk</a> / <a href="/tprm/settings">Settings</a> / <a href="/tprm/settings/emails">Emails</a> / <% if (cv) { %><a href="<%= base %>/edit"><%= name %></a> / <span aria-current="page">Version for <%= cv.name %></span><% } else { %><span aria-current="page"><%= name %></span><% } %></nav>
+<div class="fh-head">
+  <div>
+    <h1 class="fh-title"><%= cv ? name + ', for ' + cv.name : name %></h1>
+    <% if (cv) { %>
+    <p class="fh-sub" data-tprm-email-state-line>A version of the wording for <%= cv.name %> only. Their emails use it; every other client gets your firm's wording. Who gets it, when it sends and which third parties stay as set on the email.<%= cv.exists ? '' : ' Not saved yet: it starts as your firm\'s wording.' %></p>
+    <% } else if (isOwn) { %>
+    <p class="fh-sub" data-tprm-email-state-line><%= isNew ? 'Your own email. Choose who gets it, when, for which third parties, and exactly what it says, with links.' : 'Your own email. ' + (cfg.enabled ? 'On.' : 'Off: it is not sent.') + ' Change any part of it below.' %></p>
+    <% } else { %>
+    <p class="fh-sub" data-tprm-email-state-line><%= status === 'standard' ? 'Standard email' : 'Standard email, changed by the firm' %>, <%= groupLabel %>. <%= cfg.enabled ? 'On.' : 'Off: it is not sent.' %> <%= status === 'standard' ? 'Everything below is what it does today, filled in so you can see it and change any part.' : 'Everything below is what it does now; "Compared with the standard" lists what your firm changed.' %></p>
+    <% } %>
+  </div>
+  <% if (canEdit && cv) { %>
+  <div class="fh-actions" data-tprm-email-client-actions>
+    <a class="fh-btn" href="<%= base %>/edit">Back to the email</a>
+    <% if (cv.exists) { %><button class="fh-btn" type="submit" form="em-form" name="intent" value="remove" formnovalidate data-tprm-email-client-remove>Remove this version</button><% } %>
+    <button class="fh-btn fh-btn--accent" type="submit" form="em-form" name="intent" value="save" data-tprm-email-save>Save</button>
+  </div>
+  <% } else if (canEdit && isOwn) { %>
+  <div class="fh-actions" data-tprm-email-own-actions>
+    <% if (isNew) { %>
+    <a class="fh-btn" href="/tprm/settings/emails" data-tprm-email-cancel>Cancel</a>
+    <button class="fh-btn" type="submit" form="em-form" name="intent" value="save_off" data-tprm-email-save-off>Save, keep off</button>
+    <button class="fh-btn fh-btn--accent" type="submit" form="em-form" name="intent" value="save_on" data-tprm-email-save>Save and turn on</button>
+    <% } else { %>
+    <a class="fh-btn" href="<%= base %>/delete" data-tprm-email-delete>Delete</a>
+    <button class="fh-btn" type="submit" form="em-form" name="intent" value="<%= cfg.enabled ? 'off' : 'on' %>" data-tprm-email-toggle><%= cfg.enabled ? 'Turn off' : 'Turn on' %></button>
+    <button class="fh-btn fh-btn--accent" type="submit" form="em-form" name="intent" value="save" data-tprm-email-save>Save</button>
+    <% } %>
+  </div>
+  <% } else if (canEdit) { %>
+  <div class="fh-actions">
+    <% if (!rule.byHand) { %><button class="fh-btn" type="submit" form="em-form" name="intent" value="<%= cfg.enabled ? 'off' : 'on' %>" data-tprm-email-toggle><%= cfg.enabled ? 'Turn off' : 'Turn on' %></button><% } %>
+    <% if (status !== 'standard' || draftPosted) { %><button class="fh-btn" type="submit" form="em-form" name="intent" value="reset" data-tprm-email-reset formnovalidate>Reset to standard</button><% } %>
+    <button class="fh-btn fh-btn--accent" type="submit" form="em-form" name="intent" value="save" data-tprm-email-save>Save</button>
+  </div>
+  <% } %>
+</div>
+
+<% if (errors && errors.length) { %>
+<div class="em-note em-note--error" role="alert" data-tprm-email-errors><p>Nothing was saved. Please fix:</p><ul><% errors.forEach(x => { %><li><%= x %></li><% }) %></ul></div>
+<% } %>
+<% if (notice) { %><div class="em-note" role="status" data-tprm-email-notice><%= notice %></div><% } %>
+<% if (!isOwn && !cv && status !== 'standard') { %>
+<p class="fh-sub" role="status" data-tprm-email-differs-warning><strong>Saved wording differs from the standard.</strong> Check the preview and "Compared with the standard" below before emails go out, or use "Reset to standard" to restore the default wording.</p>
+<% } %>
+
+<div class="em-grid">
+<form method="POST" action="<%= formBase %>/edit<%= exQ %>" id="em-form" class="em-main" data-tprm-email-form<%= isOwn ? ' data-tprm-email-own' : '' %> data-tp-unsaved novalidate>
+  <input type="hidden" name="_csrf" value="<%= csrf %>">
+  <input type="hidden" name="row_version" value="<%= rowVersion %>">
+  <% if (example) { %><input type="hidden" name="example" value="<%= example %>" data-tprm-email-example-mirror><% } %>
+
+  <% if (!cv) { %>
+  <section class="em-box" aria-labelledby="em-who-h" data-tprm-email-section="who">
+    <h2 class="fh-h2" id="em-who-h">Who gets it</h2>
+    <% if (isOwn) { %>
+    <div class="em-field">
+      <label class="em-label" for="em-name">Name (only your firm sees it)</label>
+      <input class="fh-input em-wide" id="em-name" name="name" value="<%= cfg.name %>" maxlength="120" required <%= ro %> data-tprm-email-name>
+    </div>
+    <div class="em-cols">
+      <div>
+        <p class="em-sub">At the supplier</p>
+        <% ['contact', 'main'].forEach(k => { %>
+        <label class="em-check"><input type="checkbox" name="to_<%= k %>" value="1" <%= chk(cfg.to[k]) %> <%= ro %> data-tprm-email-to="<%= k %>"> <span><%= toLabels[k] %><span class="fh-s"><%= toNotes[k] %></span></span></label>
+        <% }) %>
+      </div>
+      <div>
+        <p class="em-sub">At the client and your firm</p>
+        <% ['owner', 'sponsor'].forEach(k => { %>
+        <label class="em-check"><input type="checkbox" name="to_<%= k %>" value="1" <%= chk(cfg.to[k]) %> <%= ro %> data-tprm-email-to="<%= k %>"> <span><%= toLabels[k] %><span class="fh-s"><%= toNotes[k] %></span></span></label>
+        <% }) %>
+        <label class="em-label em-mt-s" for="em-lead">The review lead</label>
+        <select class="fh-input em-wide" id="em-lead" name="lead" <%= ro %> data-tprm-email-to="lead">
+          <option value="no" <%= sel(cfg.to.lead, 'no') %>>Does not get it</option>
+          <option value="to" <%= sel(cfg.to.lead, 'to') %>>Gets it</option>
+          <option value="copy" <%= sel(cfg.to.lead, 'copy') %>>Gets a copy, without any personal link</option>
+        </select>
+      </div>
+    </div>
+    <label class="em-check em-mt"><input type="checkbox" name="fallback" value="1" <%= chk(cfg.fallback) %> <%= ro %> data-tprm-email-fallback> <span>If the questionnaire contact has been removed, send to the supplier's main contact instead<span class="fh-s">They get a sign-in link rather than the personal link</span></span></label>
+    <% } else { %>
+    <div class="em-cols">
+      <div>
+        <p class="em-sub"><%= group === 'supplier' ? 'At the supplier' : group === 'client' ? 'At the client' : 'In your firm' %></p>
+        <label class="em-check"><input type="checkbox" checked disabled> <span><%= rule.to %><% if (rule.toNote) { %><span class="fh-s"><%= rule.toNote %></span><% } %><span class="fh-s">Always gets it: this is who the email is for</span></span></label>
+      </div>
+      <div>
+        <p class="em-sub"><%= group === 'supplier' ? 'At the client and your firm' : 'Copies' %></p>
+        <% ['lead', 'owner', 'sponsor'].filter(k => rule.copies.includes(k)).forEach(k => { %>
+        <label class="em-check"><input type="checkbox" name="copy_<%= k %>" value="1" <%= chk(cfg.copies[k]) %> <%= ro %> data-tprm-email-copy="<%= k %>"> <span><%= copyLabels[k] %><span class="fh-s">as a copy, without any personal link</span></span></label>
+        <% }) %>
+        <% if (!rule.copies.some(k => k !== 'address')) { %><p class="fh-muted em-small">Only an email address can be added as a copy here.</p><% } %>
+      </div>
+    </div>
+    <% if (rule.fallback) { %>
+    <label class="em-check em-mt"><input type="checkbox" name="fallback" value="1" <%= chk(cfg.fallback) %> <%= ro %> data-tprm-email-fallback> <span><%= rule.fallback.label %><span class="fh-s"><%= rule.fallback.note %></span></span></label>
+    <% } %>
+    <% } %>
+    <div class="em-cols em-mt">
+      <div>
+        <label class="em-label" for="em-copies">Also send to</label>
+        <input class="fh-input em-wide" id="em-copies" name="copy_addresses" value="<%= (cfg.copies.addresses || []).join(', ') %>" placeholder="No one" <%= ro %> data-tprm-email-addresses>
+        <span class="fh-s">Any email address, as a copy without any personal link. Separate several with commas.</span>
+      </div>
+      <div>
+        <label class="em-label" for="em-reply">Replies go to</label>
+        <select class="fh-input em-wide" id="em-reply" name="reply_to" <%= ro %> data-tprm-email-reply>
+          <option value="firm" <%= sel(cfg.replyTo.to, 'firm') %>>The firm's reply-to address</option>
+          <option value="lead" <%= sel(cfg.replyTo.to, 'lead') %>>The review lead</option>
+          <option value="address" <%= sel(cfg.replyTo.to, 'address') %>>This address</option>
+        </select>
+        <input class="fh-input em-wide em-mt-s" name="reply_address" value="<%= cfg.replyTo.address %>" placeholder="Address, if you chose This address" aria-label="Reply-to address" <%= ro %> data-tprm-email-reply-address>
+        <span class="fh-s">The firm's address is set in the email sender settings.</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="em-box" aria-labelledby="em-when-h" data-tprm-email-section="when">
+    <h2 class="fh-h2" id="em-when-h">When it sends</h2>
+    <% if (isOwn) { const tr = cfg.trigger; %>
+    <fieldset class="em-when" data-tprm-email-trigger>
+      <legend class="sr-only">When it sends</legend>
+      <label class="em-check"><input type="radio" name="trigger" value="date" <%= chk(tr.type === 'date') %> <%= ro %> data-tprm-email-trigger-type="date"> <span class="em-inline">
+        <label class="sr-only" for="em-days">Days</label><input class="fh-input em-num" type="number" min="0" max="365" id="em-days" name="days" value="<%= tr.days %>" <%= ro %> data-tprm-email-days>
+        <span>days</span>
+        <label class="sr-only" for="em-before">Before or after</label><select class="fh-input" id="em-before" name="when" <%= ro %>><option value="before" <%= sel(tr.when, 'before') %>>before</option><option value="after" <%= sel(tr.when, 'after') %>>after</option></select>
+        <label class="sr-only" for="em-date">The date</label><select class="fh-input" id="em-date" name="date" <%= ro %> data-tprm-email-date><% dates.forEach(x => { %><option value="<%= x.key %>" <%= sel(tr.date, x.key) %>><%= x.label %></option><% }) %></select>
+      </span></label>
+      <label class="em-check em-mt-s"><input type="radio" name="trigger" value="event" <%= chk(tr.type === 'event') %> <%= ro %> data-tprm-email-trigger-type="event"> <span class="em-inline"><span>When</span>
+        <label class="sr-only" for="em-event">What happens</label><select class="fh-input" id="em-event" name="event" <%= ro %> data-tprm-email-event><% events.forEach(x => { %><option value="<%= x.key %>" <%= sel(tr.event, x.key) %>><%= x.label %></option><% }) %></select>
+      </span></label>
+      <label class="em-check em-mt-s"><input type="radio" name="trigger" value="hand" <%= chk(tr.type === 'hand') %> <%= ro %> data-tprm-email-trigger-type="hand"> <span>By hand only<span class="fh-s">Someone in your firm sends it from a supplier page, after seeing who gets it</span></span></label>
+    </fieldset>
+    <div class="em-cols em-mt" data-tprm-email-when-date>
+      <div>
+        <label class="em-label" for="em-repeat">Repeat</label>
+        <select class="fh-input em-wide" id="em-repeat" name="repeat" <%= ro %> data-tprm-email-repeat>
+          <option value="once" <%= sel(cfg.repeat.times > 1 ? 'every' : 'once', 'once') %>>Once</option>
+          <option value="every" <%= sel(cfg.repeat.times > 1 ? 'every' : 'once', 'every') %>>Again, every few days</option>
+        </select>
+        <div class="em-inline em-mt-s" data-tprm-email-repeat-detail>
+          <span>every</span><input class="fh-input em-num" type="number" min="1" max="365" name="repeat_every" value="<%= cfg.repeat.every || 3 %>" aria-label="Days between sends" <%= ro %>><span>days, at most</span>
+          <input class="fh-input em-num" type="number" min="2" max="10" name="repeat_times" value="<%= cfg.repeat.times > 1 ? cfg.repeat.times : 3 %>" aria-label="Times in all" <%= ro %>><span>times in all</span>
+        </div>
+        <span class="fh-s">Only an email sent on a date repeats. Each send is recorded on its own, and nobody gets it more than once a day.</span>
+      </div>
+      <div>
+        <label class="em-label" for="em-stop">Stop when</label>
+        <select class="fh-input em-wide" id="em-stop" name="stop" <%= ro %> data-tprm-email-stop>
+          <% Object.entries(stopLabels).forEach(([k, l]) => { %><option value="<%= k %>" <%= sel(cfg.stop, k) %>><%= l %></option><% }) %>
+        </select>
+        <span class="fh-s">For an email counted from the questionnaire. Otherwise: <%= Object.values(itemStops).map(x => x.charAt(0).toLowerCase() + x.slice(1)).join('; ') %>.</span>
+      </div>
+    </div>
+    <div class="em-sendat em-mt" data-tprm-email-send-at>
+      <div class="em-inline">
+        <label class="em-label-in" for="em-send-hour">Send at</label>
+        <select class="fh-input" id="em-send-hour" name="send_hour" <%= ro %> data-tprm-email-send-hour>
+          <option value="due" <%= sendAt.hour == null ? 'selected' : '' %>>Within the hour it falls due</option>
+          <% hours.forEach(h => { %><option value="<%= h %>" <%= sendAt.hour === h ? 'selected' : '' %>><%= h %>:00</option><% }) %>
+        </select>
+        <span>in the client's time zone</span>
+        <label class="em-check"><input type="checkbox" name="workdays" value="1" <%= chk(sendAt.workdays) %> <%= ro %> data-tprm-email-workdays> <span>Working days only</span></label>
+      </div>
+      <span class="fh-s">For an email sent on a date. Working days are Monday to Friday: one that falls on a Saturday or Sunday goes on the Monday. If it falls due after the hour you pick, it goes later that same day, not the next. When something happens, or by hand, it goes straight away.</span>
+    </div>
+    <% if (startsOn && cfg.trigger.type === 'date') { %><p class="fh-s" data-tprm-email-starts>Counting dates from <%= startsOn %>: earlier ones are not emailed about.</p><% } %>
+    <% } else if (!rule.timed) { %>
+      <p class="em-fixed"><%= rule.event %></p>
+      <p class="fh-s"><%= rule.byHand ? 'Sent when someone in your firm presses Send, so it cannot be turned off.' : 'A standard email keeps the moment it is sent. ' + (rule.once || '') + '.' %></p>
+    <% } else { %>
+      <% if (rule.timed.event) { %>
+        <p class="em-fixed"><%= rule.timed.event %></p>
+        <div class="em-inline em-mt">
+          <label for="em-window">Only within</label>
+          <input class="fh-input em-num" type="number" min="1" max="365" id="em-window" name="window" value="<%= t.window %>" <%= ro %> data-tprm-email-window>
+          <span>days after <%= rule.timed.windowAfter %></span>
+        </div>
+        <span class="fh-s"><%= rule.timed.windowNote %></span>
+      <% } else { %>
+        <div class="em-inline">
+          <label class="sr-only" for="em-days">Days</label>
+          <input class="fh-input em-num" type="number" min="1" max="365" id="em-days" name="days" value="<%= t.days %>" <%= ro %> data-tprm-email-days>
+          <span>days <%= rule.timed.kind %> <%= rule.timed.date %></span>
+        </div>
+        <% if (t.minOpen != null) { %>
+        <label class="em-check em-mt"><input type="checkbox" name="min_open_on" value="1" <%= chk(t.minOpen > 0) %> <%= ro %>> <span>Only if the link was open for at least <input class="fh-input em-num em-num--in" type="number" min="1" max="365" name="min_open" value="<%= t.minOpen > 0 ? t.minOpen : standard.timing.minOpen %>" aria-label="Days the link was open" <%= ro %> data-tprm-email-min-open> days<span class="fh-s">So a supplier given a short deadline is not reminded the moment they get it</span></span></label>
+        <% } %>
+        <% if (t.window != null) { %>
+        <div class="em-inline em-mt">
+          <label for="em-window">And no later than</label>
+          <input class="fh-input em-num" type="number" min="1" max="365" id="em-window" name="window" value="<%= t.window %>" <%= ro %> data-tprm-email-window>
+          <span>days after <%= rule.timed.date.replace(/^the /, 'the ') %></span>
+        </div>
+        <% } %>
+      <% } %>
+      <div class="em-cols em-mt">
+        <div>
+          <label class="em-label" for="em-repeat">Repeat</label>
+          <% if (rule.repeatable) { %>
+          <select class="fh-input em-wide" id="em-repeat" name="repeat" <%= ro %> data-tprm-email-repeat>
+            <option value="once" <%= sel(cfg.repeat.times > 1 ? 'every' : 'once', 'once') %>>Once per <%= rule.timed.per || (kind.startsWith('vendor') ? 'link' : 'recommendation') %></option>
+            <option value="every" <%= sel(cfg.repeat.times > 1 ? 'every' : 'once', 'every') %>>Again, every few days</option>
+          </select>
+          <div class="em-inline em-mt-s" data-tprm-email-repeat-detail>
+            <span>every</span><input class="fh-input em-num" type="number" min="1" max="365" name="repeat_every" value="<%= cfg.repeat.every || 3 %>" aria-label="Days between sends" <%= ro %>><span>days, at most</span>
+            <input class="fh-input em-num" type="number" min="2" max="10" name="repeat_times" value="<%= cfg.repeat.times > 1 ? cfg.repeat.times : 3 %>" aria-label="Times in all" <%= ro %>><span>times in all</span>
+          </div>
+          <span class="fh-s">Each send is recorded on its own, so the hourly check never sends one twice.</span>
+          <% } else { %><p class="em-fixed">Once per <%= rule.timed.per || 'link' %></p><% } %>
+        </div>
+        <div>
+          <label class="em-label" for="em-stop">Stop when</label>
+          <% if (rule.stop && rule.stop.length > 1) { %>
+          <select class="fh-input em-wide" id="em-stop" name="stop" <%= ro %> data-tprm-email-stop>
+            <% rule.stop.forEach(s => { %><option value="<%= s %>" <%= sel(cfg.stop, s) %>><%= stopLabels[s] %></option><% }) %>
+          </select>
+          <% } else { %><p class="em-fixed"><%= stopLabels[(rule.stop || [])[0]] || 'it is sent' %></p><% } %>
+        </div>
+      </div>
+      <div class="em-sendat em-mt" data-tprm-email-send-at>
+        <div class="em-inline">
+          <label class="em-label-in" for="em-send-hour">Send at</label>
+          <select class="fh-input" id="em-send-hour" name="send_hour" <%= ro %> data-tprm-email-send-hour>
+            <option value="due" <%= sendAt.hour == null ? 'selected' : '' %>>Within the hour it falls due</option>
+            <% hours.forEach(h => { %><option value="<%= h %>" <%= sendAt.hour === h ? 'selected' : '' %>><%= h %>:00</option><% }) %>
+          </select>
+          <span>in the client's time zone</span>
+          <label class="em-check"><input type="checkbox" name="workdays" value="1" <%= chk(sendAt.workdays) %> <%= ro %> data-tprm-email-workdays> <span>Working days only</span></label>
+        </div>
+        <span class="fh-s">Working days are Monday to Friday: one that falls on a Saturday or Sunday goes on the Monday. If it falls due after the hour you pick, it goes later that same day, not the next. If what it is about has passed by then, for example a link that ended over the weekend, it is not sent and the next email takes over. Remind and sending by hand go straight away.</span>
+      </div>
+      <% if (also.length) { %><p class="fh-s">Goes with the other standard reminders: <% also.forEach((a, i) => { %><a href="/tprm/settings/emails/<%= a.kind %>/edit"><%= a.name.charAt(0).toLowerCase() + a.name.slice(1) %></a><%= i < also.length - 1 ? ' and ' : '' %><% }) %>. Only the most urgent one goes; each is set on its own page.</p><% } %>
+    <% } %>
+    <% (rule.notes || []).forEach(n => { %><p class="fh-s"><%= n %></p><% }) %>
+  </section>
+
+  <section class="em-box" aria-labelledby="em-which-h" data-tprm-email-section="which">
+    <h2 class="fh-h2" id="em-which-h">Which third parties</h2>
+    <p class="fh-cap">Every condition must be true. The greyed ones are always on.</p>
+    <% if (rule.byHand) { %><p class="fh-s">Sent by hand, so your own conditions do not stop it.</p><% } %>
+    <div class="em-conds">
+      <% rule.guards.forEach(g => { %>
+      <div class="em-cond em-cond--locked" data-tprm-email-guard>
+        <span class="em-cond-what"><%= g[0] %> <%= g[1] %> <%= g[2] %></span>
+        <span class="fh-s">Always on: <%= g[3].charAt(0).toLowerCase() + g[3].slice(1) %></span>
+      </div>
+      <% }) %>
+      <% const rows = conditions.concat(canEdit && !rule.byHand ? [{ field: '', op: 'is', value: '' }] : []); %>
+      <% rows.forEach((c, i) => { const blank = !c.field; %>
+      <div class="em-cond" data-tprm-email-cond="<%= i %>"<%= blank ? ' data-tprm-email-cond-new' : '' %>>
+        <label class="sr-only" for="em-cf-<%= i %>"><%= blank ? 'Add a condition' : 'Condition' %></label>
+        <select class="fh-input" id="em-cf-<%= i %>" name="cond[c<%= i %>][field]" <%= ro %> data-tprm-email-cond-field>
+          <option value=""><%= blank ? 'Add a condition' : 'Choose' %></option>
+          <% conditionFields.forEach(fk => { %><option value="<%= fk %>" <%= sel(c.field, fk) %>><%= fieldLabels[fk] %></option><% }) %>
+        </select>
+        <select class="fh-input" name="cond[c<%= i %>][op]" aria-label="is or is not" <%= ro %>>
+          <% Object.entries(ops).forEach(([k, l]) => { %><option value="<%= k %>" <%= sel(c.op, k) %>><%= l %></option><% }) %>
+        </select>
+        <select class="fh-input em-cond-value" name="cond[c<%= i %>][value]" aria-label="Value" <%= ro %> data-tprm-email-cond-value>
+          <option value="">Choose</option>
+          <% conditionFields.forEach(fk => { if (!(options[fk] || []).length) return; %><optgroup label="<%= fieldLabels[fk] %>" data-field="<%= fk %>"><% options[fk].forEach(o => { %><option value="<%= fk %>:<%= o.value %>" <%= blank ? '' : sel(condValue(c), fk + ':' + o.value) %>><%= o.label %></option><% }) %></optgroup><% }) %>
+        </select>
+        <% if (!blank && canEdit) { %><label class="em-remove"><input type="checkbox" name="cond[c<%= i %>][remove]" value="1"> Remove</label><% } %>
+      </div>
+      <% }) %>
+    </div>
+    <p class="fh-s">Conditions you can add: <%= conditionFields.map(fk => fieldLabels[fk].toLowerCase()).join(', ') %>.</p>
+  </section>
+  <% } %>
+
+  <section class="em-box" aria-labelledby="em-email-h" data-tprm-email-section="email">
+    <h2 class="fh-h2" id="em-email-h">The email</h2>
+    <% [['subject', 'Subject', wording.subject], ['heading', 'Heading', wording.heading]].forEach(([nm, label, list]) => { %>
+    <div class="em-field">
+      <p class="em-label"><%= label %></p>
+      <% list.forEach(x => { const cap = variantCaption(x); %>
+      <% if (cap) { %><label class="fh-s em-cap" for="em-<%= nm %>-<%= x.i %>"><%= cap %></label><% } %>
+      <input class="fh-input em-wide" id="em-<%= nm %>-<%= x.i %>" name="<%= nm %>[v<%= x.i %>]" value="<%= x.text %>" maxlength="200" <%= ro %> <%= cap ? '' : 'aria-label="' + label + '"' %><% if (isOwn && nm === 'heading') { %> placeholder="Left empty, the subject is used"<% } %> data-tprm-email-line="<%= nm %>">
+      <% }) %>
+    </div>
+    <% }) %>
+
+    <div class="em-editor" data-tprm-email-editor>
+      <% if (canEdit) { %>
+      <div class="em-tools" role="group" aria-label="Formatting and inserts" data-tprm-email-tools hidden>
+        <button type="button" class="fh-btn em-tool" data-tprm-email-cmd="bold" aria-label="Bold"><b>B</b></button>
+        <button type="button" class="fh-btn em-tool" data-tprm-email-cmd="italic" aria-label="Italic"><i>I</i></button>
+        <button type="button" class="fh-btn em-tool" data-tprm-email-cmd="list">List</button>
+        <span class="em-pop">
+          <button type="button" class="fh-btn em-tool" aria-haspopup="true" aria-expanded="false" aria-controls="em-pop-link" data-tprm-email-open>Insert link</button>
+          <div class="em-menu" id="em-pop-link" role="group" aria-label="Insert link" hidden>
+            <% if (ownLink) { %><button type="button" class="em-mi" data-tprm-email-link="{link}">This email's own link</button><div class="em-menu-sep"></div><% } %>
+            <% if (!isOwn && typeof namedLinks !== 'undefined' && namedLinks.length) { %><p class="em-menu-h">Files and pages</p><% namedLinks.forEach(l => { %><button type="button" class="em-mi" data-tprm-email-link="<%= l.href %>" data-tprm-email-link-label="<%= l.label %>"><%= l.label %><span class="fh-s"><%= l.note %></span></button><% }) %><div class="em-menu-sep"></div><% } %>
+            <% if (isOwn) { linkMenu.forEach(l => { %><% if (l.head) { %><p class="em-menu-h"><%= l.head %></p><% } %><button type="button" class="em-mi" data-tprm-email-link="<%= l.href %>" data-tprm-email-link-label="<%= l.label %>"><%= l.label %><span class="fh-s"><%= l.note %></span></button><% }) %><div class="em-menu-sep"></div><% } %>
+            <label class="em-menu-h" for="em-link-url">Any web address</label>
+            <div class="em-menu-row"><input class="fh-input" id="em-link-url" placeholder="https://" autocomplete="off" data-tprm-email-link-url><button type="button" class="fh-btn em-small-btn" data-tprm-email-link="url">Insert</button></div>
+            <p class="fh-s em-menu-err" role="alert" data-tprm-email-link-error></p>
+          </div>
+        </span>
+        <span class="em-pop">
+          <button type="button" class="fh-btn em-tool" aria-haspopup="true" aria-expanded="false" aria-controls="em-pop-field" data-tprm-email-open>Insert field</button>
+          <div class="em-menu" id="em-pop-field" role="menu" aria-label="Insert field" hidden>
+            <% fields.forEach(x => { %><button type="button" class="em-mi" role="menuitem" data-tprm-email-field="<%= x.key %>"><%= x.label %></button><% }) %>
+            <% if (autos.length) { %><div class="em-menu-sep" role="separator"></div><p class="em-menu-h" role="presentation">A list that fills itself, as its own paragraph</p><% autos.forEach(a => { %><button type="button" class="em-mi" role="menuitem" data-tprm-email-auto-add="<%= a.key %>"><%= a.label %></button><% }) %><% } %>
+          </div>
+        </span>
+        <% if (wording.button.length) { %><button type="button" class="fh-btn em-tool" data-tprm-email-cmd="button">Add a button</button><% } %>
+        <% if (conds.length) { %>
+        <span class="em-pop">
+          <button type="button" class="fh-btn em-tool" aria-haspopup="true" aria-expanded="false" aria-controls="em-pop-if" data-tprm-email-open>Show only if</button>
+          <div class="em-menu" id="em-pop-if" role="menu" aria-label="Show the current paragraph only if" hidden>
+            <p class="em-menu-h" role="presentation">Show the paragraph you are in only if</p>
+            <% conds.forEach(c => { %><button type="button" class="em-mi" role="menuitem" data-tprm-email-wrap="<%= c.key %>"><%= c.label %></button><% }) %>
+          </div>
+        </span>
+        <% } %>
+      </div>
+      <% } %>
+      <div class="em-blocks" data-tprm-email-blocks>
+      <% wording.blocks.forEach((b, n) => { %><%- include('partials/tprm_email_block', { b, n, canEdit, conds }) %><% }) %>
+      </div>
+      <% if (canEdit) { %>
+      <div class="em-endline" hidden data-tprm-email-endline><button type="button" class="em-linkbtn" data-tprm-email-add-end>Add a paragraph</button></div>
+      <p class="sr-only" role="status" aria-live="polite" data-tprm-email-said></p>
+      <template data-tprm-email-tpl="para"><%- include('partials/tprm_email_block', { b: { type: 'para', text: '', when: '', otherwise: false, auto: '', whenLabel: '', autoLabel: '', editorHtml: '' }, n: '__i__', canEdit, conds }) %></template>
+      <% if (autos.length) { %><template data-tprm-email-tpl="auto"><%- include('partials/tprm_email_block', { b: { type: 'auto', text: '', when: '', otherwise: false, auto: '', whenLabel: '', autoLabel: '', editorHtml: '' }, n: '__i__', canEdit, conds }) %></template><% } %>
+      <div class="em-add" id="em-add" data-tprm-email-add>
+        <label class="em-label" for="em-new">Add a paragraph</label>
+        <textarea class="fh-input em-src" id="em-new" name="new_block[text]" rows="2" maxlength="2000" placeholder="Type a paragraph; leave empty to add nothing" data-tprm-email-new></textarea>
+        <div class="em-inline em-mt-s">
+          <label for="em-new-if" class="em-small">Show only if</label>
+          <select class="fh-input" id="em-new-if" name="new_block[when]"><option value="">Always</option><% conds.forEach(c => { %><option value="<%= c.key %>"><%= c.label %></option><% }) %></select>
+          <label for="em-new-auto" class="em-small">or a self-filling list</label>
+          <select class="fh-input" id="em-new-auto" name="new_block[auto]"><option value="">None</option><% autos.forEach(a => { %><option value="<%= a.key %>"><%= a.label %></option><% }) %></select>
+          <label for="em-new-after" class="em-small">after paragraph</label>
+          <select class="fh-input" id="em-new-after" name="new_block[after]"><option value="">the last one</option><% wording.blocks.forEach((b, n) => { %><option value="<%= n + 1 %>"><%= n + 1 %></option><% }) %></select>
+        </div>
+      </div>
+      <% } %>
+    </div>
+
+    <div class="em-after">
+    <div class="em-field em-light" id="em-button">
+      <% if (isOwn) { %>
+      <label class="em-check em-light-head"><input type="checkbox" name="button_on" value="1" <%= chk(wording.buttonOn) %> <%= ro %> data-tprm-email-button-on> <span>Add a button<span class="fh-s">Left out for anyone the link does not work for, and in copies</span></span></label>
+      <div class="em-cols em-mt-s">
+        <div>
+          <label class="em-label" for="em-button-0">Button words</label>
+          <input class="fh-input em-wide em-line" id="em-button-0" name="button[v0]" value="<%= (wording.button[0] || {}).text || '' %>" maxlength="200" <%= ro %> data-tprm-email-button-text>
+        </div>
+        <div>
+          <label class="em-label" for="em-button-link">Links to</label>
+          <select class="fh-input em-wide" id="em-button-link" name="button_link" <%= ro %> data-tprm-email-button-link>
+            <% linkMenu.forEach(l => { %><option value="<%= l.key %>" <%= sel(wording.buttonLink, l.key) %>><%= l.label %></option><% }) %>
+            <option value="url" <%= sel(wording.buttonLink, 'url') %>>A web address</option>
+          </select>
+          <input class="fh-input em-wide em-mt-s" name="button_url" value="<%= wording.buttonUrl %>" placeholder="https://" aria-label="Web address for the button" <%= ro %> data-tprm-email-button-url>
+        </div>
+      </div>
+      <% } else if (wording.button.length) { %>
+      <label class="em-check em-light-head"><input type="checkbox" name="button_on" value="1" <%= chk(wording.buttonOn) %> <%= ro %> data-tprm-email-button-on> <span>Button, linked to this email's own link<span class="fh-s">Left out when there is no link, for example in a copy</span></span></label>
+      <% wording.button.forEach(x => { const cap = variantCaption(x); %>
+      <% if (cap) { %><label class="fh-s em-cap" for="em-button-<%= x.i %>"><%= cap %></label><% } %>
+      <input class="fh-input em-wide em-line" id="em-button-<%= x.i %>" name="button[v<%= x.i %>]" value="<%= x.text %>" maxlength="200" <%= ro %> <%= cap ? '' : 'aria-label="Button wording"' %> data-tprm-email-button-text>
+      <% }) %>
+      <% } else { %><p class="fh-s">This email has no link of its own, so it has no button.</p><% } %>
+    </div>
+
+    <div class="em-field em-light" data-tprm-email-small>
+      <p class="em-light-head">Small print</p>
+      <% if (isOwn) { %><div class="em-locked" data-tprm-email-locked><%- noteHtml('linkFoot') %><span class="fh-s"><%= noteReason %>. Added whenever the questionnaire contact's own link is in the email.</span></div><% } %>
+      <% wording.smallPrint.forEach(x => { const cap = variantCaption(x); %>
+      <% if (cap) { %><p class="fh-s em-cap"><%= cap %></p><% } %>
+      <% if (!x.locked) { %><textarea class="fh-input em-src em-line" name="small[v<%= x.i %>]" rows="2" maxlength="2000" aria-label="Small print<%= cap ? ', ' + cap : '' %>" <%= ro %>><%= x.text %></textarea><% } %>
+      <% if (x.note) { %><div class="em-locked" data-tprm-email-locked><%- noteHtml(x.note) %><span class="fh-s"><%= noteReason %></span></div><% } %>
+      <% }) %>
+    </div>
+
+    <div class="em-inline">
+      <label class="em-check"><input type="checkbox" name="letterhead" value="1" <%= chk(wording.letterhead) %> <%= ro %>> <span>Use the firm letterhead</span></label>
+    </div>
+    <% if (signature.shown && !cv) { %>
+    <div class="em-sig" data-tprm-email-signature>
+      <input type="hidden" name="signature_shown" value="1" <%= ro %>>
+      <label class="em-check"><input type="checkbox" name="signature" value="1" <%= chk(signature.on) %> <%= ro %> data-tprm-email-signature-on> <span>Sign off with a personal signature<span class="fh-s"><%= signature.own ? 'The review lead\'s name, job title and phone, from their profile; when sent by hand, whoever sends it.' : signature.who === 'sender' ? 'The name, job title and phone of whoever sends it, from their profile.' : 'The review lead\'s name, job title and phone, from their profile.' + (signature.remind ? ' When someone sends it with Remind, it signs off as them.' : '') %></span></span></label>
+      <p class="fh-s em-sig-note" data-tprm-email-signature-note><% if (signature.who === 'lead' && signature.example && signature.noLead) { %>The example has no review lead, so no signature is added.<% } else if (signature.who === 'lead' && signature.example && !signature.self) { %><%= signature.has ? 'The preview shows ' + signature.person + '\'s signature.' : signature.person + ' has not set a signature yet, so none is added for this example.' %><% } else if (signature.has) { %>The preview shows your signature<%= signature.who === 'lead' && !signature.example ? ', standing in for the review lead\'s' : '' %>. <a href="/tprm/profile" data-tprm-email-signature-profile>Change it on your profile</a>.<% } else { %>You have not set a signature yet. <a href="/tprm/profile" data-tprm-email-signature-profile>Set it on your profile</a>.<% } %></p>
+    </div>
+    <% } %>
+    <% if (!cv) { %>
+    <div class="em-field em-light em-files" id="em-files" data-tprm-email-files>
+      <p class="em-light-head">Files</p>
+      <% if (!fileList) { %><p class="fh-s">Save the email first, then attach files to it.</p><% } else { %>
+      <% if (fileList.length) { %>
+      <ul class="em-client-list">
+        <% fileList.forEach(f => { %><li data-tprm-email-file="<%= f.id %>"><%= f.name %> <span class="fh-s em-inline-s"><%= f.size %></span><% if (canEdit) { %> <button class="em-linkbtn" type="submit" form="em-aux" formaction="<%= base %>/files/<%= f.id %>/remove" data-tprm-email-file-remove>Remove</button><% } %></li><% }) %>
+      </ul>
+      <% } %>
+      <% if (canEdit && fileList.length < fileLimits.files) { %>
+      <div class="em-inline em-mt-s">
+        <label class="sr-only" for="em-file">File to attach</label>
+        <input class="fh-input" type="file" id="em-file" name="file" form="em-file-form" accept=".pdf,.docx,.xlsx,.png,.jpg,.jpeg" data-tprm-email-file-input>
+        <button class="fh-btn em-small-btn" type="submit" form="em-file-form" data-tprm-email-file-add>Attach a file</button>
+      </div>
+      <% } %>
+      <span class="fh-s">Each person gets their own download link, which works for 30 days; copies get theirs. Up to <%= fileLimits.files %> files: PDF, Word, Excel, PNG or JPG, <%= fileLimits.fileBytes / 1048576 %> MB each and <%= fileLimits.totalBytes / 1048576 %> MB in all. Adding or removing a file saves at once, so save other changes first.</span>
+      <% } %>
+    </div>
+    <% } %>
+    <% if (clientList && !cv) { %>
+    <div class="em-field em-light em-clients" data-tprm-email-clients>
+      <p class="em-light-head">Wording for one client</p>
+      <% if (clientList.have.length) { %>
+      <ul class="em-client-list">
+        <% clientList.have.forEach(c => { %><li data-tprm-email-client="<%= c.id %>"><a href="<%= base %>/clients/<%= c.id %>/edit"><%= c.name %></a> gets its own version<% if (canEdit) { %> <button class="em-linkbtn" type="submit" form="em-aux" formaction="<%= base %>/clients/<%= c.id %>/remove" data-tprm-email-client-remove>Remove</button><% } %></li><% }) %>
+      </ul>
+      <% } else { %><p class="fh-s">Every client gets the wording above.</p><% } %>
+      <% if (canEdit && clientList.free.length) { %>
+      <div class="em-inline em-mt-s">
+        <label class="sr-only" for="em-client-pick">Client</label>
+        <select class="fh-input" id="em-client-pick" name="client" form="em-client-form" data-tprm-email-client-pick><% clientList.free.forEach(c => { %><option value="<%= c.id %>"><%= c.name %></option><% }) %></select>
+        <button class="fh-btn em-small-btn" type="submit" form="em-client-form" data-tprm-email-client-add>Add a version for one client</button>
+      </div>
+      <span class="fh-s">That client's emails use its version; everyone else gets the wording above. Save your changes here first.</span>
+      <% } %>
+    </div>
+    <% } %>
+    </div>
+
+    <details class="em-help" data-tprm-email-help>
+      <summary>How to write it without the buttons</summary>
+      <% if (isOwn) { %>
+      <p>Leave a blank line between paragraphs. Start lines with "- " for a list. **Bold**, *italic*, [words](https://example.com) for a link to a web address that starts with https://. For a link from the list, write [words]({link:name}), where name is one of: <%= linkMenu.map(l => l.key + ' (' + l.label.toLowerCase() + ')').join(', ') %>.</p>
+      <% } else { %>
+      <p>Leave a blank line between paragraphs. Start lines with "- " for a list. **Bold**, *italic*, [words](https://example.com) for a link, and [words]({link}) for this email's own link. Links must start with https:// or http://, or be mailto:.</p>
+      <% if (typeof namedLinks !== 'undefined' && namedLinks.length) { %><p>For the recommendation report, write [words]({link:report}). It opens the PDF in the client's Supplier assurance portal after they sign in; in a copy it shows as plain words.</p><% } %>
+      <% } %>
+      <p>Fields fill themselves: <%= fields.map(x => '{' + x.key + '}').join(', ') %>. Give text for when a field is empty like this: {name, or 'there'}.</p>
+      <p>Field values are always shown as plain text; nothing typed here can add code to an email.</p>
+    </details>
+  </section>
+</form>
+<% if ((clientList || fileList) && !cv) { %>
+<form id="em-aux" method="POST" action="<%= base %>/edit" hidden><input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="row_version" value="<%= rowVersion %>"></form>
+<form id="em-client-form" method="GET" action="<%= base %>/clients" hidden></form>
+<form id="em-file-form" method="POST" action="<%= base %>/files" enctype="multipart/form-data" hidden><input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="row_version" value="<%= rowVersion %>"></form>
+<% } %>
+
+<aside class="em-side">
+  <section class="em-box" aria-labelledby="em-prev-h" data-tprm-email-preview-box>
+    <div class="em-side-head">
+      <h2 class="fh-h2" id="em-prev-h">Preview</h2>
+      <form method="GET" action="<%= formBase %>/edit" class="em-inline" data-tprm-email-example-form>
+        <label class="sr-only" for="em-example">Example third party</label>
+        <select class="fh-input em-example" id="em-example" name="example" data-tprm-email-example>
+          <% if (!examples.length) { %><option value="">Sample details</option><% } %>
+          <% examples.forEach(x => { %><option value="<%= x.id %>" <%= sel(example, x.id) %>>Example: <%= x.label %></option><% }) %>
+        </select>
+        <% if (isOwn && previewRoles.length > 1) { %>
+        <label class="sr-only" for="em-preview-to">Example recipient</label>
+        <select class="fh-input em-example" id="em-preview-to" name="preview_to" data-tprm-email-preview-to>
+          <% previewRoles.forEach(x => { %><option value="<%= x.key %>" <%= sel(previewRole, x.key) %>>As <%= x.label.charAt(0).toLowerCase() + x.label.slice(1) %></option><% }) %>
+        </select>
+        <% } %>
+        <button class="fh-btn em-small-btn" type="submit" data-tprm-email-example-go>Show</button>
+      </form>
+    </div>
+    <% if (isOwn) { %>
+    <p class="fh-s em-to">To <%= previewTo.name || 'the person' %>, <%= (previewTo.label || '').charAt(0).toLowerCase() + (previewTo.label || '').slice(1) %><%= previewFound ? '' : ', with sample details' %>. Links in the preview are examples and open nothing.</p>
+    <% } else { %>
+    <p class="fh-s em-to">To <%= previewTo.name || 'the person' %><%= group === 'supplier' ? ' at the supplier' : '' %>. Links in the preview are examples and open nothing.</p>
+    <% } %>
+    <div class="em-view" data-tprm-email-view>
+      <button class="fh-btn em-small-btn" type="submit" form="em-form" formaction="<%= formBase %>/preview" formtarget="em-preview" name="as" value="html" data-tprm-email-show="html">The email</button>
+      <button class="fh-btn em-small-btn" type="submit" form="em-form" formaction="<%= formBase %>/preview" formtarget="em-preview" name="as" value="text" data-tprm-email-show="text">Plain text</button>
+      <button class="fh-btn em-small-btn" type="submit" form="em-form" formaction="<%= formBase %>/preview" formtarget="em-preview" name="as" value="copy" data-tprm-email-show="copy">As a copy</button>
+    </div>
+    <iframe class="em-frame" name="em-preview" title="Preview of <%= name %>" sandbox src="<%= formBase %>/preview<%= exQ %><%= isOwn && previewRole ? (exQ ? '&' : '?') + 'preview_to=' + previewRole : '' %>" data-tprm-email-frame></iframe>
+    <% if (canEdit) { %>
+    <div class="em-inline em-mt">
+      <button class="fh-btn" type="submit" form="em-form" name="intent" value="test" data-tprm-email-test>Send me a test</button>
+      <% if (!cv) { %><button class="fh-btn" type="submit" form="em-form" name="intent" value="who" data-tprm-email-who>See who would get it</button><% } %>
+    </div>
+    <p class="fh-s">The test goes only to you<%= toEmail ? ', at ' + toEmail : '' %>, with the example's details and an example link.</p>
+    <% } else if (!cv) { %>
+    <p class="em-inline em-mt"><a class="fh-btn" href="<%= base %>/edit?who=1<%= example ? '&example=' + example : '' %>#em-who" data-tprm-email-who>See who would get it</a></p>
+    <% } %>
+    <% if (who) { %>
+    <div class="em-who" id="em-who" data-tprm-email-who-list>
+      <p class="em-label">Who would get it<%= who.example ? ' for ' + who.example : '' %></p>
+      <% if (who.people.length) { %><ul><% who.people.forEach(p => { %><li><%= p.name || p.email %><%= p.name ? ' (' + p.email + ')' : '' %><span class="fh-s"><%= p.as %></span></li><% }) %></ul><% } %>
+      <% if (who.note) { %><p class="fh-s"><%= who.note %></p><% } %>
+    </div>
+    <% } %>
+  </section>
+
+  <% if (cv) { %>
+  <section class="em-box" aria-labelledby="em-cmp-h" data-tprm-email-compare>
+    <h2 class="fh-h2" id="em-cmp-h">Compared with your firm's wording</h2>
+    <% if (!differences.length) { %><p class="em-p">The same as your firm's wording. Change it here and save to give <%= cv.name %> its own version.</p><% } else { %>
+    <ul class="em-list" data-tprm-email-differences><% differences.forEach(x => { %><li><%= x %></li><% }) %></ul><% } %>
+    <p class="em-p"><a href="#em-history">History of changes</a>, shared with the email</p>
+  </section>
+  <% } else if (!isOwn) { %>
+  <section class="em-box" aria-labelledby="em-cmp-h" data-tprm-email-compare>
+    <h2 class="fh-h2" id="em-cmp-h">Compared with the standard</h2>
+    <% if (!differences.length) { %>
+    <p class="em-p">No changes. If you change something, it is listed here, and Reset to standard puts back the wording, people, timing and conditions above.</p>
+    <% } else { %>
+    <ul class="em-list" data-tprm-email-differences><% differences.forEach(x => { %><li><%= x %></li><% }) %></ul>
+    <p class="fh-s">Reset to standard puts all of this back.</p>
+    <% } %>
+    <% if (legacyOnly) { %><p class="fh-s">The wording above includes words your firm saved before this editor. They are sent as they are until you save here.</p><% } %>
+    <p class="em-p"><a href="#em-history">History of changes</a></p>
+  </section>
+  <% } %>
+
+  <section class="em-box" aria-labelledby="em-checks-h" data-tprm-email-checks>
+    <h2 class="fh-h2" id="em-checks-h">Checks</h2>
+    <ul class="em-checks">
+      <% checks.forEach(c => { %><li><span class="em-mark" aria-hidden="true"><%= c.ok === true ? '✓' : '!' %></span><span><%= c.text %></span></li><% }) %>
+    </ul>
+  </section>
+
+  <section class="em-box" aria-labelledby="em-history" data-tprm-email-history>
+    <h2 class="fh-h2" id="em-history">History of changes</h2>
+    <% if (!history.length) { %><p class="em-p fh-muted"><%= isOwn ? 'Not saved yet.' : 'No changes yet: it has always been the standard email.' %></p><% } else { %>
+    <ol class="em-hist">
+      <% history.forEach((v, i) => { %>
+      <li data-tprm-email-version="<%= v.id %>">
+        <span class="em-hist-when"><%= when(v.saved_at) %>, <%= v.saved_by_name || 'someone no longer here' %><%= i === 0 ? ' (in use)' : '' %></span>
+        <span class="fh-s"><%= v.summary || (v.is_standard ? 'Back to the standard email.' : 'Wording saved: ' + (v.subject ? 'subject "' + v.subject + '"' : 'opening and closing words') + '.') %></span>
+        <span class="em-inline">
+          <a href="<%= base %>/preview?v=<%= v.id %><%= example ? '&example=' + example : '' %>" target="em-preview">Preview</a>
+          <% if (canEdit && i > 0) { %>
+          <form method="POST" action="<%= base %>/versions/<%= v.id %>/restore" class="fh-inline">
+            <input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="row_version" value="<%= rowVersion %>">
+            <button class="em-linkbtn" type="submit">Put this back</button>
+          </form>
+          <% } %>
+        </span>
+      </li>
+      <% }) %>
+    </ol>
+    <% } %>
+  </section>
+</aside>
+</div>
+</div>
+<%- include('partials/footer') %>

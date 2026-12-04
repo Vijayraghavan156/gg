@@ -33,7 +33,7 @@
   <div><h1>Recommendation for <%= party %></h1>
     <p class="cv-sub"><span class="eyebrow" data-tprm-portal-eyebrow><%= p.typeLabel %> · version <%= r.version %></span> · <%= r.status === 'issued' ? 'issued ' + day(r.issued_at) + ' by ' + firmName : '' %><% if (r.status !== 'issued') { %><%- include('partials/tprm_status', { text: 'Replaced by version ' + dash(r.superseded_by_version), attrs: 'data-tprm-portal-superseded' }) %><% } %><% if (r.status === 'issued') { %> · <a href="<%= base %>/recommendations/<%= r.id %>/report.pdf" data-tprm-portal-report>Download the report (PDF)</a><% } %></p>
     <% if (p.canDecide && !p.decision) { %><a class="cv-btn cv-btn-p cv-phone cv-mt" href="#decision">Go to your decision</a><% } %>
-    <p class="cv-sub"><%= { proposed: 'Not in use yet', in_use: 'In use', exited: 'Ended' }[p.thirdParty.status] || '' %> · <%- ap ? include('partials/tprm_status', { text: headText, tone: headTone, attrs: 'data-tprm-approval="' + escapeHtml(ap.state) + '"' + (ap.pending ? ' data-tprm-portal-pending="' + escapeHtml(ap.pending) + '"' : '') }) : '<span data-tprm-approval=""></span>' %></p>
+    <p class="cv-sub"><% if (!(ap && !p.waiting && !ap.pending && ap.state === 'exiting')) { %><%= { proposed: 'Not in use yet', in_use: 'In use', exiting: 'Exiting', exited: 'Ended' }[p.thirdParty.status] || '' %> · <% } %><%- ap ? include('partials/tprm_status', { text: headText, tone: headTone, attrs: 'data-tprm-approval="' + escapeHtml(ap.state) + '"' + (ap.pending ? ' data-tprm-portal-pending="' + escapeHtml(ap.pending) + '"' : '') }) : '<span data-tprm-approval=""></span>' %></p>
   </div>
 </div>
 <div class="cv-grid cv-g-side">
@@ -88,9 +88,9 @@
 <% } %>
 <% if (p.conditionTracking) { %><%- include('tprm_portal_conditions') %><% } %>
 <section class="cv-card cv-mb" data-tprm-portal-evidence>
-  <h2>Files shared with you</h2>
-  <% if (!p.evidence.length) { %><p class="cv-cap" style="margin-bottom:0"><%= firmName %> has not shared files from this review yet.</p>
-  <% } else { %><div class="cv-scroll"><table class="cv-t cv-mt"><thead><tr><th class="cv-first">File</th><th>Size</th><th>Shared</th></tr></thead><tbody>
+  <h2>Files shared with this recommendation</h2>
+  <% if (!p.evidence.length) { %><p class="cv-cap" style="margin-bottom:0" data-tprm-portal-no-files>No files have been shared with you with this recommendation.</p>
+  <% } else { %><p class="cv-cap"><%= p.evidence.length %> file<%= p.evidence.length === 1 ? '' : 's' %> shared with you by <%= firmName %>.</p><div class="cv-scroll"><table class="cv-t cv-mt"><thead><tr><th class="cv-first">File</th><th>Size</th><th>Shared on</th></tr></thead><tbody>
     <% p.evidence.forEach(e => { %><tr data-tprm-portal-file="<%= e.id %>"><td class="cv-first"><a href="<%= base %>/recommendations/<%= r.id %>/evidence/<%= e.id %>/download"><%= e.original_name %></a></td><td><%= size(e.size_bytes) %></td><td><%= day(e.released_at) %></td></tr><% }) %>
   </tbody></table></div><% } %>
 </section>
@@ -110,10 +110,11 @@
   <h2>Your decision</h2>
   <% if (p.decision) { const d = p.decision; %>
     <div class="cv-mt" data-tprm-portal-decided="<%= d.outcome %>">
-      <div><strong><%= p.labels[d.outcome] %></strong></div><div class="cv-s"><%= dash(d.decided_by_name) %> · <%= day(d.decided_at) %></div>
+      <div><strong><%= p.labels[d.outcome] %><% if (d.planned_exit_date) { %> by <%= day(d.planned_exit_date) %><% } %></strong></div><div class="cv-s"><%= dash(d.decided_by_name) %> · <%= day(d.decided_at) %></div>
       <% if (d.diverges && d.accepts_risk) { %><div class="cv-mt" data-tprm-portal-risk-accepted><%- include('partials/tprm_status', { text: 'Less cautious than the recommendation. Risk accepted until ' + day(d.risk_acceptance_until) + '.', tone: 'attention' }) %></div>
       <% } else if (d.diverges) { %><div class="cv-mt" data-tprm-portal-stricter><%- include('partials/tprm_status', { text: 'Stricter than the recommendation (' + r.outcome_label + ').', tone: 'quiet' }) %></div><% } %>
       <% if (d.rationale) { %><div class="cv-pre cv-mt"><%= d.rationale %></div><% } %>
+      <% if (d.requested_changes) { %><div class="cv-pre cv-mt" data-tprm-portal-requested-changes><strong>Requested changes to conditions:</strong> <%= d.requested_changes %></div><% } %>
       <% if (d.replaced_by_version) { %><div class="cv-s cv-mt" data-tprm-portal-decision-replaced>Replaced by the decision on version <%= d.replaced_by_version %></div>
       <% } else if (p.revisingDecided) { %><div class="cv-s cv-mt" data-tprm-portal-revising-decided>Your consultants are revising this recommendation after your decision. Your decision stands until you decide on the revised version.</div><% } %>
     </div>
@@ -138,9 +139,17 @@
       <div class="cv-field" data-tprm-decision-rationale><label for="decision-rationale">Your reasons <span class="cv-s">(optional when you follow the advice)</span></label>
         <textarea class="cv-in" id="decision-rationale" name="rationale" rows="4" maxlength="<%= D.LIMITS.rationale %>"><%= v.rationale || '' %></textarea>
         <small>Required if your decision differs from the recommendation, or to say what more information you need.</small></div>
+      <div class="cv-field" data-tprm-requested-changes><label for="decision-requested-changes">Requested changes to conditions <span class="cv-s">(optional)</span></label>
+        <textarea class="cv-in" id="decision-requested-changes" name="requested_changes" rows="2" maxlength="4000"><%= v.requested_changes || '' %></textarea>
+        <small>Use this when you accept with conditions and want a date, wording or condition amended. Your review lead will see this beside the conditions.</small></div>
       <div class="cv-field" data-tprm-risk-acceptance><label for="decision-risk-until">Your acceptance of the risk ends</label>
         <input class="cv-in" id="decision-risk-until" type="date" name="risk_acceptance_until" value="<%= v.risk_acceptance_until || '' %>">
         <small>Only when your decision is less cautious than the recommendation.</small></div>
+      <% if (a.type === 'reassessment') { %>
+      <div class="cv-field" data-tprm-planned-exit><label for="decision-planned-exit">Planned exit date</label>
+        <input class="cv-in" id="decision-planned-exit" type="date" name="planned_exit_date" value="<%= v.planned_exit_date || '' %>">
+        <small>For Exit. The third party stays in Exiting until this date, keeping findings, conditions and supplier access live.</small></div>
+      <% } %>
       <button class="cv-btn cv-btn-p cv-btn-w cv-mt" type="submit" data-tprm-decide>Record decision</button>
       <p class="cv-s cv-mt" style="margin-bottom:0">Your decision is final for version <%= r.version %>. If <%= firmName %> later revises this recommendation, you will be asked to decide again.</p>
     </form>

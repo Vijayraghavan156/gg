@@ -163,11 +163,13 @@ test('/tprm lists only the firm\'s TPRM clients and switches TPRM on for an exis
   const otherFirm = Number((await db.prepare("INSERT INTO firms (name) VALUES ('Other TPRM Firm')").run()).lastInsertRowid);
   const foreign = await insertWorkspace('Foreign TPRM Client', { firm: otherFirm, tprm: true });
 
-  const page = await client.get('/tprm');
+  const page = await client.get('/tprm?clients=all');
   assert.equal(page.status, 200);
   const listed = section(page.text, 'data-tprm-client-list');
-  assert.match(listed, new RegExp(`href="/tprm/clients/${tprm}"`));
-  assert.doesNotMatch(listed, new RegExp(`href="/tprm/clients/${isoOnly}"`), 'an ISO-only client is not a TPRM client');
+  assert.match(listed, new RegExp(`href="/tprm\\?client=${tprm}&amp;clients=all" data-tprm-client-row="${tprm}"`));
+  assert.doesNotMatch(listed, new RegExp(`data-tprm-client-row="${isoOnly}"`), 'an ISO-only client is not a TPRM client');
+  const picked = await client.get(`/tprm?client=${tprm}`);
+  assert.match(picked.text, new RegExp(`href="/tprm/clients/${tprm}" data-tprm-register-link`), 'picking a client offers its register');
   assert.doesNotMatch(page.text, /Foreign TPRM Client/, 'another firm\'s client is never listed');
   assert.match(section(page.text, 'data-tprm-available'), new RegExp(`action="/tprm/clients/${isoOnly}/enable"`));
 
@@ -179,7 +181,7 @@ test('/tprm lists only the firm\'s TPRM clients and switches TPRM on for an exis
 
   const enable = await client.post(`/tprm/clients/${isoOnly}/enable`, {});
   assert.equal(enable.status, 302);
-  assert.match(enable.location, new RegExp(`^/tprm/clients/${isoOnly}\\?`));
+  assert.match(enable.location, new RegExp(`^/tprm/clients/${isoOnly}/settings\\?[^#]*#rulebooks$`), 'a client switched on goes to its rulebooks');
   assert.equal(await tpEnabled(isoOnly), true);
   assert.ok(await db.prepare(`SELECT 1 FROM audit_log WHERE action='tprm_service_enabled' AND workspace_id=?`).get(isoOnly));
   assert.equal((await client.get(`/tprm/clients/${isoOnly}`)).status, 200);

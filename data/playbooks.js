@@ -179,16 +179,110 @@ const RISK_WORKSHOP = {
   ],
 };
 
+const TPRM_PROGRAMME = {
+  id: 'third-party-risk',
+  title: 'Third-party risk programme - start to finish',
+  blurb: 'Run a client\'s third-party risk programme end to end: build the register, confirm criticality, gather answers and evidence, issue a clear recommendation, record the client decision, and track conditions.',
+  whoToInvite: [
+    'Client sponsor or decision owner (approves, approves with conditions, or rejects)',
+    'Client coordinator or procurement lead (provides the supplier list and contracts)',
+    'Client lead and review lead from the consulting firm',
+    'Supplier security contact (for the questionnaire, clarifications, and condition evidence)',
+  ],
+  prework: [
+    'Check that Third-party risk is switched on for the client and confirm the client\'s rulebooks, time zone, and named client decision owner.',
+    'Set your display name and email signature in Your profile, and verify the firm\'s display name and email templates in TPRM Settings.',
+    'Ask the client for their current supplier list (Excel or CSV) with service descriptions, contract end dates, and primary contacts.',
+  ],
+  segments: [
+    {
+      time: 'Stage 1',
+      title: 'Build the register and set leads',
+      script: [
+        'Import the client\'s supplier spreadsheet (.xlsx or .csv), map columns, review flagged duplicates, and confirm contract end dates.',
+        'Set the client lead on the client page so everyone knows who oversees the programme, and assign a review lead on each assessment.',
+        'For any wrongly added duplicate with no review started, delete or merge it before starting assessments.',
+      ],
+      decisions: ['Clean supplier register with services', 'Client lead assigned', 'Client decision owner invited'],
+    },
+    {
+      time: 'Stage 2',
+      title: 'Scope and confirm criticality',
+      script: [
+        'Start an onboarding or reassessment review and select the services in scope.',
+        'Answer the scoping questions on data handled, operational impact, system access, regulation, delivery model, and replaceability.',
+        'Review the scored criticality (Critical, High, Medium, or Low) and confirm it. Criticality sets the questionnaire depth and reassessment cycle.',
+      ],
+      decisions: ['Services in scope', 'Confirmed criticality rating'],
+    },
+    {
+      time: 'Stage 3',
+      title: 'Prepare and send the questionnaire',
+      script: [
+        'Open the Questionnaire step to inspect the assembled questions, client rulebooks, and any added templates.',
+        'Create the supplier link with "Email the link to them" ticked and preview the email before sending.',
+        'Track progress from Questionnaires out and send reminders or extend the link when needed.',
+      ],
+      decisions: ['Supplier recipient and link expiry', 'Any extra questionnaires attached'],
+    },
+    {
+      time: 'Stage 4',
+      title: 'Review answers, evidence, and findings',
+      script: [
+        'Once submitted, check Brevis\'s suggested conclusions and findings if AI review is enabled, then record your own judgement on every answer.',
+        'Verify that required evidence has an actual file attached rather than a document name alone, and ask clarifications where answers are incomplete.',
+        'Raise findings for real gaps, share them with the supplier to agree a fix, and keep client-to-consultant discussion in the private channel unless you choose to share with the supplier.',
+      ],
+      decisions: ['Reviewed conclusions on all answers', 'Open findings shared with supplier and visible to client', 'Answers review closed'],
+    },
+    {
+      time: 'Stage 5',
+      title: 'Issue the recommendation and record the client decision',
+      script: [
+        'Draft the recommendation: choose the outcome, state the risk that remains, write plain reasons, and add any conditions with owners and due dates.',
+        'Release the evidence files the client should see and check any warning about open supplier replies or clarifications before issuing.',
+        'The client decision owner signs in to the client portal and records the formal decision (Approve, Approve with conditions, Reject, or Need more information).',
+      ],
+      decisions: ['Issued recommendation version', 'Files released to client', 'Recorded client decision'],
+    },
+    {
+      time: 'Stage 6',
+      title: 'Track conditions, exits, and reassessments',
+      script: [
+        'For approvals with conditions, send an evidence link to the supplier for supplier-owned conditions and verify uploaded evidence as it arrives.',
+        'If a supplier is rejected at reassessment, keep it as Exiting with a planned exit date until the relationship is formally ended.',
+        'Use the Conditions page and the TPRM home to watch upcoming reassessment dates and late items.',
+      ],
+      decisions: ['Verified condition evidence', 'Next reassessment date or exit completion'],
+    },
+  ],
+  artefactsProduced: [
+    'Client third-party register with confirmed criticality and services',
+    'Completed supplier questionnaire and verified evidence files',
+    'Recorded findings and shared fix threads',
+    'Issued recommendation PDF and timestamped client decision',
+    'Tracked conditions register and exportable third-party history (CSV)',
+  ],
+  watchOuts: [
+    'Named-only evidence: a typed policy name without an uploaded file is not evidence where evidence is required.',
+    'Audience on findings: keep client-and-consultant discussion private by default and check the audience selector before replying.',
+    'Issuing early: check open supplier clarifications and proposed fixes before issuing a recommendation to the client.',
+    'Decision authority: consultants write and issue recommendations; only the client decision owner records the client\'s decision.',
+  ],
+};
+
 const PLAYBOOKS = {
   kickoff: KICKOFF_AGENDA,
   scoping: SCOPING_WORKSHOP,
   'risk-workshop': RISK_WORKSHOP,
+  'third-party-risk': TPRM_PROGRAMME,
 };
 
 const PLAYBOOK_INDEX = [
   { id: 'kickoff', title: KICKOFF_AGENDA.title, blurb: KICKOFF_AGENDA.blurb, when: 'Week 1' },
   { id: 'scoping', title: SCOPING_WORKSHOP.title, blurb: SCOPING_WORKSHOP.blurb, when: 'Week 2' },
   { id: 'risk-workshop', title: RISK_WORKSHOP.title, blurb: RISK_WORKSHOP.blurb, when: 'Week 3' },
+  { id: 'third-party-risk', title: TPRM_PROGRAMME.title, blurb: TPRM_PROGRAMME.blurb, when: 'Third-party risk' },
 ];
 
 module.exports = { PLAYBOOKS, PLAYBOOK_INDEX };

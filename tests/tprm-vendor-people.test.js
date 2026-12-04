@@ -119,11 +119,9 @@ async function startAssessment(ws, tp, answers) {
   assert.equal(started.status, 302, await seen(started));
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(answers)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ws, tp, a)}/scope`, body)).status, 302);
-  const res = await senior.session.post(`${aBase(ws, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) });
-  assert.equal(res.status, 302);
   assert.equal((await assessmentRow(a)).status, 'tier_confirmed');
   return a;
 }
@@ -210,10 +208,22 @@ async function postForm(token, suffix, fields, { aft, headers = {} } = {}) {
 
 const submitLink = (token, opts) => postForm(token, '/submit', [], opts);
 
+async function addDocForTest(token, name = 'evidence-pack.txt', content = 'supporting evidence document') {
+  const value = aftOf((await vget(token, '?view=documents')).text);
+  const form = multipart([['_aft', value], ['desc_1', '']], [{ field: 'doc_file_1', filename: name, content, type: 'text/plain' }]);
+  const res = await request('POST', `/vendor/q/${token}/documents`, { body: form.body, headers: form.headers });
+  assert.equal(res.status, 303, res.text.slice(0, 300));
+  return Number((await db.prepare('SELECT id FROM tp_evidence WHERE original_name = ? ORDER BY id DESC LIMIT 1').get(name)).id);
+}
+
 async function answerAll(ctx, overrides = {}) {
   const q = await qRow(ctx.a);
+  const docId = await addDocForTest(ctx.token);
   const answers = {};
-  for (const id of idsOf(q)) answers[id] = good(id);
+  for (const id of idsOf(q)) {
+    const row = BANK_BY_ID.get(id) || {};
+    answers[id] = good(id, row.evidence_mandatory ? { pick: [docId] } : {});
+  }
   answers['AIS-01'] = { r: 'no', d: 'No AI is used to provide the service.' };
   Object.assign(answers, overrides);
   const res = await save(ctx.token, answers);

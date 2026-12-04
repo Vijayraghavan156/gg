@@ -3,6 +3,7 @@
 const { withToast } = require('../lib/http-helpers');
 const register = require('../lib/tprm/register');
 const aiReview = require('../lib/tprm/ai-review');
+const answerTable = require('../lib/tprm/answer-table');
 const { TprmError } = require('../lib/tprm/errors');
 
 const BASE = '/tprm/clients/:wsId/third-parties/:tpId/assessments/:aid';
@@ -37,7 +38,7 @@ function registerRoutes(app, { db, requireAuth, handler }) {
     const answerId = Number((req.body || {}).answer_id);
     if (!Number.isSafeInteger(answerId) || answerId < 1) return back;
     const f = String((req.body || {}).answers_filter || '');
-    return back.replace('#ai-review', `${FILTER_NAMES.includes(f) ? `&answers=${f}` : ''}#answer-${answerId}`);
+    return back.replace('#ai-review', `${FILTER_NAMES.includes(f) ? `&answers=${f}` : ''}${answerTable.carry(req.body, answerId)}#answer-${answerId}`);
   };
   const decided = (req, res, back, message, tone, suggestion = null) => {
     if (wantsJson(req)) return res.status(tone === 'error' ? 400 : 200).json({ ok: tone !== 'error', message });
@@ -58,6 +59,22 @@ function registerRoutes(app, { db, requireAuth, handler }) {
     if (!finding) return decided(req, res, back, `Reviewer conclusion set from Brevis's suggestion: ${aiReview.CONCLUSION_LABELS[conclusion]}`, undefined, suggestion);
     return decided(req, res, back, `Finding added from Brevis's suggestion: ${finding.title}`, undefined, suggestion);
   }), { permission: 'tp.manage' }));
+
+  app.post(`${BASE}/ai-suggestions/accept-many`, requireAuth, handler(async (req, res, actor) => {
+    const thirdParty = await register.getThirdParty(db, actor, req.params.tpId);
+    const qid = Number((req.body || {}).questionnaire_id) || null;
+    const back = `/tprm/clients/${actor.ws.id}/third-parties/${Number(thirdParty.id)}/assessments/${Number(req.params.aid)}?step=review${qid ? `&q=${qid}` : ''}${answerTable.carry(req.body)}#questionnaire-answers`;
+    try {
+      const out = await aiReview.acceptMany(db, actor, thirdParty.id, req.params.aid, req.body || {});
+      const n = out.accepted.length;
+      const head = n ? `Brevis accepted for ${n} answer${n === 1 ? '' : 's'}: ${out.accepted.map(x => x.questionId).join(', ')}` : 'No Brevis suggestion was accepted';
+      const tail = out.skipped ? `. ${out.skipped} left as ${out.skipped === 1 ? 'it was' : 'they were'}: a conclusion was set meanwhile, or the suggestion was replaced` : '';
+      return res.redirect(withToast(back, `${head}${tail}`, n ? undefined : 'error'));
+    } catch (err) {
+      if (err instanceof TprmError && (err.status === 400 || err.status === 409)) return res.redirect(withToast(back, err.message, 'error'));
+      throw err;
+    }
+  }, { permission: 'tp.manage' }));
 
   app.post(`${BASE}/ai-suggestions/:sid/reject`, requireAuth, handler(decideStep(async (req, res, actor, thirdParty, back) => {
     const { suggestion } = await aiReview.reject(db, actor, thirdParty.id, req.params.aid, req.params.sid, req.body);

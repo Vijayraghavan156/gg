@@ -95,19 +95,27 @@
       <a href="/glossary" class="btn btn-secondary">Reset filters</a>
     </div>
   <% } else { %>
-    <% const grouped = {};
-       results.forEach(e => {
-         const L = /[A-Z]/.test(e.term[0]) ? e.term[0].toUpperCase() : '#';
-         if (!grouped[L]) grouped[L] = [];
-         grouped[L].push(e);
-       });
-       const letters = Object.keys(grouped).sort();
+    <% const hasSearch = !!(q && q.trim());
+       const sections = [];
+       if (hasSearch) {
+         sections.push({ label: null, entries: results });
+       } else {
+         const grouped = {};
+         results.forEach(e => {
+           const L = /[A-Z]/.test(e.term[0]) ? e.term[0].toUpperCase() : '#';
+           if (!grouped[L]) grouped[L] = [];
+           grouped[L].push(e);
+         });
+         Object.keys(grouped).sort().forEach(L => sections.push({ label: L, entries: grouped[L] }));
+       }
     %>
-    <% letters.forEach(L => { %>
+    <% sections.forEach(sec => { %>
       <div style="border-top:1px solid var(--border);">
-        <div class="text-xs text-tertiary" style="padding:6px 18px;background:var(--bg-subtle);font-weight: 500;letter-spacing:0.05em;font-family:ui-monospace,monospace;"><%= L %></div>
+        <% if (sec.label) { %>
+        <div class="text-xs text-tertiary" style="padding:6px 18px;background:var(--bg-subtle);font-weight: 500;letter-spacing:0.05em;font-family:ui-monospace,monospace;"><%= sec.label %></div>
+        <% } %>
         <div class="divide-row">
-          <% grouped[L].forEach(e => {
+          <% sec.entries.forEach(e => {
                const cat = categories.find(c => c.key === e.category);
                const relatedEntries = (e.related || [])
                  .map(s => results.find(r => r.slug === s))

@@ -36,7 +36,7 @@
   <% } %>
   <% if (r.answerRows.length) { %>
     <div class="panel-pad tprm-divide"><h3 class="tprm-sub">The client's scoping answers</h3>
-      <div class="meta text-xs">The assessment you start for this third party begins with these answers. Check them before you propose the tier.</div>
+      <div class="meta text-xs">The assessment you start for this third party begins with these answers. Check them before you propose the criticality.</div>
       <dl class="tprm-dl tpu-mt-6" data-tprm-client-request-answers><% r.answerRows.forEach(a => { %><div><dt><%= a.text %></dt><dd><%= a.answer %></dd></div><% }) %></dl></div>
   <% } %>
   <% if (r.status === 'declined') { %><div class="panel-pad tprm-divide">Declined<%= r.decided_by_name ? ' by ' + r.decided_by_name : '' %>: <%= r.decline_reason %></div><% } %>

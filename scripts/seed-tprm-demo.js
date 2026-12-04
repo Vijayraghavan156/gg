@@ -502,7 +502,6 @@ async function seed({ app, db, publicBase = PUBLIC_BASE, log = console.log }) {
   try {
     const manager = await signIn(port, PEOPLE.manager);
     const consultant = await signIn(port, PEOPLE.consultant);
-    const senior = await signIn(port, PEOPLE.senior);
 
     const settings = await db.prepare('SELECT enabled FROM tp_client_settings WHERE workspace_id = ?').get(wsId);
     if (!settings || !settings.enabled) expectRedirect(await manager.post(`/tprm/clients/${wsId}/enable`, {}), 'Switching third-party risk on');
@@ -539,17 +538,14 @@ async function seed({ app, db, publicBase = PUBLIC_BASE, log = console.log }) {
       const res = expectRedirect(await consultant.post(`${tpBase(tp)}/assessments`, {}), `Starting the assessment of ${demo.details.name}`);
       return Number((String(res.location).match(/assessments\/(\d+)/) || [])[1]);
     }
-    async function proposeTier(tp, a, demo) {
+    async function answerScope(tp, a, demo, { confirm }) {
       const services = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id = ? AND third_party_id = ?').all(wsId, tp)).map(r => String(r.id));
-      const body = { services, intent: 'propose', row_version: String((await assessment(a)).row_version) };
+      const body = { services, intent: confirm ? 'set_tier' : 'save', row_version: String((await assessment(a)).row_version) };
       for (const [qid, value] of Object.entries({ ...SCOPE[demo.scope], ...HOSTED })) body[`answers[${qid}]`] = value;
       const res = await consultant.post(`${aBase(tp, a)}/scope`, body);
-      if (res.status !== 302) throw new Error(`Proposing the tier of ${demo.details.name} failed (${res.status})`);
-      await expectStatus(a, 'tier_proposed', `Proposing the tier of ${demo.details.name}`);
-    }
-    async function confirmTier(tp, a, demo) {
-      expectRedirect(await senior.post(`${aBase(tp, a)}/confirm`, { row_version: String((await assessment(a)).row_version) }), `Confirming the tier of ${demo.details.name}`);
-      await expectStatus(a, 'tier_confirmed', `Confirming the tier of ${demo.details.name}`);
+      const what = `${confirm ? 'Confirming the tier' : 'Answering the scope'} of ${demo.details.name}`;
+      if (res.status !== 302) throw new Error(`${what} failed (${res.status})`);
+      await expectStatus(a, confirm ? 'tier_confirmed' : 'scoping', what);
     }
     async function setDetails(tp, a, demo) {
       expectRedirect(await consultant.post(`${aBase(tp, a)}/details`, {
@@ -566,8 +562,7 @@ async function seed({ app, db, publicBase = PUBLIC_BASE, log = console.log }) {
     async function linked(demo) {
       const tp = await addThirdParty(demo);
       const a = await startAssessment(tp, demo);
-      await proposeTier(tp, a, demo);
-      await confirmTier(tp, a, demo);
+      await answerScope(tp, a, demo, { confirm: true });
       await setDetails(tp, a, demo);
       expectRedirect(await consultant.post(qBase(tp, a), {}), `Preparing the questionnaire of ${demo.details.name}`);
       const token = await createLink(tp, a, demo);
@@ -662,12 +657,12 @@ async function seed({ app, db, publicBase = PUBLIC_BASE, log = console.log }) {
       expectRedirect(await consultant.post(`${aBase(tp, a)}/findings`, { control_ref: bank.iso27001 ? `A.${bank.iso27001}` : '', status: 'open', ...f }), `Raising "${f.title}"`);
       return Number((await db.prepare('SELECT id FROM tp_findings WHERE assessment_id = ? AND title = ?').get(a, f.title)).id);
     }
-    async function recommend(tp, a, body, comment) {
+    async function recommend(tp, a, body) {
       expectRedirect(await consultant.post(`${aBase(tp, a)}/recommendations`, { row_version: String((await assessment(a)).row_version) }), 'Starting the recommendation');
       const rec = await db.prepare('SELECT id, row_version FROM tp_recommendations WHERE assessment_id = ? ORDER BY version DESC LIMIT 1').get(a);
-      expectRedirect(await consultant.post(`${aBase(tp, a)}/recommendations/${rec.id}`, { ...body, intent: 'submit', row_version: String(rec.row_version) }), 'Submitting the recommendation');
-      const inReview = await db.prepare('SELECT row_version FROM tp_recommendations WHERE id = ?').get(rec.id);
-      expectRedirect(await senior.post(`${aBase(tp, a)}/recommendations/${rec.id}/issue`, { row_version: String(inReview.row_version), comment }), 'Issuing the recommendation');
+      expectRedirect(await consultant.post(`${aBase(tp, a)}/recommendations/${rec.id}`, { ...body, row_version: String(rec.row_version) }), 'Saving the recommendation');
+      const saved = await db.prepare('SELECT row_version FROM tp_recommendations WHERE id = ?').get(rec.id);
+      expectRedirect(await consultant.post(`${aBase(tp, a)}/recommendations/${rec.id}/issue`, { row_version: String(saved.row_version) }), 'Issuing the recommendation');
       await expectStatus(a, 'recommendation_issued', 'Issuing the recommendation');
       return Number(rec.id);
     }
@@ -684,8 +679,8 @@ async function seed({ app, db, publicBase = PUBLIC_BASE, log = console.log }) {
       if (demo.key === 'proposed') {
         row.tp = await addThirdParty(demo);
         row.assessment = await startAssessment(row.tp, demo);
-        await proposeTier(row.tp, row.assessment, demo);
-        row.stage = 'Tier proposed, waiting for a second person to confirm';
+        await answerScope(row.tp, row.assessment, demo, { confirm: false });
+        row.stage = 'Scope answered, waiting for the lead to confirm the tier';
         continue;
       }
 
@@ -754,7 +749,7 @@ async function seed({ app, db, publicBase = PUBLIC_BASE, log = console.log }) {
           'conditions[0][owner]': 'vendor', 'conditions[0][due_date]': '2027-02-28', 'conditions[0][finding_id]': String(f1),
           'conditions[1][description]': 'Agree in the contract a 30-day retention for print files and a monthly deletion certificate.',
           'conditions[1][owner]': 'client', 'conditions[1][due_date]': '2027-01-31', 'conditions[1][finding_id]': String(f2),
-        }, 'Agreed. Both conditions to be met before go-live.');
+        });
         row.stage = 'Recommendation issued (onboard with conditions), waiting for the client\'s decision';
         continue;
       }
@@ -771,7 +766,7 @@ async function seed({ app, db, publicBase = PUBLIC_BASE, log = console.log }) {
           rationale: 'Quill has strong controls for an e-signature service: a SOC 2 Type II report with one exception, since fixed, separate encryption keys for each client, data kept in India and recovery tested in September. The only gap is the lapsed ISO 27001 certificate, which is being renewed.',
           'conditions[0][description]': 'Send the renewed ISO 27001 certificate.', 'conditions[0][owner]': 'vendor', 'conditions[0][due_date]': '2027-01-31', 'conditions[0][finding_id]': String(f1),
           'conditions[1][description]': 'Add Quill to the bank\'s list of material outsourcing arrangements reported to the Board.', 'conditions[1][owner]': 'client', 'conditions[1][due_date]': '2027-03-31',
-        }, 'Agreed.');
+        });
         const client = await signIn(port, PEOPLE.client);
         const recPage = `/workspaces/${wsId}/client-portal/third-party-risk/recommendations/${rid}`;
         await client.get(recPage);

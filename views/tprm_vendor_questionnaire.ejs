@@ -9,12 +9,17 @@
   const sizeOf = n => tpf.fileSize(n);
   const allQuestions = p.sections.flatMap(s => s.questions);
   const questionText = id => { const q = allQuestions.find(x => x.id === id); return q ? q.question : ''; };
+  const numberOf = id => (p.numbers && p.numbers[id]) || null;
+  const qNo = id => (numberOf(id) ? 'question ' + numberOf(id) : id);
+  const qLabel = id => (numberOf(id) ? 'Question ' + numberOf(id) : id);
+  const qNamed = id => qNo(id) + (numberOf(id) && questionText(id) ? ' ("' + questionText(id) + '")' : '');
   const sectionHref = (n, anchor) => base + '?s=' + n + (anchor ? '#' + anchor : '');
   const onSection = view === 'section' && !!section && ctx.mode === 'answering';
   const FORM_ID = 'vq-answer-form';
   const goValue = s => (s && s.questions && s.questions[0] ? s.questions[0].id : null);
   const openClarifications = p.clarifications.filter(c => c.status === 'open');
   const answeredClarifications = p.clarifications.filter(c => c.status === 'answered');
+  const qRef = (c, lower) => (c.number ? (lower ? 'question ' : 'Question ') + c.number : (lower ? 'a question' : 'A question')) + (c.sectionTitle ? ' in ' + c.sectionTitle : '');
   const pct = p.total ? Math.round((p.answered / p.total) * 100) : 0;
   const answering = ctx.mode === 'answering';
   const firstOpen = p.sections.find(s => !s.complete) || null;
@@ -39,9 +44,11 @@
   const reviewerName = ctx.issuer ? (ctx.issuer.name || ctx.issuer.email) : null;
   const askerOf = c => (c.asked_by_name ? [c.asked_by_name, brandName].filter(Boolean).join(', ') : (brandName || 'The reviewer'));
   const commentBy = c => (c.kind === 'firm' ? (c.authorName ? [c.authorName, brandName].filter(Boolean).join(', ') : (brandName || 'The reviewer')) : c.name);
+  const askedNames = [...new Set(openClarifications.map(c => c.asked_by_name))];
+  const askersOf = () => (askedNames.every(Boolean) ? [askedNames.length < 2 ? askedNames.join('') : askedNames.slice(0, -1).join(', ') + ' and ' + askedNames[askedNames.length - 1], brandName].filter(Boolean).join(', ') : 'The reviewers');
   const firstName = n => String(n || '').split(' ')[0];
   const extOf = name => { const m = /\.([A-Za-z0-9]{1,5})$/.exec(String(name || '')); return m ? m[1].toUpperCase() : 'FILE'; };
-  const usedIn = (qid, fid) => allQuestions.filter(x => x.id !== qid && x.files.some(f => f.id === fid)).map(x => x.id);
+  const usedIn = (qid, fid) => allQuestions.filter(x => x.id !== qid && x.files.some(f => f.id === fid)).map(x => qNo(x.id));
   const onShelf = fid => p.shelf.some(d => d.id === fid);
   const isOpenQ = q => q.asked && q.rules.required !== false && !(q.answer && q.answer.response);
   const guidanceHtml = g => { const m = /^Include details on\s+([\s\S]*)$/.exec(g || ''); return m ? '<b>Include details on</b> ' + attrText(m[1]) : attrText(g); };
@@ -102,9 +109,9 @@
       <% } %>
       <% if (errorList.length) { %>
         <div class="vq-errors" role="alert" data-vendor-errors>
-          <p class="vq-errors-title">Nothing was saved. Correct the following:</p>
+          <p class="vq-errors-title"><%= locals.savedAnswers ? 'Your typed answers were saved.' : 'Nothing was saved. Correct the following:' %></p>
           <ul>
-            <% errorList.forEach(e => { const inHere = view === 'section' && section && section.questions.some(q => q.id === e.id); %><li><% if (e.id) { %><a href="<%= inHere ? '' : sectionHref(p.sectionOf.get(e.id) || 1) %>#<%= e.field ? 'f-' + e.id + '-' + e.field : 'q-' + e.id %>"><%= e.id %></a>: <% } %><%= e.message %></li><% }) %>
+            <% errorList.forEach(e => { const inHere = view === 'section' && section && section.questions.some(q => q.id === e.id); %><li><% if (e.id) { %><a href="<%= inHere ? '' : sectionHref(p.sectionOf.get(e.id) || 1) %>#<%= e.field ? 'f-' + e.id + '-' + e.field : 'q-' + e.id %>"><%= qLabel(e.id) %></a>: <% } %><%= e.message %></li><% }) %>
           </ul>
         </div>
       <% } %>
@@ -115,13 +122,15 @@
             <h2 class="vq-page-title" id="clarifications-title">Questions from the reviewers</h2>
             <% if (openClarifications.length) { %>
               <p class="vq-lead">The reviewers need more information about these answers. Each response is sent on its own.</p>
-              <p class="vq-note" data-vendor-asked-banner><%= openClarifications.length === 1 ? askerOf(openClarifications[0]) + ' asked about ' + openClarifications[0].question_id : 'The reviewers asked about ' + plural(openClarifications.length, 'answer') %>. Reply below.</p>
+              <p class="vq-note" data-vendor-asked-banner><%= openClarifications.length === 1 ? askerOf(openClarifications[0]) + ' asked about ' + qRef(openClarifications[0], true) : askersOf() + ' asked about ' + plural(openClarifications.length, 'answer') %>. Reply below.</p>
             <% } %>
           </header>
+          <% if (openClarifications.length) { const cd = locals.clarificationDrafts || {}; %>
+          <form method="POST" action="<%= base %>/clarifications/<%= openClarifications[0].id %>" enctype="multipart/form-data" data-vendor-clarifications-form>
+            <input type="hidden" name="_aft" value="<%= aft %>">
           <% openClarifications.forEach(c => { %>
-            <form method="POST" action="<%= base %>/clarifications/<%= c.id %>" enctype="multipart/form-data" class="vq-item vq-clar" data-vendor-clarification="<%= c.id %>">
-              <input type="hidden" name="_aft" value="<%= aft %>">
-              <p class="vq-item-ref">Question <%= c.question_id %><% if (c.raised_for) { %>. <span data-vendor-clarification-document>A document is needed.</span><% } %></p>
+            <div class="vq-item vq-clar" data-vendor-clarification="<%= c.id %>">
+              <p class="vq-item-ref"><%= qRef(c) %><% if (c.raised_for) { %>. <span data-vendor-clarification-document>A document is needed.</span><% } %></p>
               <p class="vq-item-text"><%= c.question %></p>
               <% if (c.answer && c.answer.response) { %><p class="vq-item-sub vq-pre" data-vendor-clarify-answer>Your answer: <%= c.answerText ? c.answerText : p.responseLabels[c.answer.response] + (c.answer.detail ? ': ' + c.answer.detail : '') %></p><% } %>
               <div class="vq-thread">
@@ -129,19 +138,21 @@
                 <p class="vq-item-quote vq-pre vq-thread-body"><%= c.body %></p>
                 <div class="vq-field">
                   <label class="vq-label" for="cr-<%= c.id %>">Your response</label>
-                  <textarea class="vq-input vq-textarea" id="cr-<%= c.id %>" name="response" rows="3" maxlength="<%= p.limits.response %>" required<% if (c.asked_by_name) { %> placeholder="Reply to <%= firstName(c.asked_by_name) %>"<% } %>></textarea>
+                  <textarea class="vq-input vq-textarea" id="cr-<%= c.id %>" name="responses[<%= c.id %>]" rows="3" maxlength="<%= p.limits.response %>" data-vendor-clarification-input="<%= c.id %>"<% if (c.asked_by_name) { %> placeholder="Reply to <%= firstName(c.asked_by_name) %>"<% } %>><%= cd[c.id] || '' %></textarea>
                 </div>
                 <div class="vq-field">
                   <label class="vq-label" for="cf-<%= c.id %>">Attach a file <span class="vq-optional">optional, up to <%= fileMb %> MB</span></label>
-                  <input class="vq-file-input" id="cf-<%= c.id %>" type="file" name="file">
+                  <input class="vq-file-input" id="cf-<%= c.id %>" type="file" name="file__<%= c.id %>">
                 </div>
-                <div class="vq-form-foot"><button class="vq-btn vq-btn--secondary" type="submit" data-vendor-clarification-send>Send response</button></div>
+                <div class="vq-form-foot"><button class="vq-btn vq-btn--secondary" type="submit" formaction="<%= base %>/clarifications/<%= c.id %>" data-vendor-clarification-send>Send response</button></div>
               </div>
-            </form>
+            </div>
           <% }) %>
+          </form>
+          <% } %>
           <% answeredClarifications.forEach(c => { %>
             <div class="vq-item vq-clar" data-vendor-clarification-answered="<%= c.id %>">
-              <p class="vq-item-ref">Question <%= c.question_id %>. Response sent; waiting for the reviewers.</p>
+              <p class="vq-item-ref"><%= qRef(c) %>. Response sent; waiting for the reviewers.</p>
               <p class="vq-item-text"><%= c.question %></p>
               <div class="vq-thread vq-thread--done">
                 <p class="vq-item-label"><%= askerOf(c) %> asked</p>
@@ -171,14 +182,14 @@
           <% if (locals.welcome) { %><%- include('partials/tprm_welcome', { welcome, attr: 'data-vendor-welcome' }) %><% } %>
           <p class="vq-start-lead" data-vendor-start-count><%= plural(p.total, 'question') %> in <%= plural(p.sections.length, 'section') %>. Answer them in any order, then submit once every required answer is in.</p>
           <% const asked = ['iso27001', 'soc2_type2'].filter(k => p.reports.inQuestions[k]); if (asked.length && !p.coveredDocuments) { const sIdx = p.reports.questionSection[asked[0]];
-               const soaWhere = p.reports.soaOnExtra ? 'as a second file on ASR-01, or on ASR-02' : 'as a second file on ASR-01';
+               const soaWhere = p.reports.soaOnExtra ? 'as a second file on ' + qNo('ASR-01') + ', or on ' + qNo('ASR-02') : 'as a second file on ' + qNo('ASR-01');
                const tipFor = k => k === 'iso27001'
-                 ? 'a current ISO 27001 certificate, answer ASR-01 with the certificate and your Statement of Applicability attached (' + soaWhere + '): together they cover the documents for ' + plural(p.reports.others[k], 'other question')
-                 : 'a current SOC 2 Type II report, answer ASR-03 with the report attached and its period end date: it covers the documents for ' + plural(p.reports.others[k], 'other question'); %><p class="vq-start-note" data-vendor-report-hint>If you hold <%= asked.map(tipFor).join('. If you hold ') %>. Answer <%= asked.length > 1 ? 'them' : 'it' %> first in <a href="<%= sectionHref(sIdx) %>"><%= p.sections[sIdx - 1].title %></a>. Naming a document is not enough here: the files are needed.</p><% } %>
+                 ? 'a current ISO 27001 certificate, answer ' + qNamed('ASR-01') + ' with the certificate and your Statement of Applicability attached (' + soaWhere + '): together they cover the documents for ' + plural(p.reports.others[k], 'other question')
+                 : 'a current SOC 2 Type II report, answer ' + qNamed('ASR-03') + ' with the report attached and its period end date: it covers the documents for ' + plural(p.reports.others[k], 'other question'); %><p class="vq-start-note" data-vendor-report-hint>If you hold <%= asked.map(tipFor).join('. If you hold ') %>. Answer <%= asked.length > 1 ? 'them' : 'it' %> first in <a href="<%= sectionHref(sIdx) %>"><%= p.sections[sIdx - 1].title %></a>. Naming a document is not enough here: the files are needed.</p><% } %>
           <% if (p.coveredDocuments) { %><p data-vendor-report-covered>Your certificate or report covers the documents for <%= plural(p.coveredDocuments, 'question') %>, so they need none of their own.</p><% } %>
           <% if (p.lastTime) { %><p class="vq-start-note" data-vendor-last-time-note>Some answers are filled in from your answers of <%= fmtDay(p.lastTime) %>, marked "From last time". Confirm each one is still correct, or change it.</p><% } %>
           <% if (locals.signedIn && locals.colleagues && !locals.firmEntry) { %><p class="vq-start-note" data-vendor-invite-line><% if (signedIn.role === 'main') { %>Need help answering? <a href="/vendor/p/people#people-<%= signedIn.third_party_id %>" data-vendor-invite>Invite a colleague</a>.<% } else { %>Need help answering? Your main contact can invite a colleague: <a href="/vendor/p/people#people-<%= signedIn.third_party_id %>" data-vendor-invite>see who that is</a>.<% } %></p><% } %>
-          <% if (p.aiAddedByAnswer) { %><p class="vq-start-note" id="ai-services">An <strong>AI Services</strong> section has been added because you answered Yes to AIS-01.</p><% } %>
+          <% if (p.aiAddedByAnswer) { %><p class="vq-start-note" id="ai-services">An <strong>AI Services</strong> section has been added because you answered Yes to <%= qNamed('AIS-01') %>.</p><% } %>
           <% if (p.sections.length) { %>
           <div class="vq-actions vq-actions--start">
             <form method="GET" action="<%= base %>" class="vq-jump" data-vendor-jump>
@@ -337,7 +348,7 @@
 
       <% if (view === 'section' && answering && section) { const s = section; const prev = p.sections[s.index - 2] || null; const next = p.sections[s.index] || null;
            const stillNeeded = { evidence: 'a document for this answer.', explain: 'an explanation of your answer.', fields: 'each field of your answer.' };
-           const qn = qi => s.questions[qi].id;
+           const qn = qi => s.questions[qi].number || s.questions[qi].id;
            const hereOpen = s.questions.find(isOpenQ) || null;
            const laterSections = p.sections.slice(s.index).concat(p.sections.slice(0, s.index - 1));
            const laterOpen = (() => { for (const x of laterSections) { const q = x.questions.find(isOpenQ); if (q) return q; } return null; })();
@@ -354,7 +365,7 @@
           <% if (locals.assigned && assigned.get(s.title)) { %><p class="vq-section-assigned">Assigned to <%= assigned.get(s.title).name %></p><% } %>
           <% if (s.summary) { %><p class="vq-section-summary" data-vendor-section-summary><%= s.summary %></p><% } %>
           <% const stillOpen = errorList.length ? 0 : s.questions.filter(q => q.problems.some(x => stillNeeded[x.kind])).length; %>
-          <% if (stillOpen || s.aiAdded) { %><p class="vq-section-note"><% if (stillOpen) { %><span data-vendor-section-attention><%= plural(stillOpen, 'question still needs', 'questions still need') %> something before you can submit.</span><% } %><% if (s.aiAdded) { %> Added because you answered Yes to AIS-01.<% } %></p><% } %>
+          <% if (stillOpen || s.aiAdded) { %><p class="vq-section-note"><% if (stillOpen) { %><span data-vendor-section-attention><%= plural(stillOpen, 'question still needs', 'questions still need') %> something before you can submit.</span><% } %><% if (s.aiAdded) { %> Added because you answered Yes to <%= qNamed('AIS-01') %>.<% } %></p><% } %>
         </header>
 
         <form method="POST" action="<%= base %>/save" enctype="multipart/form-data" novalidate class="vq-form" id="<%= FORM_ID %>" data-vendor-answer-form<%= errorList.length ? ' data-vendor-unsaved' : '' %>>
@@ -447,7 +458,7 @@
                   <p class="vq-doc-line" data-vendor-evidence-required>This answer needs a supporting document.</p>
                 <% } %>
                 <% if (q.files.length && !setAside) { %><%- fileList() %><% } %>
-                <% const savedRef = q.answer && q.answer.evidence_ref; if (savedRef && !q.files.length) { %><p class="vq-doc-named" data-vendor-named>Named: <%= savedRef %><%= q.answer.evidence_date ? ', dated ' + fmtDay(q.answer.evidence_date) : '' %></p><% } %>
+                <% const savedRef = q.answer && q.answer.evidence_ref; if (savedRef && !q.files.length) { %><p class="vq-doc-named" data-vendor-named>Named, no file: <%= savedRef %><%= q.answer.evidence_date ? ', dated ' + fmtDay(q.answer.evidence_date) : '' %><% if (required) { %> (attach a file to provide evidence)<% } %></p><% } %>
                 <details class="vq-doc"<%= docOpen ? ' open' : '' %>>
                   <summary class="vq-doc-summary"><%= q.files.length || savedRef ? 'Add another document or change it' : 'Add a document' %></summary>
                   <% const choosable = shelfFor(q); if (choosable.length) { %>
@@ -462,7 +473,7 @@
                     <input class="vq-file-input" id="f-<%= q.id %>" type="file" name="file__<%= q.id %>">
                   </div>
                   <div class="vq-row">
-                    <div class="vq-field"><label class="vq-label" for="ref-<%= q.id %>">Or name the document <span class="vq-optional">title, version or link</span></label>
+                    <div class="vq-field"><label class="vq-label" for="ref-<%= q.id %>">Document reference <span class="vq-optional"><%= required ? 'optional note; attach a file above where evidence is required' : 'optional title, version or link' %></span></label>
                       <input class="vq-input" id="ref-<%= q.id %>" name="ref[<%= q.id %>]" maxlength="<%= p.limits.evidenceRef %>" value="<%= v.evidence_ref %>"></div>
                     <div class="vq-field"><label class="vq-label" for="date-<%= q.id %>">Document date</label>
                       <input class="vq-input" id="date-<%= q.id %>" type="date" name="date[<%= q.id %>]" max="<%= today %>" value="<%= v.evidence_date %>"></div>
@@ -481,7 +492,7 @@
                   rq.row ? 'Saved as your ' + rq.label + '. It covers the documents for ' + others + (rq.row.file && !q.files.some(f => f.id === rq.row.file.id) ? ' (file: ' + rq.row.file.name + ')' : '') + '.'
                   : rq.draft.expired ? 'This certificate has expired, so it cannot cover other questions.'
                   : rq.draft.answered && rq.draft.problems.length ? 'To use this ' + noun + ' for ' + others + ', ' + rq.draft.problems.join(', ') + '.'
-                  : rq.kind === 'iso27001' ? 'Answer Yes with the certificate and the Statement of Applicability attached, as a second file here' + (rq.extraAsked ? ' or on ' + 'ASR-02' : '') + ', and together they cover the documents for ' + others + '. Naming the Statement of Applicability is not enough: the file is needed.'
+                  : rq.kind === 'iso27001' ? 'Answer Yes with the certificate and the Statement of Applicability attached, as a second file here' + (rq.extraAsked ? ' or on ' + qNo('ASR-02') : '') + ', and together they cover the documents for ' + others + '. Naming the Statement of Applicability is not enough: the file is needed.'
                   : 'Answer Yes with the report attached and its period end date, and it covers the documents for ' + others + '.' %></p>
               <% } %>
               <% if (q.comments.length) { %>
@@ -598,7 +609,7 @@
                 <details class="vq-missing-group"<%= urgent || gi < 2 ? ' open' : '' %>>
                   <summary><span class="vq-missing-title"><%= g.s.title %></span> <span class="vq-missing-count"><%= Object.entries(counts).map(([k, n]) => n + ' ' + (n === 1 ? kindWord[k].replace(/^need /, 'needs ') : kindWord[k])).join(', ') %></span></summary>
                   <ul class="vq-missing">
-                    <% g.items.forEach(x => { %><li data-vendor-problem="<%= x.id %>" data-vendor-problem-kind="<%= x.kind %>"><a href="<%= sectionHref(x.section, 'q-' + x.id) %>"><%= questionText(x.id) %></a> <span class="vq-muted"><%= x.id %>.</span> <span class="vq-missing-why"><%= x.message %></span></li><% }) %>
+                    <% g.items.forEach(x => { %><li data-vendor-problem="<%= x.id %>" data-vendor-problem-kind="<%= x.kind %>"><a href="<%= sectionHref(x.section, 'q-' + x.id) %>"><%= questionText(x.id) %></a> <span class="vq-muted"><%= qLabel(x.id) %>.</span> <span class="vq-missing-why"><%= x.message %></span></li><% }) %>
                   </ul>
                 </details>
               <% }) %>
@@ -626,7 +637,7 @@
   <div class="vq-footbar" data-vendor-actions>
     <div class="vq-footbar-in">
       <% if (prev) { %><button class="vq-btn vq-btn--prev" form="<%= FORM_ID %>" type="submit" name="go" value="<%= goValue(prev) %>" formnovalidate data-vendor-prev>Previous section</button><% } else { %><button class="vq-btn vq-btn--prev" form="<%= FORM_ID %>" type="submit" name="go" value="start" formnovalidate data-vendor-prev>Overview</button><% } %>
-      <p class="vq-footbar-note">Your answers are saved each time you change section. You can leave and come back.</p>
+      <p class="vq-footbar-note" data-vendor-autosave-status>Your answers save automatically as you work and when you change section. You can leave and come back.</p>
       <span class="vq-actions-gap"></span>
       <button class="vq-btn" form="<%= FORM_ID %>" type="submit" name="go" value="<%= locals.firmEntry ? 'start' : 'home' %>" formnovalidate data-vendor-save>Save and exit</button>
       <button class="vq-btn vq-btn--next" form="<%= FORM_ID %>" type="submit" name="intent" value="next" data-vendor-next><%= next ? 'Next section' : 'Save and review' %></button>
@@ -636,7 +647,7 @@
 
   <div class="vq-pagefoot">
     <% if (answering) { %><p class="vq-phone-excel"><a href="<%= base %>/spreadsheet">Download as Excel</a></p><% } %>
-    <%- include('partials/tprm_vendor_footer', { firm: p.firm, expiresAt: null, note: locals.signedIn ? '' : 'Do not share this link.', contact: ctx.issuer ? { name: reviewerName, email: ctx.issuer.email, firm: brandName } : null, runBy: brandName ? { firm: brandName, client: ctx.clientName, logo: frame && frame.firm ? frame.firm.logo : null, logoOnDark: !!(frame && frame.firm && frame.firm.logoOnDark) } : null }) %>
+    <%- include('partials/tprm_vendor_footer', { firm: p.firm, expiresAt: null, note: locals.signedIn ? '' : 'Do not share this link.', contact: ctx.issuer ? { name: reviewerName, email: ctx.issuer.email, firm: brandName } : null, runBy: (brandName || (frame && frame.firm && frame.firm.logo)) ? { firm: brandName, client: ctx.clientName, logo: frame && frame.firm ? frame.firm.logo : null, logoOnDark: !!(frame && frame.firm && frame.firm.logoOnDark) } : null }) %>
   </div>
 </body>
 </html>

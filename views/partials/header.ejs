@@ -59,17 +59,26 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
       <% if (user.user_type === 'firm' && !shellClientMode && typeof activeFirm !== 'undefined' && activeFirm) { %>
-        <% const otherFirms = (typeof allFirms !== 'undefined' ? allFirms : []).filter(f => f.id !== activeFirm.id); %>
+        <% const otherFirms = (typeof allFirms !== 'undefined' ? allFirms : []).filter(f => f.id !== activeFirm.id);
+           const firmLabel = activeFirm.displayName || '';
+           const canSetFirm = user.firm_role === 'manager' || user.role === 'admin';
+           const setFirmHref = (typeof isTprmPage !== 'undefined' && isTprmPage === true) ? '/tprm/settings/letterhead' : '/tenants'; %>
         <% if (otherFirms.length === 0) { %>
           <div class="tenant-current" style="margin-top:10px;display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-secondary);">
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="opacity:0.7;flex-shrink:0;"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
-            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><%= activeFirm.name %></span>
+            <% if (firmLabel) { %>
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><%= firmLabel %></span>
+            <% } else if (canSetFirm) { %>
+              <a href="<%= setFirmHref %>" style="color:inherit;text-decoration:underline;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" data-firm-name-missing>Set firm name</a>
+            <% } else { %>
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" data-firm-name-missing>Firm name not set (ask a manager)</span>
+            <% } %>
           </div>
         <% } else { %>
           <details class="tenant-switcher" style="margin-top:10px;">
             <summary style="list-style:none;cursor:pointer;display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text);">
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="opacity:0.7;flex-shrink:0;"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
-              <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;"><%= activeFirm.name %></span>
+              <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;"><%= firmLabel || (canSetFirm ? 'Set firm name' : 'Firm name not set') %></span>
               <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="opacity:0.6;flex-shrink:0;"><polyline points="6 9 12 15 18 9"/></svg>
             </summary>
             <div style="margin-top:6px;background:var(--bg);border:1px solid var(--border);border-radius:6px;max-height:260px;overflow-y:auto;">
@@ -78,7 +87,7 @@
                   <% if (typeof csrfToken !== 'undefined') { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
                   <button type="submit" style="display:flex;width:100%;align-items:center;gap:8px;padding:8px 12px;background:transparent;border:0;text-align:left;color:var(--text);font-size:12px;cursor:pointer;border-bottom:1px solid var(--border);font-family:inherit;">
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="opacity:0.5;flex-shrink:0;"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
-                    <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><%= f.name %></span>
+                    <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><%= f.displayName || 'Unnamed firm' %></span>
                     <span style="font-size:10px;color:var(--text-tertiary);flex-shrink:0;"><%= f.workspace_count %> client<%= f.workspace_count === 1 ? '' : 's' %></span>
                   </button>
                 </form>
@@ -260,10 +269,14 @@
     </nav>
 
     <div class="sidebar-foot">
-      <% if (user.user_type === 'client' && typeof ws !== 'undefined' && ws && !shellPreviewMode) { %><a class="avatar text-xs" href="/workspaces/<%= ws.id %>/client-portal/account" title="Account: <%= shellDisplayUser.name %>" aria-label="Account" data-client-account-link style="width:28px;height:28px;border:1px solid var(--border-strong);border-radius:50%;background:var(--bg-muted);display:flex;align-items:center;justify-content:center;color:var(--text);font-weight:600;flex-shrink:0;text-decoration:none;"><%= shellDisplayUser.name.charAt(0).toUpperCase() %></a><% } else { %>
+      <% if (user.user_type === 'client' && typeof ws !== 'undefined' && ws && !shellPreviewMode) { %><a class="avatar text-xs" href="/workspaces/<%= ws.id %>/client-portal/account" title="Account: <%= shellDisplayUser.name %>" aria-label="Account" data-client-account-link style="width:28px;height:28px;border:1px solid var(--border-strong);border-radius:50%;background:var(--bg-muted);display:flex;align-items:center;justify-content:center;color:var(--text);font-weight:600;flex-shrink:0;text-decoration:none;"><%= shellDisplayUser.name.charAt(0).toUpperCase() %></a><% } else if (user.user_type === 'firm' && !shellPreviewMode) { %><a class="avatar text-xs" href="/profile" title="Your profile: <%= shellDisplayUser.name %>" aria-label="Your profile" data-firm-profile-link style="width:28px;height:28px;border:1px solid var(--border-strong);border-radius:50%;background:var(--bg-muted);display:flex;align-items:center;justify-content:center;color:var(--text);font-weight:600;flex-shrink:0;text-decoration:none;"><%= shellDisplayUser.name.charAt(0).toUpperCase() %></a><% } else { %>
 <div class="avatar text-xs" title="<%= shellDisplayUser.name %>" style="width:28px;height:28px;border:1px solid var(--border-strong);border-radius:50%;background:var(--bg-muted);display:flex;align-items:center;justify-content:center;color:var(--text);font-weight:600;flex-shrink:0;"><%= shellDisplayUser.name.charAt(0).toUpperCase() %></div><% } %>
       <div style="min-width:0;flex:1;">
+        <% if (user.user_type === 'firm' && !shellPreviewMode) { %>
+        <a href="/profile" class="text-lg" data-firm-profile-name style="display:block;font-weight:500;line-height:1.2;color:var(--text);text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="Your profile and email signature"><%= shellDisplayUser.name %></a>
+        <% } else { %>
         <div class="text-lg" style="font-weight:500;line-height:1.2;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><%= shellDisplayUser.name %></div>
+        <% } %>
         <div class="text-eyebrow" style="color:var(--text-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><%= shellPreviewMode ? 'Read-only client preview' : shellDisplayUser.email %></div>
       </div>
       <button class="sidebar-foot-action" data-theme-toggle title="Toggle theme" aria-label="Switch to dark mode" aria-pressed="false">
@@ -341,10 +354,15 @@
             <% } %>
           </a>
         <% } %>
-        <button type="button" class="icon-btn" onclick="openHelp()" title="<%= shellClientMode ? 'Portal help' : 'Keyboard shortcuts (?)' %>" aria-label="Help" aria-haspopup="dialog" aria-controls="helpBackdrop" aria-expanded="false">
+        <button type="button" class="icon-btn" onclick="openHelp()" title="<%= shellClientMode ? 'Portal help' : ((typeof isTprmPage !== 'undefined' && isTprmPage) ? 'Third-party risk help (?)' : 'Keyboard shortcuts (?)') %>" aria-label="Help" aria-haspopup="dialog" aria-controls="helpBackdrop" aria-expanded="false">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
         </button>
       </div>
+      <% if (typeof tpNoSignatureNotice !== 'undefined' && tpNoSignatureNotice) { %>
+        <div class="alert alert-info" role="status" data-tprm-no-signature-notice style="margin-bottom:14px;">
+          You sent that email without an email signature. <a href="/tprm/profile" data-tprm-no-signature-link>Add your signature in Your profile</a>.
+        </div>
+      <% } %>
 <% } else { %>
 <div class="app" style="background:var(--bg-deep)">
   <main class="main" id="mainContent" tabindex="-1">

@@ -1,150 +1,203 @@
 <%- include('partials/header', { title: 'Third-party risk', user, active }) %>
 <%
-  const pl = typeof pipelineView !== 'undefined' && pipelineView ? pipelineView : { rows: [], all: 0, counts: { waitingForMe: 0, late: 0, dueSoon: 0, mine: 0, total: 0 }, filters: { who: 'all', waiting: '', late: false, due30: false, sort: 'due', dir: 'asc', q: '' } };
-  const f = pl.filters;
+  const h = home;
+  const f = h.filters;
+  const p = h.picked;
+  const csrf = typeof csrfToken !== 'undefined' ? csrfToken : '';
   const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
-  const qs = over => { const p = Object.assign({ who: f.who !== 'all' ? f.who : '', waiting: f.waiting, late: f.late ? '1' : '', due: f.due30 ? '30' : '', q: f.q, sort: f.sort !== 'due' ? f.sort : '', dir: f.dir !== 'asc' ? f.dir : '' }, over || {}); const s = Object.entries(p).filter(([, v]) => v).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&'); return '/tprm' + (s ? '?' + s : ''); };
-  const sortHref = k => qs({ sort: k === 'due' ? '' : k, dir: f.sort === k && f.dir === 'asc' ? 'desc' : '' });
-  const ariaSort = k => f.sort === k ? (f.dir === 'asc' ? 'ascending' : 'descending') : 'none';
-  const tierLabels = { low: 'Low', medium: 'Medium', high: 'High', critical: 'Critical' };
-  const day = d => (d ? tpf.day(d) : '');
-  const filtered = f.who !== 'all' || f.waiting || f.late || f.due30 || f.q;
+  const days = n => (n === 0 ? 'Today' : plural(n, 'day'));
+  const tier = t => h.tierLabels[t] || 'Not set';
+  const at = p ? ' at ' + p.name : '';
+  const sub = x => [p ? '' : x.clientName, x.tierShown ? (x.tierShown === 'none' ? 'criticality not set' : tier(x.tierShown)) : ''].filter(Boolean).join(' · ');
+  const covBar = cv => { const total = cv.assessed + cv.assessing + cv.not_assessed; return { total, parts: [['assessed', cv.assessed], ['assessing', cv.assessing], ['not_assessed', cv.not_assessed]].filter(x => x[1] > 0) }; };
 %>
-<div class="tprm-home" data-tprm-area>
-<div class="tprm-head tprm-head--line">
-  <div class="tprm-head-main">
-    <h1 class="page-title">Third-party risk</h1>
-    <p class="tprm-status-line" data-tprm-pipeline-summary><% if (!pl.all) { %>No assessment is open.<% } else { %><%= plural(pl.all, 'assessment') %> open<%= pl.clientCount > 1 ? ' across ' + plural(pl.clientCount, 'client') : '' %>.<% if (pl.counts.late) { %> <%= pl.counts.late %> <%= pl.counts.late === 1 ? 'is' : 'are' %> late.<% } %><% if (pl.counts.waitingForMe) { %> <%= pl.counts.waitingForMe %> <%= pl.counts.waitingForMe === 1 ? 'is' : 'are' %> waiting for you.<% } %><% } %></p>
+<div class="fh" data-tprm-area data-tprm-home>
+<div class="fh-head">
+  <div class="fh-head-main">
+    <h1 class="page-title fh-title">Third-party risk</h1>
+    <p class="fh-sub" data-tprm-home-summary><%= h.summary %></p>
   </div>
-  <% if (typeof canViewCriticality !== 'undefined' && canViewCriticality) { %><div class="tprm-head-actions"><a class="btn btn-secondary" href="/tprm/settings" data-tprm-settings-button>Settings</a></div><% } %>
-</div>
-
-<%- include('partials/tprm_home_tabs', { current: 'pipeline', reviewCount: typeof reviewCount === 'number' ? reviewCount : null }) %>
-<% const hb = typeof hub !== 'undefined' && hub ? hub : null;
-   const fxDonut = (parts, total, label) => { const r = 34, C = 2 * Math.PI * r; let a = 0; let out = '<svg class="fx-donut" viewBox="0 0 92 92" aria-hidden="true"><circle cx="46" cy="46" r="' + r + '" class="tr"/>';
-     if (total > 0) parts.forEach(pp => { if (!pp.count) return; const l = C * pp.count / total; out += '<circle cx="46" cy="46" r="' + r + '" class="sg fx-c-' + pp.cls + '" stroke-dasharray="' + l.toFixed(2) + ' ' + (C - l).toFixed(2) + '" stroke-dashoffset="' + (-a).toFixed(2) + '" transform="rotate(-90 46 46)"/>'; a += l; });
-     return out + '<text x="46" y="51" text-anchor="middle">' + label + '</text></svg>'; };
-   const stageCls = { scope: 'grey', third_party: 'amber', consultant: 'teal', reviewer: 'blue', client: 'green' };
-   const fxTier = t => t ? '<span class="fx-tag fx-t-' + t + '">' + (tierLabels[t] || t) + '</span>' : '<span class="fx-muted">-</span>'; %>
-<% if (hb) { %>
-<div class="fx-hub" data-tprm-hub>
-  <section class="fx-card fx-tile" data-tprm-hub-tile="stages"><h3 class="fx-h4">Open reviews <span>by stage</span></h3>
-    <div class="fx-donut-row"><%- fxDonut(hb.stages.map(s => ({ count: s.count, cls: stageCls[s.key] })), hb.total, String(hb.total)) %>
-      <ul class="fx-legend"><% hb.stages.forEach(s => { %><li><i class="fx-c-<%= stageCls[s.key] %>"></i><%= s.label %><b><%= s.count %></b></li><% }) %></ul></div>
-    <div class="fx-foot"><div>Days since the last change, with the supplier<b><%= hb.supplierDays == null ? '-' : hb.supplierDays %></b></div><div>Days since the last change, with your team<b><%= hb.teamDays == null ? '-' : hb.teamDays %></b></div></div></section>
-  <section class="fx-card fx-tile" data-tprm-hub-tile="you"><h3 class="fx-h4">Waiting on you <span><%= user.name %></span></h3>
-    <div class="fx-big<%= hb.waitingOnYou ? ' fx-warn' : '' %>"><%= hb.waitingOnYou %></div><div class="fx-muted fx-sm">item<%= hb.waitingOnYou === 1 ? '' : 's' %> in My work below</div>
-    <div class="fx-foot"><% hb.waitingBreakdown.forEach(([l, n]) => { %><div><%= l %><b><%= n %></b></div><% }) %></div></section>
-  <section class="fx-card fx-tile" data-tprm-hub-tile="late"><h3 class="fx-h4">Late and due soon</h3>
-    <div class="fx-big<%= hb.late ? ' fx-bad' : '' %>"><%= hb.late %></div><div class="fx-muted fx-sm">review<%= hb.late === 1 ? '' : 's' %> past the due date</div>
-    <div class="fx-foot"><div>Due in the next 30 days<b><%= hb.dueSoon %></b></div><div>Conditions overdue<b<%- hb.conditionsOverdue ? ' class="fx-bad"' : '' %>><%= hb.conditionsOverdue %></b></div><div>Questionnaire links ending this week<b><%= hb.linksExpiring %></b></div></div></section>
-  <div class="fx-stack">
-    <section class="fx-card" data-tprm-hub-tile="clients"><h3 class="fx-h4">Open reviews by client</h3>
-      <% if (!hb.byClient.length) { %><p class="fx-muted fx-sm">No review is open.</p><% } %>
-      <% hb.byClient.forEach(c => { %><div class="fx-hbar"><a href="/tprm/clients/<%= c.id %>"><%= c.name %></a><span class="bar"><b style="width:<%= Math.round(c.open / hb.maxOpen * 100) %>%"></b></span><em><%= c.open %></em></div><% }) %></section>
-    <section class="fx-card" data-tprm-hub-tile="decisions"><h3 class="fx-h4">Client decisions this quarter <span>all clients</span></h3>
-      <div class="fx-mini3"><div><b class="fx-ok"><%= hb.decisions.approved %></b><span>Approved</span></div><div><b class="fx-warn"><%= hb.decisions.conditions %></b><span>With conditions</span></div><div><b class="fx-bad"><%= hb.decisions.rejected %></b><span>Not approved</span></div></div></section>
+  <div class="fh-actions">
+    <% if (clients.length) { %><a class="fh-btn" href="/tprm/conditions<%= p ? '?client=' + p.id : '' %>" data-tprm-conditions-link>Conditions</a><% } %>
+    <% if (p) { %>
+      <a class="fh-btn" href="/tprm/clients/<%= p.id %>" data-tprm-register-link>Register</a>
+      <% if (p.canManage) { %><a class="fh-btn fh-btn--accent" href="/tprm/clients/<%= p.id %>/third-parties/new" data-tprm-add-third-party>Add third party</a><% } %>
+    <% } else if (canSettings) { %>
+      <a class="fh-btn" href="/tprm/settings" data-tprm-settings-button>Settings</a>
+    <% } %>
   </div>
 </div>
 
-<h2 class="fx-section-h" id="my-work">My work <span><%= hb.work.length %> item<%= hb.work.length === 1 ? '' : 's' %>, late first</span></h2>
-<div class="fx-table" data-tprm-my-work>
-  <% if (!hb.work.length) { %><div class="fx-empty" data-tprm-my-work-empty>Nothing is waiting on you.</div><% } else { %>
-  <div class="table-scroll"><table><thead><tr><th>What to do</th><th>Third party</th><th>Client</th><th>Tier</th><th>Waiting</th><th>Due</th><th></th></tr></thead><tbody>
-  <% hb.work.forEach(w => { %><tr<%- w.late ? ' class="is-late"' : '' %> data-tprm-work-item="<%= w.kind %>">
-    <td><b><%= w.what %></b><% if (w.detail) { %><span class="fx-sub"><%= w.detail %></span><% } %></td>
-    <td><%= w.thirdParty %><span class="fx-sub"><%= w.sub %></span></td><td><%= w.client %></td><td><%- fxTier(w.tier) %></td>
-    <td><%= w.since === 0 ? 'today' : w.since + ' day' + (w.since === 1 ? '' : 's') %></td>
-    <td><% if (w.due) { %><span class="<%= w.late ? 'fx-bad' : '' %>"><%= day(w.due) %></span><% } else { %><span class="fx-muted">-</span><% } %></td>
-    <td class="tprm-right"><a class="btn btn-secondary btn-xs" href="<%= w.href %>">Open</a></td></tr><% }) %>
-  </tbody></table></div><% } %>
-</div>
-<h2 class="fx-section-h">All open reviews <span>every client you can reach</span></h2>
-<% } %>
+<% if (!clients.length) { %>
+  <section class="fh-box fh-pad"><div class="empty-state" data-tprm-empty>
+    <div class="empty-title">No client has third-party risk switched on yet</div>
+    <div class="meta">Choose "Third-party risk" when you create a client<%= availableClients.length ? ', or switch it on for an existing client below' : '' %>.</div>
+  </div></section>
+<% } else { %>
 
-<section class="tpa tprm-pipeline" aria-labelledby="pipeline-title" data-tprm-pipeline>
-  <h2 class="sr-only" id="pipeline-title">Open assessments</h2>
-  <p class="tprm-pipeline-counts" data-tprm-pipeline-counts>
-    <a href="<%= qs({ who: 'me', waiting: '', late: '', due: '' }) %>" data-tprm-count="me"><%= plural(pl.counts.waitingForMe, 'assessment') %> waiting for you</a>
-    · <a href="<%= qs({ late: '1', who: '', waiting: '', due: '' }) %>" data-tprm-count="late"><%= pl.counts.late %> late</a>
-    · <a href="<%= qs({ due: '30', who: '', waiting: '', late: '' }) %>" data-tprm-count="due"><%= pl.counts.dueSoon %> due in the next 30 days</a>
-    <% if (filtered) { %>· <a href="/tprm" data-tp-list-clear>Show all <%= pl.all %></a><% } %>
-  </p>
-  <form method="GET" action="/tprm" class="tprm-pipeline-filters" role="search" data-tp-list-controls>
-    <label class="sr-only" for="pl-q">Search the pipeline</label>
-    <input class="tpa-input" id="pl-q" type="search" name="q" value="<%= f.q %>" placeholder="Search a client, third party or person" data-tp-list-search>
-    <label class="sr-only" for="pl-who">Whose</label>
-    <select class="tpa-input" id="pl-who" name="who"><option value="">Everyone's</option><option value="mine"<%= f.who === 'mine' ? ' selected' : '' %>>Mine</option><option value="me"<%= f.who === 'me' ? ' selected' : '' %>>Waiting for me</option></select>
-    <label class="sr-only" for="pl-waiting">Waiting on</label>
-    <select class="tpa-input" id="pl-waiting" name="waiting"><option value="">Waiting on anyone</option><% waitingLabels && Object.entries(waitingLabels).forEach(([k, l]) => { %><option value="<%= k %>"<%= f.waiting === k ? ' selected' : '' %>>Waiting on: <%= l.toLowerCase() %></option><% }) %></select>
-    <label class="tpa-option"><input type="checkbox" name="late" value="1"<%= f.late ? ' checked' : '' %>> Late only</label>
-    <% if (f.sort !== 'due') { %><input type="hidden" name="sort" value="<%= f.sort %>"><% } %><% if (f.dir !== 'asc') { %><input type="hidden" name="dir" value="<%= f.dir %>"><% } %>
-    <button class="tpa-btn" type="submit">Show</button>
-  </form>
-  <p class="tpa-meta" data-tp-list-count data-tp-total="<%= pl.rows.length %>">Showing <%= pl.rows.length %> of <%= pl.all %></p>
-  <% if (!pl.rows.length) { %>
-    <p class="tpa-empty" data-tprm-pipeline-empty><%= pl.all ? 'Nothing matches these filters.' : 'No assessment is open. Start one from a third party in a client\'s register.' %></p>
+<section class="fh-clients" aria-labelledby="fh-clients-title" data-tprm-client-list>
+  <div class="fh-clients-head">
+    <div>
+      <h2 class="fh-h2" id="fh-clients-title">Clients</h2>
+      <p class="fh-cap">Pick a client to see only its work. <% if (p) { %>Showing <%= p.name %>. <a href="<%= h.allCard.href %>" data-tprm-show-all-clients>Show all clients</a><% } else { %>Showing all clients.<% } %></p>
+    </div>
+    <div class="fh-legend" aria-hidden="true">
+      <span><i style="background:<%= h.colours.coverage.assessed %>"></i>Assessed</span>
+      <span><i style="background:<%= h.colours.coverage.assessing %>"></i>Being assessed</span>
+      <span><i style="background:<%= h.colours.coverage.not_assessed %>"></i>Not assessed</span>
+    </div>
+  </div>
+  <div class="fh-cards">
+    <% const card = (c, all) => { const bar = covBar(c.coverage); %>
+      <a class="fh-card<%= c.picked ? ' is-picked' : '' %>" href="<%= c.href %>"<%- c.picked ? ' aria-current="page"' : '' %> <%- all ? 'data-tprm-client-card="all"' : 'data-tprm-client-row="' + c.id + '"' %>>
+        <span class="fh-card-top"><span class="fh-card-name"><%= c.name %></span>
+          <span class="fh-s"><%= all ? plural(c.clients, 'client') + ' · ' + plural(c.parties, 'third party', 'third parties') : c.leadLine + ' · ' + plural(c.parties, 'third party', 'third parties') %></span></span>
+        <span class="fh-card-bar">
+          <span class="fh-bar" role="img" aria-label="Third parties assessed: <%= c.coverage.assessed %> of <%= bar.total %> assessed, <%= c.coverage.assessing %> being assessed"><% bar.parts.forEach(([k, n]) => { %><span style="flex:<%= n %>;background:<%= h.colours.coverage[k] %>"></span><% }) %><% if (!bar.total) { %><span class="fh-bar-empty"></span><% } %></span>
+          <span class="fh-s" data-tprm-coverage><%= c.coverage.assessed %> of <%= bar.total %> assessed, <%= c.coverage.assessing %> being assessed</span>
+        </span>
+        <span class="fh-card-counts" data-tprm-card-counts><b><%= c.onYou %></b> on you · <%= c.onClient %> on the client<% if (c.openConditions) { %> · <%= plural(c.openConditions, 'open condition') %><% } %></span>
+        <span class="fh-card-issue" data-tprm-card-issue><%= c.issue %></span>
+      </a>
+    <% }; %>
+    <% card(h.allCard, true); h.shownCards.forEach(c => card(c, false)); %>
+  </div>
+  <% if (h.hiddenClients) { %><p class="fh-more"><a href="<%= h.homeUrl({ clients: 'all' }) %>" data-tprm-all-clients>Show all <%= h.totalClients %> clients</a></p>
+  <% } else if (f.allClients && h.totalClients > 7) { %><p class="fh-more"><a href="<%= h.homeUrl({ clients: '' }) %>">Show the busiest 7</a></p><% } %>
+</section>
+
+<section class="fh-box" id="needs" aria-labelledby="fh-needs-title" data-tprm-my-work>
+  <div class="fh-box-head">
+    <h2 class="fh-h2" id="fh-needs-title">Needs you<%= at %></h2>
+    <% if (h.needCount) { %>
+    <p class="fh-cap">Act from here; open the review only when you need the detail.</p>
+    <p class="fh-cap" data-tprm-late-rule><%= h.lateRule %></p>
+    <form method="GET" action="/tprm#needs" class="fh-filters" role="search" data-tprm-needs-filter>
+      <% if (p) { %><input type="hidden" name="client" value="<%= p.id %>"><% } %><% if (f.allClients) { %><input type="hidden" name="clients" value="all"><% } %>
+      <label class="sr-only" for="fh-q">Search a third party or person</label>
+      <input class="fh-input fh-search" id="fh-q" type="search" name="q" value="<%= f.q %>" placeholder="Search a third party or person" data-tprm-needs-search>
+      <label class="sr-only" for="fh-kind">Kind of work</label>
+      <select class="fh-input" id="fh-kind" name="kind" data-tprm-needs-kind>
+        <option value="">Any kind of work</option>
+        <% h.kinds.forEach(([k, l]) => { %><option value="<%= k %>"<%= f.kind === k ? ' selected' : '' %>><%= l %></option><% }) %>
+      </select>
+      <button class="fh-btn" type="submit" data-tprm-needs-show>Show</button>
+      <% if (f.q || f.kind) { %><a href="<%= h.homeUrl({ q: '', kind: '' }) %>#needs" data-tprm-needs-clear>Clear</a><% } %>
+    </form>
+    <% } %>
+  </div>
+  <% if (!h.needCount) { %>
+    <p class="fh-empty" data-tprm-my-work-empty>Nothing needs you<%= at %>.</p>
   <% } else { %>
-  <div class="table-scroll"><table class="t tprm-pipeline-table">
-    <thead><tr>
-      <th scope="col" aria-sort="<%= ariaSort('client') %>" data-tp-sort="client"><a href="<%= sortHref('client') %>">Third party</a></th>
-      <th scope="col" aria-sort="<%= ariaSort('step') %>" data-tp-sort="step"><a href="<%= sortHref('step') %>">Step</a></th>
-      <th scope="col" aria-sort="<%= ariaSort('waiting') %>" data-tp-sort="waiting"><a href="<%= sortHref('waiting') %>">Waiting on</a></th>
-      <th scope="col" class="tprm-right" aria-sort="<%= ariaSort('days') %>" data-tp-sort="days"><a href="<%= sortHref('days') %>">Days</a></th>
-      <th scope="col" aria-sort="<%= ariaSort('due') %>" data-tp-sort="due"><a href="<%= sortHref('due') %>">Due</a></th>
-    </tr></thead>
-    <tbody data-tp-list>
-    <% pl.rows.forEach(r => { %>
-      <tr data-tp-row data-tp-text="<%= (r.clientName + ' ' + r.thirdPartyName + ' ' + r.step + ' ' + r.waitingLabel + ' ' + (r.waitingName || '')).toLowerCase() %>"
-          data-tp-sort-client="<%= (r.clientName + ' ' + r.thirdPartyName).toLowerCase() %>" data-tp-sort-step="<%= r.step.toLowerCase() %>" data-tp-sort-waiting="<%= r.waitingLabel %>"
-          data-tp-sort-days="<%= String(r.days).padStart(5, '0') %>" data-tp-sort-due="<%= r.due || '9999' %>"
-          data-tprm-pipeline-row="<%= r.id %>" data-tprm-waiting="<%= r.waiting %>"<%- r.late ? ' data-tprm-late' : '' %>>
-        <td><a href="/tprm/clients/<%= r.workspaceId %>/third-parties/<%= r.thirdPartyId %>/assessments/<%= r.id %>"><%= r.thirdPartyName %></a>
-          <span class="tpa-meta tprm-block"><%= r.clientName %><% if (r.tier) { %> · <%= tierLabels[r.tier] || r.tier %><% } %><%= (r.typeLabel ? r.typeLabel === 'Reassessment' : r.type === 'reassessment') ? ' · reassessment' : '' %></span></td>
-        <td><%= r.step %></td>
-        <td><%= r.waitingLabel %><% if (r.waitingName) { %><span class="tpa-meta tprm-block"><%= r.waitingName %></span><% } %><% if (r.forMe) { %><span class="tpa-meta tprm-block" data-tprm-for-me>You</span><% } %></td>
-        <td class="tprm-right" title="Days since the last change on this assessment"><%= r.days %></td>
-        <td><% if (r.due) { %><% if (r.late) { %><%- include('partials/tprm_status', { text: day(r.due) + ', late', tone: 'problem' }) %><% } else { %><%= day(r.due) %><% } %><% } else { %><span class="tpa-meta">Not set</span><% } %></td>
+  <div class="fh-scroll"><table class="fh-table">
+    <caption class="sr-only">Needs you<%= at %></caption>
+    <thead><tr><th scope="col">What to do</th><th scope="col">Third party</th><th scope="col">Why it is yours</th><th scope="col" class="fh-r">Waiting</th><th scope="col" class="fh-r">Do it here</th></tr></thead>
+    <tbody>
+    <% h.needs.forEach(g => { if (g.key !== 'late' && !g.items.length) return; %>
+      <tr class="fh-group" data-tprm-needs-group="<%= g.key %>"><td colspan="5"><b><%= g.label %></b> <span class="fh-muted">· <%= g.items.length ? g.items.length : (g.key === 'late' ? 'nothing late' : 0) %></span></td></tr>
+      <% g.items.forEach(w => { %>
+      <tr data-tprm-work-item="<%= w.kind %>" data-tprm-work-party="<%= w.thirdPartyId || '' %>"<%- w.late ? ' data-tprm-late' : '' %>>
+        <td class="fh-what"><%= w.what %></td>
+        <td class="fh-party"><a href="<%= w.href %>"><%= w.thirdPartyName %></a><% const s = sub(w); if (s) { %><span class="fh-s"><%= s %></span><% } %></td>
+        <td class="fh-muted"><%= w.why %><% if (w.late && w.due) { %> <span class="fh-late">Due <%= h.day(w.due) %>.</span><% } %></td>
+        <td class="fh-r fh-nowrap" data-label="Waiting"><%= days(w.waiting) %></td>
+        <td class="fh-r fh-nowrap"><% if (w.action.type === 'confirm') { %>
+          <form method="POST" action="<%= w.action.action %>" class="fh-inline" data-tprm-confirm-tier>
+            <input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="row_version" value="<%= w.action.rowVersion %>"><input type="hidden" name="tier" value="<%= w.action.tier %>"><input type="hidden" name="from" value="home"><% if (p) { %><input type="hidden" name="client" value="<%= p.id %>"><% } %>
+            <button class="fh-btn" type="submit"><%= w.action.label %></button>
+          </form><% } else { %><a class="fh-btn" href="<%= w.action.href %>"><%= w.action.label %></a><% } %></td>
       </tr>
+      <% }) %>
+    <% }) %>
+    <% if (!h.needShown) { %><tr><td colspan="5" class="fh-muted" data-tprm-needs-nomatch>Nothing matches the search. <a href="<%= h.homeUrl({ q: '', kind: '' }) %>#needs">Show everything</a></td></tr><% } %>
+    </tbody>
+  </table></div>
+  <% } %>
+</section>
+
+<section class="fh-box" id="waiting" aria-labelledby="fh-waiting-title" data-tprm-waiting-others>
+  <div class="fh-box-head">
+    <h2 class="fh-h2" id="fh-waiting-title">Waiting on others<%= at %></h2>
+    <p class="fh-cap">Grouped by who has it.<%= h.tickable ? ' Tick several suppliers to remind them together.' : '' %></p>
+  </div>
+  <% if (h.tickable) { %>
+  <form method="POST" action="/tprm/links-preview" id="fh-links" class="fh-bar-row" data-tprm-links-form>
+    <input type="hidden" name="_csrf" value="<%= csrf %>"><% if (p) { %><input type="hidden" name="client" value="<%= p.id %>"><% } %>
+    <label class="fh-tick-all" hidden data-tprm-tick-all-wrap><input type="checkbox" data-tprm-tick-all><span class="sr-only">Tick every supplier</span></label>
+    <span class="fh-bar-text" data-tprm-selected aria-live="polite">Tick suppliers to remind them together or extend their links.</span>
+    <span class="fh-bar-actions">
+      <button class="fh-btn fh-btn--accent" type="submit" name="intent" value="remind" data-tprm-remind-selected>Remind suppliers</button>
+      <button class="fh-btn" type="submit" name="intent" value="extend" data-tprm-extend-selected>Extend links by 14 days</button>
+    </span>
+  </form>
+  <% } %>
+  <% if (!h.waitCount) { %>
+    <p class="fh-empty" data-tprm-waiting-empty>Nothing is waiting on anyone else<%= at %>.</p>
+  <% } else { %>
+  <div class="fh-scroll"><table class="fh-table">
+    <caption class="sr-only">Waiting on others<%= at %></caption>
+    <thead><tr><th scope="col" class="fh-tickcol"><span class="sr-only">Tick</span></th><th scope="col">To do</th><th scope="col">Third party</th><th scope="col">Where it is</th><th scope="col" class="fh-r">Waiting</th><th scope="col">Due</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
+    <tbody>
+    <% h.waiting.forEach(g => { if (!g.items.length) return; %>
+      <tr class="fh-group" data-tprm-waiting-group="<%= g.key %>"><td colspan="7"><b><%= g.label %></b> <span class="fh-muted">· <%= g.items.length %></span></td></tr>
+      <% g.items.forEach(w => { %>
+      <tr data-tprm-waiting-row="<%= g.key %>" data-tprm-waiting-party="<%= w.thirdPartyId %>">
+        <td class="fh-tickcol"><% if (w.link) { %><input type="checkbox" form="fh-links" name="links" value="<%= w.link %>" aria-label="Tick <%= w.thirdPartyName %>" data-tprm-link-tick data-ends="<%= w.linkEnds %>" data-end="<%= w.due || '' %>"><% } %></td>
+        <td><%= w.what %><span class="fh-s"><%= w.person %></span></td>
+        <td class="fh-party"><a href="<%= w.href %>"><%= w.thirdPartyName %></a><% const s = sub(w); if (s) { %><span class="fh-s"><%= s %></span><% } %></td>
+        <td class="fh-muted"><%= w.where %></td>
+        <td class="fh-r fh-nowrap" data-label="Waiting"><%= days(w.waiting) %></td>
+        <td class="fh-nowrap<%= w.late ? ' fh-late' : '' %>"<%- w.due ? ' data-label="Due"' : '' %>><%= w.due ? h.day(w.due) : '' %></td>
+        <td class="fh-r fh-nowrap"><% if (w.link) { %><button class="fh-btn" type="submit" form="fh-links" name="one" value="<%= w.link %>" data-tprm-remind-one>Remind</button><% } else { %><a class="fh-btn" href="<%= w.href %>">Open</a><% } %></td>
+      </tr>
+      <% }) %>
     <% }) %>
     </tbody>
   </table></div>
   <% } %>
 </section>
 
-<div class="tprm-stack">
-<h2 class="fx-section-h">Clients <span><%= clients.length %></span></h2>
-<% if (!clients.length) { %>
-  <div class="fx-card"><div class="empty-state" data-tprm-empty>
-    <div class="empty-title">No client has third-party risk switched on yet</div>
-    <div class="meta">Choose "Third-party risk" when you create a client<%= availableClients.length ? ', or switch it on for an existing client below' : '' %>.</div>
-  </div></div>
-<% } else { const cardBy = new Map(((hb && hb.clients) || []).map(c => [Number(c.id), c])); %>
-  <div class="fx-cards3" data-tprm-client-list>
-  <% clients.forEach(c => { const k = cardBy.get(Number(c.id)) || { parties: 0, open: 0, late: 0, waitingClient: 0, requests: 0 }; %>
-    <section class="fx-card fx-tile" data-tprm-client-row="<%= c.id %>">
-      <h3 class="fx-h4"><a href="/tprm/clients/<%= c.id %>"><%= c.name %></a><span><%= c.sector || '' %></span></h3>
-      <div class="fx-mini3"><div><b><%= k.parties %></b><span>Third parties</span></div><div><b class="<%= k.open ? 'fx-warn' : '' %>"><%= k.open %></b><span>Open reviews</span></div><div><b class="<%= k.late ? 'fx-bad' : '' %>"><%= k.late %></b><span>Late</span></div></div>
-      <div class="fx-foot"><div>Waiting on the client<b><%= k.waitingClient ? k.waitingClient + ' decision' + (k.waitingClient === 1 ? '' : 's') : 'none' %></b></div><div data-tprm-client-requests="add">Requests to add<b><%= k.requests %></b></div><% if (k.reassessRequests) { %><div data-tprm-client-requests="reassess">Requests to reassess<b><%= k.reassessRequests %></b></div><% } %><div><a href="/tprm/clients/<%= c.id %>">Open register</a></div></div>
-    </section>
-  <% }) %>
+<% if (p && h.parties) { %>
+<section class="fh-box" id="parties" aria-labelledby="fh-parties-title" data-tprm-client-parties>
+  <div class="fh-box-head">
+    <h2 class="fh-h2" id="fh-parties-title">Every third party at <%= p.name %></h2>
+    <p class="fh-cap"><%= plural(h.parties.length, 'third party', 'third parties') %> · where each one stands</p>
   </div>
+  <% if (!h.parties.length) { %><p class="fh-empty">No third party is recorded yet.</p><% } else { %>
+  <div class="fh-scroll"><table class="fh-table">
+    <caption class="sr-only">Every third party at <%= p.name %></caption>
+    <thead><tr><th scope="col">Third party</th><th scope="col">Where it is</th><th scope="col">Lead</th></tr></thead>
+    <tbody>
+    <% h.parties.forEach(t => { %>
+      <tr data-tprm-party-row="<%= t.id %>">
+        <td><a href="<%= t.href %>"><%= t.name %></a><span class="fh-s"><i class="fh-sq" style="background:<%= h.colours.tiers[t.tier || 'none'] %>"></i><%= tier(t.tier) %></span></td>
+        <td><%= t.stage %><% if (t.detail) { %><span class="fh-s"><%= t.detail %></span><% } %></td>
+        <td class="fh-muted"><%= t.lead %></td>
+      </tr>
+    <% }) %>
+    </tbody>
+  </table></div>
+  <% } %>
+</section>
+<% } %>
 <% } %>
 
 <% if (availableClients.length) { %>
-<div class="panel" data-tprm-available>
-  <div class="panel-head"><h2>Switch on third-party risk for an existing client</h2><span class="meta"><%= availableClients.length %></span></div>
-  <div class="panel-pad meta text-xs" data-tprm-switch-on-hint>After you switch it on, tick the rulebooks the client is regulated under (RBI, SEBI, DORA and others) from "Tick rulebooks" below its name, so its questionnaires include the regulatory questions.</div>
+<section class="fh-box" data-tprm-available>
+  <div class="fh-box-head">
+    <h2 class="fh-h2">Switch on third-party risk for an existing client</h2>
+    <p class="fh-cap" data-tprm-switch-on-hint>After you switch it on, tick the rulebooks the client is regulated under (RBI, SEBI, DORA and others) on the page that opens next, so its questionnaires include the regulatory questions.</p>
+  </div>
+  <div class="fh-scroll"><table class="fh-table"><tbody>
   <% availableClients.forEach(c => { %>
-    <form method="POST" action="/tprm/clients/<%= c.id %>/enable" class="tprm-list-row">
-      <input type="hidden" name="_csrf" value="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
-      <span><strong><%= c.name %></strong><% if (c.sector) { %><span class="meta"><%= c.sector %></span><% } %></span>
-      <button class="btn btn-secondary btn-xs" type="submit">Switch on</button>
-    </form>
+    <tr><td><b><%= c.name %></b><% if (c.sector) { %><span class="fh-s"><%= c.sector %></span><% } %></td>
+      <td class="fh-r"><form method="POST" action="/tprm/clients/<%= c.id %>/enable" class="fh-inline">
+        <input type="hidden" name="_csrf" value="<%= csrf %>">
+        <button class="fh-btn" type="submit">Switch on</button>
+      </form></td></tr>
   <% }) %>
-</div>
+  </tbody></table></div>
+</section>
 <% } %>
-
-</div>
 </div>
 <%- include('partials/footer') %>

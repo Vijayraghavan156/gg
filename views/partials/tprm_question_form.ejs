@@ -104,8 +104,8 @@
 
 <% if (F.tiers) { %>
 <fieldset class="qb-fieldset qb-part"><legend class="label">Who gets it</legend>
-  <div class="qb-row"><label class="fx-muted fx-sm" for="qf-tier">Lowest tier asked</label>
-    <select class="select qb-small" id="qf-tier" name="min_tier"<%= ro %>><% F.tiers.forEach(t => { %><option value="<%= t %>"<%= val('min_tier') === t ? ' selected' : '' %>><%= t %></option><% }) %></select></div>
+  <div class="qb-row"><label class="fx-muted fx-sm" for="qf-tier">Lowest criticality asked</label>
+    <select class="select qb-small" id="qf-tier" name="min_tier"<%= ro %>><% F.tiers.forEach(t => { %><option value="<%= t %>"<%= val('min_tier') === t ? ' selected' : '' %>><%= t === 'All tiers' ? 'Any criticality' : t %></option><% }) %></select></div>
 </fieldset>
 <% } %>
 

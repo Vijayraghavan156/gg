@@ -7,7 +7,6 @@ const { withToast, auditCtx } = require('../lib/http-helpers');
 const access = require('../lib/tprm/access');
 const register = require('../lib/tprm/register');
 const assessments = require('../lib/tprm/assessments');
-const decisions = require('../lib/tprm/decisions');
 const tpImport = require('../lib/tprm/import');
 const clientSettings = require('../lib/tprm/client-settings');
 const tpSettings = require('../lib/tprm/settings');
@@ -24,9 +23,12 @@ function clientView(ws) {
 }
 
 function registerRoutes(app, deps) {
-  const { db, requireAuth, getWorkspace, permissionsFor, listWorkspaces, logAction, csvUpload, logoUpload } = deps;
+  const { db, requireAuth, getWorkspace, permissionsFor, listWorkspaces, logAction, csvUpload, tabularUpload, logoUpload } = deps;
+  const importUpload = tabularUpload || csvUpload;
+  const acceptImportFile = (req, res, next) => (req.is('multipart/form-data') ? importUpload.single('file')(req, res, next) : next());
   const lookup = { db, getWorkspace, permissionsFor, listWorkspaces };
   const base = actor => `/tprm/clients/${actor.ws.id}`;
+  const headOf = actor => require('../lib/tprm/client-page').head(lookup, actor);
 
   function renderPage(req, res, view, actor, locals = {}, status = 200) {
     return res.status(status).render(view, {
@@ -70,10 +72,29 @@ function registerRoutes(app, deps) {
 
   async function renderThirdPartyForm(req, res, actor, { thirdParty = null, values = {}, errors = [], duplicates = [], status = 200 }) {
     const settings = await clientSettings.get(db, actor.ws.id);
+    if (!thirdParty) {
+      const model = await require('../lib/tprm/criticality').getActiveModel(db, Number(actor.ws.firm_id));
+      const known = await register.listThirdParties(db, actor, { status: 'all' });
+      return renderPage(req, res, 'tprm_third_party_add', actor, {
+        values, duplicates, errors: errors.map(register.addFormMessage),
+        labels: Object.keys(settings.label_tier_map || {}),
+        scopingCount: model && Array.isArray(model.questions) ? model.questions.length : 0,
+        canStart: !!model,
+        knownNames: known.rows.map(r => ({ id: Number(r.id), name: r.name })),
+        formAction: `${base(actor)}/third-parties`,
+      }, status);
+    }
+    const canManageRecord = register.canDeleteOrMerge(actor, thirdParty);
+    const hasReviews = await register.hasAssessments(db, actor.ws.id, thirdParty.id);
+    const others = canManageRecord ? await register.mergeCandidates(db, actor, thirdParty.id) : [];
     return renderPage(req, res, 'tprm_third_party_form', actor, {
       thirdParty, values, errors, duplicates,
       labels: Object.keys(settings.label_tier_map || {}),
       clientPeople: await register.clientPeople(db, actor.ws.id),
+      canDeleteRecord: canManageRecord && !hasReviews,
+      canMergeRecord: canManageRecord && others.length > 0,
+      hasReviews,
+      mergeTargets: others,
       formAction: thirdParty ? `${base(actor)}/third-parties/${thirdParty.id}` : `${base(actor)}/third-parties`,
     }, status);
   }
@@ -90,6 +111,15 @@ function registerRoutes(app, deps) {
       }
       const saved = result.thirdParty;
       const added = result.service ? 'Third party and its first service added' : 'Third party added';
+      if (!thirdParty && req.body.start_review === '1') {
+        try {
+          await assessments.start(db, actor, saved.id);
+          return res.redirect(withToast(`${base(actor)}/third-parties/${saved.id}?tab=scoping`, `${added}, and its review started`));
+        } catch (err) {
+          if (!(err instanceof TprmError)) throw err;
+          return res.redirect(withToast(`${base(actor)}/third-parties/${saved.id}`, `${added}. The review did not start: ${err.message}`, 'warn'));
+        }
+      }
       const message = thirdParty
         ? (result.unchanged ? 'No changes to save' : result.cancelledAssessment ? 'Third party marked exited and its open assessment cancelled' : 'Third party updated')
         : (result.duplicates.length ? `${added}. Another third party has the same name; check it is not a duplicate` : added);
@@ -104,32 +134,56 @@ function registerRoutes(app, deps) {
   }
 
   app.get('/tprm/clients/:wsId/third-parties/new', requireAuth, handler(async (req, res, actor) =>
-    renderThirdPartyForm(req, res, actor, { values: { status: 'in_use' } }), { permission: 'tp.manage' }));
+    renderThirdPartyForm(req, res, actor, { values: { status: 'proposed' } }), { permission: 'tp.manage' }));
 
   app.post('/tprm/clients/:wsId/third-parties', requireAuth, handler(async (req, res, actor) =>
     saveThirdParty(req, res, actor, null), { permission: 'tp.manage' }));
 
+  const supplierPage = require('./tprm-supplier-page').renderer({ db, lookup });
   async function renderThirdParty(req, res, actor, thirdParty, extra = {}, status = 200) {
-    const [services, history, sameNamed] = await Promise.all([
-      register.listServices(db, actor, thirdParty.id),
-      register.recentEvents(db, actor, thirdParty.id),
-      register.sameNamed(db, actor.ws.id, thirdParty.name, thirdParty.id),
-    ]);
-    const duplicates = await require('../lib/tprm/scope').keep(db, actor.user, sameNamed.map(d => ({ ...d, workspace_id: actor.ws.id })), { tp: 'id' });
-    return renderPage(req, res, 'tprm_third_party', actor, {
-      thirdParty, services, history, duplicates, today: register.today(actor),
-      party: await require('../lib/tprm/firm-party').build(db, actor.ws, thirdParty.id),
-      clientOwner: thirdParty.client_owner_user_id ? (await register.clientPeople(db, actor.ws.id)).find(u => Number(u.id) === Number(thirdParty.client_owner_user_id)) || null : null,
-      serviceErrors: [], serviceValues: {},
-      assessmentList: await assessments.listForThirdParty(db, actor, thirdParty.id), at: assessments,
-      approval: await decisions.currentApproval(db, actor.ws, thirdParty.id),
-      stage: (await require('../lib/tprm/pipeline').stagesForClient(db, actor.ws.id)).get(Number(thirdParty.id)) || null,
-      tab: req.query && typeof req.query.tab === 'string' ? req.query.tab : null,
-      ...extra,
-      peoplePanel: { list: await vendorPeople.list(db, actor.ws.id, thirdParty.id), openLinks: await vendorPeople.withOpenLinks(db, actor.ws.id, thirdParty.id), labels: vendorPeople.ROLE_LABELS, errors: [], values: {}, editErrors: {}, ...(extra.peoplePanel || {}) },
-      teamPanel: { team: await team.forThirdParty(db, actor.ws.id, thirdParty.id), people: await team.candidates(db, actor.ws), reviewers: await team.reviewerCandidates(db, actor.ws), errors: [], ...(extra.teamPanel || {}) },
-    }, status);
+    const aid = await require('../lib/tprm/supplier-page').pickAssessment(db, actor.ws.id, thirdParty.id);
+    const assessment = aid ? await assessments.getAssessment(db, actor, thirdParty.id, aid) : null;
+    return supplierPage.render(req, res, actor, thirdParty, assessment, { status, extra });
   }
+
+  app.post('/tprm/clients/:wsId/third-parties/:tpId/end-exit', requireAuth, handler(async (req, res, actor) => {
+    const thirdParty = await register.getThirdParty(db, actor, req.params.tpId);
+    const result = await register.completeExit(db, actor, thirdParty.id, req.body || {});
+    await logAction(req.user.id, actor.ws.id, 'tprm_third_party_exit_completed', 'tp_third_party', thirdParty.id,
+      { exit_date: result.thirdParty.exit_date }, auditCtx(req));
+    return res.redirect(withToast(`${base(actor)}/third-parties/${thirdParty.id}`,
+      result.unchanged ? 'Already marked ended' : 'Third party marked ended'));
+  }, { permission: 'tp.manage' }));
+
+  app.post('/tprm/clients/:wsId/third-parties/:tpId/delete', requireAuth, handler(async (req, res, actor) => {
+    try {
+      const result = await register.deleteThirdParty(db, actor, req.params.tpId, req.body || {});
+      await logAction(req.user.id, actor.ws.id, 'tprm_third_party_deleted', 'tp_third_party', result.deleted.id,
+        { name: result.deleted.name }, auditCtx(req));
+      return res.redirect(withToast(base(actor), `Deleted ${result.deleted.name}`));
+    } catch (err) {
+      if (err instanceof TprmError && (err.status === 400 || err.status === 409)) {
+        return res.redirect(withToast(`${base(actor)}/third-parties/${Number(req.params.tpId)}/edit`, err.message, 'error'));
+      }
+      throw err;
+    }
+  }, { permission: 'tp.manage' }));
+
+  app.post('/tprm/clients/:wsId/third-parties/:tpId/merge', requireAuth, handler(async (req, res, actor) => {
+    try {
+      const result = await register.mergeThirdParties(db, actor, req.params.tpId, req.body && req.body.target_id, req.body || {});
+      await logAction(req.user.id, actor.ws.id, 'tprm_third_party_merged', 'tp_third_party', result.target.id,
+        { merged_from_id: result.source.id, merged_from_name: result.source.name, moved: result.moved }, auditCtx(req));
+      const identical = result.moved.identical_services || 0;
+      return res.redirect(withToast(`${base(actor)}/third-parties/${result.target.id}`,
+        `Merged ${result.labels.source} into ${result.labels.target}${identical ? `. ${identical} identical service${identical === 1 ? ' was' : 's were'} not copied` : ''}`));
+    } catch (err) {
+      if (err instanceof TprmError && (err.status === 400 || err.status === 409)) {
+        return res.redirect(withToast(`${base(actor)}/third-parties/${Number(req.params.tpId)}/edit`, err.message, 'error'));
+      }
+      throw err;
+    }
+  }, { permission: 'tp.manage' }));
 
   app.post('/tprm/clients/:wsId/third-parties/:tpId/team', requireAuth, handler(async (req, res, actor) => {
     const thirdParty = await register.getThirdParty(db, actor, req.params.tpId);
@@ -144,10 +198,15 @@ function registerRoutes(app, deps) {
     }
   }, { permission: 'tp.manage' }));
 
+  const backOf = (req, actor) => {
+    const b = String((req.body && req.body.back) || '');
+    return new RegExp(`^/tprm/clients/${Number(actor.ws.id)}(\\?[A-Za-z0-9_=&%.+-]*)?$`).test(b) ? b : base(actor);
+  };
+
   app.post('/tprm/clients/:wsId/third-parties/bulk-start', requireAuth, handler(async (req, res, actor) => {
     const raw = req.body && req.body.ids;
     const ids = [...new Set((Array.isArray(raw) ? raw : raw ? [raw] : []).map(Number).filter(n => Number.isSafeInteger(n) && n > 0))].slice(0, 50);
-    if (!ids.length) return res.redirect(withToast(base(actor), 'Tick at least one third party first.', 'error'));
+    if (!ids.length) return res.redirect(withToast(backOf(req, actor), 'Tick at least one third party first.', 'error'));
     let started = 0;
     const skipped = [];
     for (const id of ids) {
@@ -162,15 +221,48 @@ function registerRoutes(app, deps) {
     }
     if (started) await logAction(req.user.id, actor.ws.id, 'tprm_bulk_assessments_started', 'workspace', actor.ws.id, { started, asked: ids.length }, auditCtx(req));
     const msg = `${started} assessment${started === 1 ? '' : 's'} started` + (skipped.length ? `. ${skipped.length} not started: ${[...new Set(skipped)].join('; ')}` : '');
-    return res.redirect(withToast(base(actor), msg, started ? undefined : 'error'));
+    return res.redirect(withToast(backOf(req, actor), msg, started ? undefined : 'error'));
   }, { permission: 'tp.manage' }));
 
   const bulkIds = req => [...new Set((Array.isArray(req.body.ids) ? req.body.ids : req.body.ids ? [req.body.ids] : []).map(Number).filter(n => Number.isSafeInteger(n) && n > 0))].slice(0, 50);
   const openAssessmentOf = async (actor, tpId) => assessments.openAssessment(db, actor.ws.id, tpId);
 
+  app.post('/tprm/clients/:wsId/third-parties/bulk-remind-preview', requireAuth, handler(async (req, res, actor) => {
+    const ids = bulkIds(req);
+    if (!ids.length) return res.redirect(withToast(backOf(req, actor), 'Tick at least one third party first.', 'error'));
+    const ready = [];
+    const why = [];
+    for (const id of ids) {
+      try {
+        const tp = await register.getThirdParty(db, actor, id);
+        const open = await openAssessmentOf(actor, tp.id);
+        if (!open) { why.push(`${tp.name}: no review open`); continue; }
+        const r = await require('../lib/tprm/messages').manualReminder(db, { workspaceId: actor.ws.id, assessmentId: Number(open.id), actorId: req.user.id, actorName: req.user.name, preview: true });
+        if (r.preview) ready.push({ id: Number(tp.id), thirdParty: tp, preview: r.preview });
+        else why.push(`${tp.name}: ${r.recipientEmail ? String(r.reason).split(r.recipientEmail).join(r.recipient || 'the recipient') : r.reason}`);
+      } catch (err) {
+        if (!(err instanceof TprmError)) throw err;
+        why.push('one that was not found');
+      }
+    }
+    if (!ready.length) return res.redirect(withFlash(req, backOf(req, actor), `0 reminders sent. Not sent: ${why.join('; ')}`, 'error'));
+    const handEmail = require('../lib/tprm/hand-email');
+    return res.render('tprm_hand_email_preview', {
+      user: req.user,
+      ...(await handEmail.viewModel(db, actor, {
+        preview: ready[0].preview, thirdParty: null, backHref: backOf(req, actor),
+        sendLabel: ready.length === 1 ? 'Send reminder now' : `Send ${ready.length} reminders now`,
+        sendAction: `/tprm/clients/${actor.ws.id}/third-parties/bulk-remind`,
+        fields: { back: backOf(req, actor), ids: ready.map(x => x.id) },
+        recipients: ready.map(x => ({ thirdPartyName: x.thirdParty.name, to: handEmail.recipientLine(x.preview.to) })),
+        notSent: why,
+      })),
+    });
+  }, { permission: 'tp.manage' }));
+
   app.post('/tprm/clients/:wsId/third-parties/bulk-remind', requireAuth, handler(async (req, res, actor) => {
     const ids = bulkIds(req);
-    if (!ids.length) return res.redirect(withToast(base(actor), 'Tick at least one third party first.', 'error'));
+    if (!ids.length) return res.redirect(withToast(backOf(req, actor), 'Tick at least one third party first.', 'error'));
     let sent = 0;
     const why = [];
     const went = [];
@@ -186,14 +278,17 @@ function registerRoutes(app, deps) {
         why.push('one that was not found');
       }
     }
-    if (sent) await logAction(req.user.id, actor.ws.id, 'tprm_bulk_reminders_sent', 'workspace', actor.ws.id, { sent, asked: ids.length }, auditCtx(req));
-    return res.redirect(withFlash(req, base(actor), `${sent} reminder${sent === 1 ? '' : 's'} sent` + (went.length ? `: ${went.join('; ')}` : '') + (why.length ? `. Not sent: ${why.join('; ')}` : ''), sent ? undefined : 'error'));
+    if (sent) {
+      await logAction(req.user.id, actor.ws.id, 'tprm_bulk_reminders_sent', 'workspace', actor.ws.id, { sent, asked: ids.length }, auditCtx(req));
+      await require('../lib/tprm/signatures').maybeFlagMissing(db, req);
+    }
+    return res.redirect(withFlash(req, backOf(req, actor), `${sent} reminder${sent === 1 ? '' : 's'} sent` + (went.length ? `: ${went.join('; ')}` : '') + (why.length ? `. Not sent: ${why.join('; ')}` : ''), sent ? undefined : 'error'));
   }, { permission: 'tp.manage' }));
 
   app.post('/tprm/clients/:wsId/third-parties/bulk-lead', requireAuth, handler(async (req, res, actor) => {
     const ids = bulkIds(req);
-    if (!ids.length) return res.redirect(withToast(base(actor), 'Tick at least one third party first.', 'error'));
-    if (!req.body.lead) return res.redirect(withToast(base(actor), 'Choose the new lead first.', 'error'));
+    if (!ids.length) return res.redirect(withToast(backOf(req, actor), 'Tick at least one third party first.', 'error'));
+    if (!req.body.lead) return res.redirect(withToast(backOf(req, actor), 'Choose the new lead first.', 'error'));
     let changed = 0;
     const why = [];
     for (const id of ids) {
@@ -205,12 +300,12 @@ function registerRoutes(app, deps) {
         if (r.changed) changed += 1;
       } catch (err) {
         if (!(err instanceof TprmError)) throw err;
-        if (err.status === 400) return res.redirect(withToast(base(actor), err.message, 'error'));
+        if (err.status === 400) return res.redirect(withToast(backOf(req, actor), err.message, 'error'));
         why.push(err.status === 404 ? 'one that was not found' : err.message.replace(/\.$/, ''));
       }
     }
     if (changed) await logAction(req.user.id, actor.ws.id, 'tprm_bulk_lead_changed', 'workspace', actor.ws.id, { changed, lead: Number(req.body.lead) }, auditCtx(req));
-    return res.redirect(withToast(base(actor), `Lead changed on ${changed} review${changed === 1 ? '' : 's'}` + (why.length ? `. Not changed: ${why.join('; ')}` : '')));
+    return res.redirect(withToast(backOf(req, actor), `Lead changed on ${changed} review${changed === 1 ? '' : 's'}` + (why.length ? `. Not changed: ${why.join('; ')}` : '')));
   }, { permission: 'tp.manage' }));
 
   const clientRequests = require('../lib/tprm/client-requests');
@@ -253,6 +348,39 @@ function registerRoutes(app, deps) {
     const thirdParty = await register.getThirdParty(db, actor, req.params.tpId);
     return renderThirdParty(req, res, actor, thirdParty);
   }));
+
+  const ownPage = require('../lib/tprm/own-email-page');
+  const ownSend = require('../lib/tprm/own-email-send');
+  const sendBase = (actor, thirdParty) => `${base(actor)}/third-parties/${thirdParty.id}/emails`;
+
+  app.get('/tprm/clients/:wsId/third-parties/:tpId/emails', requireAuth, handler(async (req, res, actor) => {
+    const thirdParty = await register.getThirdParty(db, actor, req.params.tpId);
+    const chosen = /^\d{1,12}$/.test(String(req.query.email || '')) ? Number(req.query.email) : null;
+    const model = await ownPage.handModel(db, req.user, actor.ws, thirdParty.id, { chosen });
+    return res.render('tprm_party_send_email', { user: req.user, active: 'tprm-portfolio', ...model, tpHref: `${base(actor)}/third-parties/${thirdParty.id}`,
+      sendHref: sendBase(actor, thirdParty), tpClient: { id: actor.ws.id, name: actor.ws.brand_display_name || actor.ws.client_name }, chosen });
+  }, { permission: 'tp.manage' }));
+
+  app.get('/tprm/clients/:wsId/third-parties/:tpId/emails/:eid/preview', requireAuth, handler(async (req, res, actor) => {
+    const thirdParty = await register.getThirdParty(db, actor, req.params.tpId);
+    const m = /^\d{1,12}$/.test(String(req.params.eid)) ? await ownPage.handPreview(db, req.user, actor.ws, thirdParty.id, Number(req.params.eid)) : null;
+    if (!m) return res.status(404).end();
+    res.set('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:");
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Cache-Control', 'no-store');
+    return res.type('text/html; charset=utf-8').end(Buffer.from(m.html, 'utf8'));
+  }, { permission: 'tp.manage' }));
+
+  app.post('/tprm/clients/:wsId/third-parties/:tpId/emails/:eid/send', requireAuth, handler(async (req, res, actor) => {
+    const thirdParty = await register.getThirdParty(db, actor, req.params.tpId);
+    const back = sendBase(actor, thirdParty);
+    if (!/^\d{1,12}$/.test(String(req.params.eid))) return res.redirect(withToast(back, 'This email does not exist.', 'error'));
+    const r = await ownSend.handSend(db, { user: req.user, workspaceId: actor.ws.id, thirdPartyId: thirdParty.id, ownId: Number(req.params.eid) });
+    await logAction(req.user.id, actor.ws.id, 'tprm_own_email_sent_by_hand', 'tp_third_party', thirdParty.id, { email: Number(req.params.eid), sent: !!r.sent }, auditCtx(req));
+    if (!r.sent) return res.redirect(withToast(`${back}?email=${Number(req.params.eid)}`, `Not sent: ${r.reason}.`, 'error'));
+    await require('../lib/tprm/signatures').maybeFlagMissing(db, req);
+    return res.redirect(withToast(`${base(actor)}/third-parties/${thirdParty.id}?tab=history`, `Sent to ${r.to.join(', ')}, and recorded in the history`));
+  }, { permission: 'tp.manage' }));
 
   const peopleBack = (actor, thirdParty) => `${base(actor)}/third-parties/${thirdParty.id}?tab=people#people`;
 
@@ -362,6 +490,8 @@ function registerRoutes(app, deps) {
         label, tier: (Array.isArray(values.tier) ? values.tier : [values.tier || ''])[i] || '' }))
       : Object.entries(settings.label_tier_map).map(([label, tier]) => ({ label, tier }));
     return renderPage(req, res, 'tprm_settings', actor, {
+      clientHead: await headOf(actor), tab: 'settings',
+      rulebooksTicked: await require('../lib/tprm/rulebooks').currentForClient(db, actor.ws.id),
       settings, labels, errors,
       intervalValues: values || settings,
       rowVersion: values ? values.row_version : settings.row_version,
@@ -449,12 +579,12 @@ function registerRoutes(app, deps) {
     }
     const n = result.recalculated || 0;
     const message = !result.changed ? 'No changes to save'
-      : `Settings saved · ${n} third part${n === 1 ? 'y' : 'ies'} not yet assessed ${n === 1 ? 'has' : 'have'} a new tier or due date`;
+      : `Settings saved · ${n} third part${n === 1 ? 'y' : 'ies'} not yet assessed ${n === 1 ? 'has' : 'have'} a new criticality or due date`;
     return res.redirect(withToast(`${base(actor)}/settings`, message));
   }, { permission: 'tp.settings' }));
 
   app.get('/tprm/clients/:wsId/import', requireAuth, handler(async (req, res, actor) =>
-    renderPage(req, res, 'tprm_import', actor, { mode: 'upload', columns: tpImport.COLUMNS, maxRows: tpImport.MAX_ROWS }),
+    renderPage(req, res, 'tprm_import', actor, { mode: 'upload', columns: tpImport.COLUMNS, groups: tpImport.COLUMN_GROUPS, maxRows: tpImport.MAX_ROWS, clientHead: await headOf(actor), tab: 'import' }),
   { permission: 'tp.manage' }));
 
   app.get('/tprm/clients/:wsId/import/template', requireAuth, handler(async (req, res) => {
@@ -463,17 +593,32 @@ function registerRoutes(app, deps) {
     return res.send(tpImport.template());
   }, { permission: 'tp.manage' }));
 
-  app.post('/tprm/clients/:wsId/import/preview', requireAuth, csvUpload.single('file'), handler(async (req, res, actor) => {
-    if (!req.file || !req.file.buffer) {
+  app.post('/tprm/clients/:wsId/import/preview', requireAuth, acceptImportFile, handler(async (req, res, actor) => {
+    const hasFile = !!(req.file && req.file.buffer);
+    const hasEncoded = !hasFile && typeof (req.body && req.body.csv_b64) === 'string' && req.body.csv_b64.length > 0;
+    if (!hasFile && !hasEncoded) {
       return renderPage(req, res, 'tprm_import', actor, {
-        mode: 'upload', columns: tpImport.COLUMNS, maxRows: tpImport.MAX_ROWS, uploadError: 'Choose a CSV file to preview.',
+        mode: 'upload', columns: tpImport.COLUMNS, groups: tpImport.COLUMN_GROUPS, maxRows: tpImport.MAX_ROWS, uploadError: 'Choose a CSV or Excel (.xlsx) file to preview.',
+        clientHead: await headOf(actor), tab: 'import',
       }, 400);
     }
-    const filename = req.file.originalname || 'upload.csv';
-    const result = await tpImport.preview(db, actor, req.file.buffer, filename);
-    return renderPage(req, res, 'tprm_import', actor, {
-      mode: 'preview', columns: tpImport.COLUMNS, maxRows: tpImport.MAX_ROWS, filename, ...result,
-    }, result.analysis.ok || result.alreadyImported ? 200 : 422);
+    const filename = hasFile ? (req.file.originalname || 'upload.csv') : String((req.body && req.body.filename) || 'upload.csv').slice(0, 200);
+    const rawInput = hasFile ? req.file.buffer : tpImport.decodeText(req.body.csv_b64);
+    try {
+      const result = await tpImport.preview(db, actor, rawInput, filename, req.body || {});
+      return renderPage(req, res, 'tprm_import', actor, {
+        mode: 'preview', columns: tpImport.COLUMNS, groups: tpImport.COLUMN_GROUPS, maxRows: tpImport.MAX_ROWS, filename, ...result,
+        clientHead: await headOf(actor), tab: 'import',
+      }, result.analysis.ok || result.alreadyImported ? 200 : 422);
+    } catch (err) {
+      if (err instanceof TprmError && err.status === 400) {
+        return renderPage(req, res, 'tprm_import', actor, {
+          mode: 'upload', columns: tpImport.COLUMNS, groups: tpImport.COLUMN_GROUPS, maxRows: tpImport.MAX_ROWS, uploadError: err.message,
+          clientHead: await headOf(actor), tab: 'import',
+        }, 400);
+      }
+      throw err;
+    }
   }, { permission: 'tp.manage' }));
 
   app.post('/tprm/clients/:wsId/import/commit', requireAuth, handler(async (req, res, actor) => {
@@ -483,9 +628,13 @@ function registerRoutes(app, deps) {
       return res.redirect(withToast(base(actor), 'This file was already imported; nothing more was added', 'warn'));
     }
     await logAction(req.user.id, actor.ws.id, 'tprm_third_parties_imported', 'workspace', actor.ws.id,
-      { batch_id: result.batchId, count: result.imported, services: result.services || 0 }, auditCtx(req));
+      { batch_id: result.batchId, count: result.imported, updated: result.updated || 0, services: result.services || 0 }, auditCtx(req));
+    const parts = [];
+    if (result.imported) parts.push(`Imported ${result.imported} third part${result.imported === 1 ? 'y' : 'ies'}`);
+    if (result.updated) parts.push(`updated ${result.updated} existing`);
     const withServices = result.services ? `, ${result.services} with a first service` : '';
-    return res.redirect(withToast(base(actor), `Imported ${result.imported} third part${result.imported === 1 ? 'y' : 'ies'}${withServices}`));
+    const msg = (parts.length ? parts.join(' and ') : 'Nothing imported') + withServices;
+    return res.redirect(withToast(base(actor), msg));
   }, { permission: 'tp.manage' }));
 }
 

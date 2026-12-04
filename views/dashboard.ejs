@@ -282,6 +282,7 @@
 
 <%
   function reasonLink(reason, wsId) {
+    if (/needs? you/i.test(reason)) return `/tprm?client=${wsId}#needs`;
     if (/NC/i.test(reason)) return `/workspaces/${wsId}/nonconformities`;
     if (/cert target/i.test(reason)) return `/workspaces/${wsId}/cert-cycle`;
     if (/objective/i.test(reason)) return `/workspaces/${wsId}/objectives`;
@@ -344,7 +345,7 @@
           </td>
           <td data-label="Attention" onclick="event.stopPropagation()" style="cursor:default;">
             <% if (att.primary) { %>
-              <a class="dash-reason dash-reason-<%= att.severity %>" href="<%= w.tprmOnly ? w.homeUrl : reasonLink(att.primary, w.id) %>"><%= att.primary %></a>
+              <a class="dash-reason dash-reason-<%= att.severity %>" href="<%= /needs? you/i.test(att.primary) ? ('/tprm?client=' + w.id + '#needs') : (w.tprmOnly ? w.homeUrl : reasonLink(att.primary, w.id)) %>"><%= att.primary %></a>
               <% if (att.more) { %>
                 <span class="meta text-xs" title="<%= att.rest.join(' · ') %>">+ <%= att.more %> more</span>
               <% } %>

@@ -182,11 +182,40 @@ function readMultipart(req) {
   });
 }
 
-function limitError(err) {
+function limitError(err, { savedAnswers = false } = {}) {
   if (err && err.code === 'LIMIT_FILE_SIZE') {
-    return `A file is larger than ${vendorAnswers.LIMITS.fileBytes / (1024 * 1024)} MB. Nothing was saved: choose a smaller file.`;
+    const maxMb = vendorAnswers.LIMITS.fileBytes / (1024 * 1024);
+    return savedAnswers
+      ? `No files were attached: a file is larger than ${maxMb} MB. Choose a smaller file and save again.`
+      : `A file is larger than ${maxMb} MB. Choose a smaller file and save again.`;
   }
-  return 'The form could not be read. Nothing was saved: reload the page and try again.';
+  return savedAnswers
+    ? 'No files were attached: the upload could not be read. Choose the files again and save.'
+    : 'The form could not be read. Reload the page and try again.';
+}
+
+const CLAR_DRAFTS = new Map();
+const CLAR_DRAFT_TTL = 24 * 60 * 60 * 1000;
+function getClarDrafts(key) {
+  const entry = CLAR_DRAFTS.get(key);
+  if (!entry) return {};
+  if (Date.now() - entry.at > CLAR_DRAFT_TTL) { CLAR_DRAFTS.delete(key); return {}; }
+  return { ...entry.values };
+}
+function saveClarDrafts(key, rawMap, excludeId = null) {
+  if (!rawMap || typeof rawMap !== 'object') return;
+  const cur = getClarDrafts(key);
+  for (const [k, v] of Object.entries(rawMap)) {
+    const id = Number(k);
+    if (!Number.isSafeInteger(id) || id < 1) continue;
+    const text = String(Array.isArray(v) ? v[0] : (v == null ? '' : v)).slice(0, vendorAnswers.LIMITS.response);
+    if (excludeId != null && id === Number(excludeId)) delete cur[id];
+    else if (text.trim()) cur[id] = text;
+    else delete cur[id];
+  }
+  if (CLAR_DRAFTS.size > 1000) CLAR_DRAFTS.delete(CLAR_DRAFTS.keys().next().value);
+  if (Object.keys(cur).length) CLAR_DRAFTS.set(key, { at: Date.now(), values: cur });
+  else CLAR_DRAFTS.delete(key);
 }
 
 const firmRoutes = [];
@@ -253,7 +282,7 @@ function registerRoutes(app, { db }) {
     return datesFor(await questionnaires.linkWorkspaceId(db, token));
   }
 
-  async function renderQuestionnaire(req, res, ctx, { status = 200, values = null, errors = [], notice = null, view = null, section = null,
+  async function renderQuestionnaire(req, res, ctx, { status = 200, values = null, errors = [], savedAnswers = false, notice = null, view = null, section = null,
     reportValues = null, postedVersions = null, postedComments = null } = {}) {
     const data = await vendorAnswers.pageData(db, ctx, { values });
     let shown = view || (ctx.mode === 'clarifying' ? 'clarify' : 'start');
@@ -283,11 +312,13 @@ function registerRoutes(app, { db }) {
       aft: aftFor(req, ctx.tokenHash),
       notice,
       errors,
+      savedAnswers: !!savedAnswers,
       view: shown,
       section: shown === 'section' ? data.sections[index - 1] : null,
       reportValues,
       postedVersions: postedVersions && typeof postedVersions === 'object' ? postedVersions : null,
       postedComments: postedComments && typeof postedComments === 'object' ? postedComments : null,
+      clarificationDrafts: getClarDrafts(ctx.tokenHash),
       issueCount,
       canSubmit: vendorPortal.canSubmit(req.vperson, ctx.recipientEmail),
       assigned: req.vperson ? await vendorPeople.assignments(db, ctx.workspaceId, ctx.assessmentId, ctx.questionnaireId) : null,
@@ -428,7 +459,23 @@ function registerRoutes(app, { db }) {
     if (read.error) {
       if (ctx.mode === 'answering') {
         const section = view === 'section' ? sectionParam(req.body && req.body.section) : null;
-        await renderQuestionnaire(req, res, ctx, { status: 400, errors: [limitError(read.error)], view: section ? 'section' : null, section });
+        let savedAnswers = false;
+        const hasBody = req.body && typeof req.body === 'object' && Object.keys(req.body).length > 0;
+        if (hasBody && aftOk(req, ctx.tokenHash)) {
+          try {
+            await vendorAnswers.saveAnswers(db, req.vkey, req.body, [], { person: req.vperson, firmUser: req.vfirm || null });
+            savedAnswers = true;
+          } catch (_) {}
+        }
+        await renderQuestionnaire(req, res, ctx, {
+          status: 400,
+          errors: [limitError(read.error, { savedAnswers })],
+          savedAnswers,
+          values: hasBody ? safeValues(req.body) : null,
+          postedComments: hasBody && req.body.c ? req.body.c : null,
+          view: section ? 'section' : null,
+          section,
+        });
       }
       else await renderState(res, 400, 'too_large');
       return null;
@@ -443,19 +490,41 @@ function registerRoutes(app, { db }) {
 
   async function checkFiles(files) {
     if (files.length > vendorAnswers.LIMITS.filesPerRequest) {
-      return `Attach at most ${vendorAnswers.LIMITS.filesPerRequest} files each time you save. Nothing was saved: choose fewer files and save again.`;
+      return {
+        raw: `Attach at most ${vendorAnswers.LIMITS.filesPerRequest} files each time you save. Nothing was saved: choose fewer files and save again.`,
+        withSaved: `The ${files.length} files were not attached. Attach at most ${vendorAnswers.LIMITS.filesPerRequest} files each time you save: choose fewer files and save again.`,
+      };
     }
     const empty = files.filter(f => f && Number(f.size) === 0).map(f => String(f.originalname || 'A file').slice(0, 120));
-    if (empty.length) return `${empty.join(', ')} ${empty.length === 1 ? 'is' : 'are'} empty. Choose the file again.`;
+    if (empty.length) {
+      const detail = `${empty.join(', ')} ${empty.length === 1 ? 'is' : 'are'} empty. Choose the file again.`;
+      return {
+        raw: detail,
+        withSaved: `${files.length === 1 ? 'The file was' : `The ${files.length} files were`} not attached: ${detail}`,
+      };
+    }
     for (const file of files) {
       const result = uploadSecurity.validateUpload(file, uploadSecurity.GENERAL_UPLOAD_EXTENSIONS);
-      if (!result.ok) return `${String(file.originalname || 'A file').slice(0, 120)}: ${result.message || 'the file did not pass the upload checks.'} Nothing was saved.`;
+      if (!result.ok) {
+        const name = String(file.originalname || 'A file').slice(0, 120);
+        const reason = String(result.message || 'the file did not pass the upload checks.')
+          .replace(/\s*Nothing was saved[:.]?\s*/gi, ' ')
+          .replace(/\s{2,}/g, ' ')
+          .trim();
+        return {
+          raw: `${name}: ${reason} Nothing was saved.`,
+          withSaved: `${files.length === 1 ? `${name} was not attached` : `None of the ${files.length} files were attached`}: ${files.length === 1 ? reason : `${name}: ${reason}`}`,
+        };
+      }
     }
     try {
       await fileStore.putMany(files.filter(f => f && f.path).map(f => f.path));
     } catch (err) {
       console.error('[file_store] could not store an upload:', err && err.name ? err.name : 'error');
-      return 'Your files could not be saved right now. Nothing was saved: try again in a minute.';
+      return {
+        raw: 'Your files could not be saved right now. Nothing was saved: try again in a minute.',
+        withSaved: `${files.length === 1 ? 'The file' : `The ${files.length} files`} could not be attached right now. Try again in a minute.`,
+      };
     }
     return null;
   }
@@ -483,7 +552,21 @@ function registerRoutes(app, { db }) {
     const fileProblem = await checkFiles(files);
     if (fileProblem) {
       removeFiles(staged);
-      return renderQuestionnaire(req, res, ctx, { status: 400, errors: [fileProblem], values: safeValues(req.body), view: 'section', section: posted });
+      let savedAnswers = false;
+      try {
+        await vendorAnswers.saveAnswers(db, req.vkey, req.body, [], { person: req.vperson, firmUser: req.vfirm || null });
+        savedAnswers = true;
+      } catch (_) {}
+      const msg = savedAnswers ? fileProblem.withSaved : fileProblem.raw;
+      return renderQuestionnaire(req, res, ctx, {
+        status: 400,
+        errors: [msg],
+        savedAnswers,
+        values: safeValues(req.body),
+        postedComments: req.body && req.body.c ? req.body.c : null,
+        view: 'section',
+        section: posted,
+      });
     }
     let result;
     try {
@@ -510,7 +593,7 @@ function registerRoutes(app, { db }) {
     const notice = result.ai ? `ai_${result.ai}` : 'saved';
     const rawGo = Array.isArray(req.body.go) ? String(req.body.go[0] ?? '') : String(req.body.go ?? '');
     const toQuestion = /^q:/.test(rawGo) ? goTarget(rawGo.slice(2)) : null;
-    const go = toQuestion && !['start', 'review', 'documents', 'issues', 'home', 'pissues', 'people', 'files'].includes(toQuestion)
+    const go = toQuestion && !['start', 'review', 'documents', 'issues', 'home', 'pissues', 'conditions', 'people', 'files'].includes(toQuestion)
       ? toQuestion : goTarget(req.body.go === 'jump' ? req.body.jump : req.body.go);
     if (go) {
       const here = `${req.vbase}`;
@@ -518,7 +601,7 @@ function registerRoutes(app, { db }) {
       if (go === 'review') return res.redirect(303, `${here}?view=review&notice=${notice}`);
       if (go === 'documents') return res.redirect(303, `${here}?view=documents&notice=${notice}`);
       if (go === 'issues') return res.redirect(303, `${here}/issues`);
-      const portalGo = { home: 'home', pissues: 'issues', people: 'people', files: 'files' }[go];
+      const portalGo = { home: 'home', pissues: 'issues', conditions: 'conditions', people: 'people', files: 'files' }[go];
       if (portalGo) {
         if (req.vsession) return res.redirect(303, `${PORTAL}${portalGo}`);
         const vctx = await issues.vendorContext(db, req.vtoken);
@@ -546,7 +629,7 @@ function registerRoutes(app, { db }) {
     const pre = await postPreamble(req, res, staged);
     if (!pre) return undefined;
     const { ctx, files } = pre;
-    const fileProblem = files.length > 3 ? 'Attach at most three files to a report.' : await checkFiles(files);
+    const fileProblem = files.length > 3 ? 'Attach at most three files to a report.' : ((await checkFiles(files)) || {}).raw || null;
     if (fileProblem) {
       removeFiles(staged);
       return renderQuestionnaire(req, res, ctx, { status: 400, errors: [fileProblem], view: 'start' });
@@ -576,7 +659,7 @@ function registerRoutes(app, { db }) {
     const pre = await postPreamble(req, res, staged);
     if (!pre) return undefined;
     const { ctx, files } = pre;
-    const fileProblem = await checkFiles(files);
+    const fileProblem = ((await checkFiles(files)) || {}).raw || null;
     if (fileProblem) {
       removeFiles(staged);
       return renderQuestionnaire(req, res, ctx, { status: 400, errors: [fileProblem], view: 'documents' });
@@ -633,25 +716,55 @@ function registerRoutes(app, { db }) {
     if (result.problems) return renderQuestionnaire(req, res, pre.ctx, { status: 409, view: 'confirm' });
     if (req.vfirm) return res.redirect(303, `${req.vfirmBack}?step=review${req.vfirmQ || ''}&toast=${encodeURIComponent('Submitted for the third party. The answers are ready to review')}`);
     await messages.vendorSubmitted(db, result);
+    await require('../lib/tprm/own-email-send').onEvent(db, 'submitted', { workspaceId: result.workspaceId, assessmentId: result.assessmentId, itemId: result.questionnaireId });
     return res.redirect(303, req.vbase);
+  }));
+
+  vroute('post', 'q', '/save.json', guarded(postLimiter, async (req, res, staged) => {
+    if (!sameOrigin(req)) return res.status(403).json({ ok: false, error: 'Forbidden' });
+    const ctx = await vendorAnswers.linkContext(db, req.vkey);
+    if (!ctx || ctx.mode !== 'answering') return res.status(404).json({ ok: false, error: 'Unavailable' });
+    if (!aftOk(req, ctx.tokenHash)) return res.status(403).json({ ok: false, error: 'Forbidden' });
+    removeFiles(staged);
+    try {
+      await vendorAnswers.saveAnswers(db, req.vkey, req.body || {}, [], { person: req.vperson, firmUser: req.vfirm || null });
+      return res.json({ ok: true, saved: true });
+    } catch (err) {
+      if (err instanceof TprmError && (err.status === 400 || err.status === 409)) {
+        return res.status(err.status).json({ ok: false, error: err.message });
+      }
+      throw err;
+    }
   }));
 
   vroute('post', 'q', '/clarifications/:cid', guarded(postLimiter, async (req, res, staged) => {
     const pre = await postPreamble(req, res, staged, { modes: ['answering', 'clarifying'] });
     if (!pre) return undefined;
     const { ctx, files } = pre;
-    if (files.length > 1 || files.some(f => f.fieldname !== 'file')) {
+    const cid = Number(req.params.cid);
+    const responsesMap = req.body && req.body.responses && typeof req.body.responses === 'object' ? req.body.responses : null;
+    if (responsesMap) saveClarDrafts(ctx.tokenHash, responsesMap);
+    const bodyForThis = {
+      ...req.body,
+      response: typeof req.body.response === 'string' && req.body.response !== ''
+        ? req.body.response
+        : (responsesMap && typeof responsesMap[cid] === 'string' ? responsesMap[cid] : (req.body.response || '')),
+    };
+    const fileField = `file__${cid}`;
+    const badField = files.some(f => f.fieldname !== 'file' && !/^file__\d+$/.test(f.fieldname));
+    const mine = files.filter(f => f.fieldname === 'file' || f.fieldname === fileField);
+    if (badField || mine.length > 1) {
       removeFiles(staged);
       return renderQuestionnaire(req, res, ctx, { status: 400, errors: ['Attach at most one file to a response.'], view: 'clarify' });
     }
-    const fileProblem = await checkFiles(files);
+    const fileProblem = ((await checkFiles(mine)) || {}).raw || null;
     if (fileProblem) {
       removeFiles(staged);
       return renderQuestionnaire(req, res, ctx, { status: 400, errors: [fileProblem], view: 'clarify' });
     }
     let result;
     try {
-      result = await vendorAnswers.answerClarification(db, req.vkey, req.params.cid, req.body, files[0] || null, { person: req.vperson });
+      result = await vendorAnswers.answerClarification(db, req.vkey, req.params.cid, bodyForThis, mine[0] || null, { person: req.vperson });
     } catch (err) {
       removeFiles(staged);
       if (err instanceof TprmError && (err.status === 400 || err.status === 409)) {
@@ -660,6 +773,9 @@ function registerRoutes(app, { db }) {
       throw err;
     }
     if (!result) { removeFiles(staged); return invalidPage(res); }
+    if (responsesMap) saveClarDrafts(ctx.tokenHash, responsesMap, cid);
+    else saveClarDrafts(ctx.tokenHash, { [cid]: '' }, cid);
+    for (const extra of files) if (extra !== mine[0]) removeFiles([extra]);
     if (result.staged) removeFiles([result.staged]);
     await messages.clarificationAnswered(db, result);
     return res.redirect(303, `${req.vbase}?notice=answered`);
@@ -796,7 +912,7 @@ function registerRoutes(app, { db }) {
   vroute('get', 'c', '', guarded(conditionsLimiter, async (req, res) => {
     const ctx = await conditionLinks.linkContext(db, req.vkey);
     if (!ctx) return doneOrInvalid(req, res);
-    return renderConditions(req, res, ctx, { notice: req.query.notice === 'sent' ? 'Thank you: your proof has been sent. The firm will review it.' : null });
+    return renderConditions(req, res, ctx, { notice: req.query.notice === 'sent' ? 'Thank you: your evidence has been sent. The firm will review it.' : null });
   }));
 
   vroute('post', 'c', '/conditions/:cid/proof', guarded(conditionsPostLimiter, async (req, res, staged) => {
@@ -812,7 +928,7 @@ function registerRoutes(app, { db }) {
       return renderState(res, 403, 'forbidden');
     }
     const files = read.files;
-    const fileProblem = files.some(f => f.fieldname !== 'files') ? 'The form could not be read. Nothing was saved: reload the page and try again.' : await checkFiles(files);
+    const fileProblem = files.some(f => f.fieldname !== 'files') ? 'The form could not be read. Nothing was saved: reload the page and try again.' : (((await checkFiles(files)) || {}).raw || null);
     if (fileProblem) {
       removeFiles(staged);
       return renderConditions(req, res, ctx, { status: 400, errors: [fileProblem] });
@@ -832,6 +948,7 @@ function registerRoutes(app, { db }) {
     if (!result) { removeFiles(staged); return invalidPage(res); }
     await messages.proofSubmitted(db, { workspaceId: result.ctx.workspaceId, assessmentId: result.ctx.assessmentId,
       proofId: result.proof.id, conditionId: result.condition.id });
+    await require('../lib/tprm/own-email-send').onEvent(db, 'evidence_sent', { workspaceId: result.ctx.workspaceId, assessmentId: result.ctx.assessmentId, itemId: result.condition.id });
     return res.redirect(303, `${req.vbase}?notice=sent`);
   }));
 
@@ -842,7 +959,7 @@ function registerRoutes(app, { db }) {
   async function startSession(res, { firmId, email, personId = null, workspaceId, to = 'home' }) {
     const token = await vendorSession.createSession(db, { firmId, email, personId, workspaceId });
     res.set('Set-Cookie', vendorSession.cookieValue(token));
-    return res.redirect(303, `${PORTAL}${['home', 'issues', 'files', 'people'].includes(to) ? to : 'home'}`);
+    return res.redirect(303, `${PORTAL}${['home', 'issues', 'conditions', 'files', 'people'].includes(to) ? to : 'home'}`);
   }
 
   async function linkSession(res, vctx, to) {
@@ -971,7 +1088,7 @@ function registerRoutes(app, { db }) {
     });
   }));
 
-  for (const pageKey of ['issues', 'people']) {
+  for (const pageKey of ['issues', 'conditions', 'people']) {
     app.get(`${PORTAL}${pageKey}`, guarded(limiter, async (req, res) => {
       const session = await sessionOf(req);
       if (!session) return res.redirect(303, `${PORTAL}sign-in`);
@@ -1073,7 +1190,7 @@ function registerRoutes(app, { db }) {
 
 function goTarget(value) {
   const v = Array.isArray(value) ? String(value[0] ?? '') : String(value ?? '');
-  if (['start', 'review', 'documents', 'issues', 'home', 'pissues', 'people', 'files'].includes(v)) return v;
+  if (['start', 'review', 'documents', 'issues', 'home', 'pissues', 'conditions', 'people', 'files'].includes(v)) return v;
   return /^[A-Z]{2,6}-[0-9]{1,4}$/.test(v) ? v : null;
 }
 

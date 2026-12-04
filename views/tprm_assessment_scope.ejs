@@ -1,0 +1,197 @@
+<%
+  const a = assessment;
+  const t = thirdParty;
+  const dash = x => (x == null || x === '') ? '-' : x;
+  const when = d => tpf.dayTime(d) || '-';
+  const tierLabel = k => k ? tp.TIER_LABELS[k] : '-';
+  const csrf = typeof csrfToken !== 'undefined' ? csrfToken : '';
+  const tpHref = '/tprm/clients/' + tpClient.id + '/third-parties/' + t.id;
+  const base = tpHref + '/assessments/' + a.id;
+  const criticalityQs = model.questions.filter(q => q.kind === 'criticality');
+  const describeQs = model.questions.filter(q => q.kind === 'service_description');
+  const answerLabel = (q, id) => { const x = (q.answers || []).find(y => y.id === id); return x ? x.label : null; };
+  const v = values;
+  const vAnswers = v.answers && typeof v.answers === 'object' ? v.answers : {};
+  const vServices = new Set([].concat(v.services || []).map(String));
+  const editable = a.status === 'scoping' && canManage;
+  const designationText = { keep_client_designation: "Kept the client's designation (Critical)", use_scored_tier: 'Used the scored criticality' };
+%>
+<div class="tprm-stack" id="scope">
+<% if (editable) { %>
+<form method="POST" action="<%= base %>/scope" class="tprm-stack" data-tprm-scope-form>
+  <input type="hidden" name="_csrf" value="<%= csrf %>">
+  <input type="hidden" name="row_version" value="<%= a.row_version %>">
+  <% if (errors && errors.length) { %>
+    <div class="callout tprm-callout-error" role="alert" data-tprm-form-errors>
+      <div class="callout-title">Nothing was saved</div>
+      <ul class="tprm-list"><% errors.forEach(e => { %><li><%= e %></li><% }) %></ul>
+    </div>
+  <% } %>
+
+  <div class="panel" data-tprm-scope-services>
+    <div class="panel-head"><h2>Services in scope</h2></div>
+    <% if (!services.length) { %>
+      <div class="panel-pad meta">No services are recorded for this third party. <a href="<%= tpHref %>?tab=services#services">Add a service</a> first: an assessment covers at least one.</div>
+    <% } else { %>
+      <div class="panel-pad">
+        <% services.forEach(s => { %>
+          <label class="tprm-check">
+            <input type="checkbox" name="services" value="<%= s.id %>" <%= vServices.has(String(s.id)) ? 'checked' : '' %>>
+            <span><%= s.description %><% if (s.data_access) { %><span class="meta text-xs"> · Data: <%= s.data_access %></span><% } %></span>
+          </label>
+        <% }) %>
+      </div>
+    <% } %>
+  </div>
+
+  <div class="panel" data-tprm-questions>
+    <div class="panel-head"><h2>Criticality questions</h2><span class="meta">Model version <%= a.criticality_model_version %></span></div>
+    <div class="panel-pad meta">Answer every question here.
+      <details class="tprm-how"><summary>How this works</summary>The criticality is the most serious level among the answers.</details></div>
+    <% criticalityQs.forEach(q => { %>
+      <fieldset class="panel-pad tprm-fieldset tprm-divide" data-tprm-question="<%= q.id %>">
+        <legend><%= q.text %></legend>
+        <% q.answers.forEach(ans => { %>
+          <label class="tprm-check">
+            <input type="radio" name="answers[<%= q.id %>]" value="<%= ans.id %>" data-tier="<%= ans.tier %>" <%= vAnswers[q.id] === ans.id ? 'checked' : '' %>>
+            <span><%= ans.label %> <span class="meta text-xs"><%= ans.tier %></span></span>
+          </label>
+        <% }) %>
+      </fieldset>
+    <% }) %>
+    <% if (describeQs.length) { %>
+      <div class="panel-pad meta tprm-divide"><strong>About the service</strong> (optional). These answers describe the service; they never change the criticality.</div>
+      <% describeQs.forEach(q => { %>
+        <fieldset class="panel-pad tprm-fieldset tprm-divide" data-tprm-question="<%= q.id %>">
+          <legend><%= q.text %></legend>
+          <% q.answers.forEach(ans => { %>
+            <label class="tprm-check">
+              <input type="radio" name="answers[<%= q.id %>]" value="<%= ans.id %>" <%= vAnswers[q.id] === ans.id ? 'checked' : '' %>>
+              <span><%= ans.label %></span>
+            </label>
+          <% }) %>
+        </fieldset>
+      <% }) %>
+    <% } %>
+  </div>
+
+  <div class="panel" data-tprm-tier-step>
+    <div class="panel-head"><h2>Criticality</h2></div>
+    <div class="panel-pad tprm-actions-split tprm-asmt-start">
+      <span class="label tpu-m-0">Scored criticality</span>
+      <span class="tpu-medium" data-tprm-scored-tier><%= preview.score ? preview.score.tierLabel : 'Not scored yet' %></span>
+      <span data-tprm-explanation><%= preview.score ? preview.score.explanation : 'Answer every criticality question to see the criticality.' %></span>
+    </div>
+
+    <% if (a.type === 'reassessment' && clientSaysCritical) { %>
+      <div class="panel-pad tprm-divide"<%= preview.score && preview.designationRequired ? '' : ' hidden' %> data-tprm-designation>
+        <div class="tprm-sub tpu-mb-4">The client designates this third party as Critical</div>
+        <div class="meta tpu-mb-8">The answers score it lower. Choose which criticality to use; your choice is recorded.</div>
+        <label class="tprm-check"><input type="radio" name="designation_choice" value="keep_client_designation" <%= v.designation_choice === 'keep_client_designation' ? 'checked' : '' %>> <span>Keep the client's designation (Critical)</span></label>
+        <label class="tprm-check"><input type="radio" name="designation_choice" value="use_scored_tier" <%= v.designation_choice === 'use_scored_tier' ? 'checked' : '' %>> <span>Use the scored criticality</span></label>
+      </div>
+    <% } %>
+
+    <div class="panel-pad tprm-divide" data-tprm-override>
+      <div class="tprm-sub">Override (optional)</div>
+      <div class="tprm-choices tpu-mb-8">
+        <label class="tprm-check"><input type="radio" name="override_direction" value="none" <%= !v.override_direction || v.override_direction === 'none' ? 'checked' : '' %>> <span>Use the scored criticality</span></label>
+        <label class="tprm-check"><input type="radio" name="override_direction" value="raise" <%= v.override_direction === 'raise' ? 'checked' : '' %>> <span>Raise it</span></label>
+        <label class="tprm-check <%= isManager ? '' : 'tprm-muted' %>"><input type="radio" name="override_direction" value="lower" <%= v.override_direction === 'lower' ? 'checked' : '' %> <%= isManager ? '' : 'disabled' %>> <span>Lower it<% if (!isManager) { %> <span class="meta text-xs">(managers only)</span><% } %></span></label>
+      </div>
+      <div class="tprm-override-grid">
+        <div><label class="label" for="override-tier">To</label>
+          <select class="select" id="override-tier" name="override_tier">
+            <option value="">-</option>
+            <% tp.TIERS.forEach(k => { %><option value="<%= k %>" <%= v.override_tier === k ? 'selected' : '' %>><%= tp.TIER_LABELS[k] %></option><% }) %>
+          </select></div>
+        <div><label class="label" for="override-reason">Reason</label>
+          <textarea class="input" id="override-reason" name="override_reason" rows="2" maxlength="<%= at.LIMITS.reason %>"><%= v.override_reason || '' %></textarea>
+          <button class="btn btn-ghost btn-xs tpu-mt-4" type="button" data-tprm-designation-reason>Client designates as Critical</button></div>
+      </div>
+      <div class="meta text-xs tpu-mt-6">Anyone can raise the criticality with a reason. Only a manager can lower it, also with a reason.</div>
+    </div>
+  </div>
+
+  <div class="tprm-actions">
+    <button class="btn btn-secondary" type="submit" name="intent" value="save" data-tprm-save>Save</button>
+    <% if (typeof canConfirmTier === 'undefined' || canConfirmTier) { %>
+    <button class="btn btn-primary" type="submit" name="intent" value="set_tier" data-tprm-propose>Confirm the criticality</button>
+    <% } %>
+  </div>
+  <% if (typeof confirmTierNote !== 'undefined' && confirmTierNote) { %><p class="meta text-xs" role="status" data-tprm-confirm-tier-note><%= confirmTierNote %></p><% } %>
+</form>
+<script type="application/json" data-tprm-model><%- jsonForScript({ questions: criticalityQs, reassessment: a.type === 'reassessment', clientCritical: clientSaysCritical, reason: at.DESIGNATION_REASON }) %></script>
+<script>
+(function () {
+  var form = document.querySelector('[data-tprm-scope-form]');
+  var source = document.querySelector('[data-tprm-model]');
+  if (!form || !source) return;
+  var model = JSON.parse(source.textContent);
+  var rank = { Low: 1, Medium: 2, High: 3, Critical: 4 };
+  var tierEl = form.querySelector('[data-tprm-scored-tier]');
+  var whyEl = form.querySelector('[data-tprm-explanation]');
+  var designation = form.querySelector('[data-tprm-designation]');
+  function update() {
+    var best = null, missing = 0;
+    model.questions.forEach(function (q) {
+      var checked = form.querySelector('input[name="answers[' + q.id + ']"]:checked');
+      var answer = checked && q.answers.filter(function (x) { return x.id === checked.value; })[0];
+      if (!answer) { missing += 1; return; }
+      if (!best || rank[answer.tier] > rank[best.tier]) best = answer;
+    });
+    if (missing || !best) {
+      tierEl.textContent = 'Not scored yet';
+      whyEl.textContent = 'Answer every criticality question to see the criticality (' + missing + ' unanswered).';
+    } else {
+      tierEl.textContent = best.tier;
+      whyEl.textContent = best.tier + ' because: ' + best.label;
+    }
+    if (designation) designation.hidden = !(!missing && best && best.tier !== 'Critical');
+  }
+  form.addEventListener('change', update);
+  var button = form.querySelector('[data-tprm-designation-reason]');
+  if (button) button.addEventListener('click', function () {
+    var raise = form.querySelector('input[name="override_direction"][value="raise"]');
+    if (raise) raise.checked = true;
+    form.querySelector('[name="override_tier"]').value = 'critical';
+    form.querySelector('[name="override_reason"]').value = model.reason;
+  });
+  update();
+})();
+</script>
+<% } else { %>
+<% if (a.status === 'tier_confirmed') { %>
+  <div class="callout" data-tprm-confirmed-note>
+    <%= tierLabel(a.final_tier) %> is this third party's assessed criticality, confirmed by <%= dash(a.confirmed_by_name) %> on <%= when(a.confirmed_at) %>. Its next due date is set from this criticality when the client approves it in the client's Supplier assurance portal.
+    <% if (a.self_approval_reason) { %><div data-tprm-self-approved>Self-approved by <%= a.confirmed_by_name || 'a manager' %>: <%= a.self_approval_reason %></div><% } %>
+  </div>
+<% } %>
+<div class="panel" data-tprm-tier-summary>
+  <div class="panel-head"><h2>Scope and criticality</h2><% if (a.status !== 'scoping') { %><span class="tpu-medium" data-tprm-final-tier><%= tierLabel(a.final_tier) %></span><% } %></div>
+  <% if (a.status === 'scoping') { %>
+    <div class="panel-pad meta">The consultant is still scoping this assessment.</div>
+  <% } else { %>
+  <dl class="tprm-dl is-single">
+    <div><dt>Criticality</dt><dd><%= tierLabel(a.final_tier) %></dd></div>
+    <div><dt>Scored criticality</dt><dd data-tprm-scored-summary><%= tierLabel(a.scored_tier) %> <span class="meta text-xs"><%= dash(a.tier_explanation) %></span></dd></div>
+    <div><dt>Override</dt><dd data-tprm-override-summary><% if (a.override_direction === 'none') { %>None<% } else { %><%= a.override_direction === 'raise' ? 'Raised' : 'Lowered' %> to <%= tierLabel(a.final_tier) %>: <%= a.override_reason %><% } %></dd></div>
+    <% if (a.client_designation_choice) { %><div><dt>Client's designation</dt><dd data-tprm-designation-summary><%= designationText[a.client_designation_choice] %></dd></div><% } %>
+    <div><dt>Services in scope</dt><dd><ul class="tprm-list tpu-mt-0"><% (a.services_in_scope || []).forEach(s => { %><li><%= s.description %></li><% }) %></ul></dd></div>
+  </dl>
+  <div class="tprm-divide">
+    <div class="panel-pad tprm-group-title">Answers <span class="meta text-xs">(model version <%= a.criticality_model_version %>)</span></div>
+    <div class="table-scroll"><table class="t">
+      <thead><tr><th>Question</th><th>Answer</th></tr></thead>
+      <tbody>
+      <% model.questions.forEach(q => { const ans = answerLabel(q, (a.answers || {})[q.id]); if (!ans && q.kind !== 'criticality') return; %>
+        <tr><td><%= q.text %><% if (q.kind !== 'criticality') { %> <span class="meta text-xs">(about the service)</span><% } %></td><td><%= dash(ans) %><% if (q.id === a.deciding_question_id) { %> <span class="meta text-xs">Sets the criticality</span><% } %></td></tr>
+      <% }) %>
+      </tbody>
+    </table></div>
+  </div>
+  <% } %>
+</div>
+
+<% } %>
+</div>

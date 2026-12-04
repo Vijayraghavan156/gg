@@ -168,7 +168,7 @@ test('the due queue lists in-use third parties overdue, without a date or due wi
     'never assessed, its due date 40 days past: red, overdue (decision 8)');
   assert.match(page.text, new RegExp(`data-tprm-due-row="${ids['No Date']}"(?:(?!<\\/tr>)[^])*data-tprm-due-state="not_assessed">Not assessed yet<`),
     'never assessed and no due date: "Not assessed yet", not red (decision 8)');
-  assert.match(page.text, new RegExp(`data-tprm-due-row="${ids['No Tier']}"(?:(?!<\\/tr>)[^])*data-tprm-due-state="tier_needed">No date until the tier is set<`),
+  assert.match(page.text, new RegExp(`data-tprm-due-row="${ids['No Tier']}"(?:(?!<\\/tr>)[^])*data-tprm-due-state="tier_needed">No date until the criticality is set<`),
     'assessed before but no tier: the label matches its bucket');
   assert.match(page.text, /data-tprm-due-start/, 'the manager can start a reassessment from the queue');
   const queue = await R.dueQueue(lookup(), managerUser(), { clientId: ws });
@@ -186,9 +186,9 @@ test('the due queue lists in-use third parties overdue, without a date or due wi
   const after = await client.get(`/tprm/due?client=${ws}`);
   assert.match(after.text, new RegExp(`assessments/${aid}" data-tprm-due-open`));
   assert.match(after.text, /data-tprm-due-approval="not_yet_assessed"[^]*?Assessment in progress/);
-  const own = await client.get(`/tprm/clients/${ws}?view=due`);
+  const own = await client.get(`/tprm/clients/${ws}/reassessments`);
   assert.equal(own.status, 200);
-  assert.match(own.text, /data-tprm-view="due"/);
+  assert.match(own.text, new RegExp(`data-tprm-reassess-row="${ids['Overdue Old']}" data-tprm-reassess-group="being"`));
 });
 
 test('due queue access: firm users only, each sees the clients they can reach; another firm sees none', async () => {
@@ -215,8 +215,8 @@ test('due queue access: firm users only, each sees the clients they can reach; a
   assert.equal((await s.get('/tprm/due')).status, 403, 'client users never see the firm queue');
   assert.equal((await s.get('/tprm/concentration')).status, 403);
   assert.ok([403, 404].includes((await s.get(`/tprm/clients/${assigned}/concentration`)).status));
-  const home = await client.get('/tprm');
-  assert.match(home.text, /href="\/tprm\/due" data-tprm-due-link/);
+  const due = await client.get('/tprm/due');
+  assert.match(due.text, /data-tprm-home-tabs[\s\S]*?data-tprm-due-link/, 'the reassessments due page keeps its address');
   assert.match((await client.get('/tprm/settings')).text, /data-tprm-firm-concentration-link/, 'managers get the firm-wide concentration link');
   assert.doesNotMatch((await consultant.session.get('/tprm/settings')).text, /data-tprm-firm-concentration-link/);
 });
@@ -251,7 +251,7 @@ test('recording a trigger sets the due date to today, keeps the previous one, wr
   const queue = await client.get(`/tprm/due?client=${ws}`);
   assert.match(queue.text, new RegExp(`data-tprm-due-row="${tp}"[^]*?data-tprm-due-trigger="breach">Triggered: Breach<`));
   const tpPage = await client.get(`/tprm/clients/${ws}/third-parties/${tp}`);
-  assert.match(tpPage.text, /Early reassessment triggered/, 'the History names the event');
+  assert.match(tpPage.text, /recorded a trigger event \(breach\) and brought the next review forward/, 'the History names the event');
   const list = await client.get(`/tprm/clients/${ws}/third-parties/${tp}/triggers`);
   assert.match(list.text, /data-tprm-open-trigger>Triggered: Breach</);
 
@@ -390,7 +390,7 @@ test('concentration per client: groups and headline numbers on fixtures', async 
   assert.deepEqual(s.groups.third_party.map(x => [x.label, x.count]),
     [['AWS', 4], ['Azure', 3], ['Stripe', 2], ['Zoho', 2], ['Cleaner', 1], ['Tally', 1]]);
   assert.deepEqual(g('tier'), { critical: 10, high: 2, '': 1 });
-  assert.deepEqual(s.groups.tier.map(x => x.label), ['Critical', 'High', 'Tier needed']);
+  assert.deepEqual(s.groups.tier.map(x => x.label), ['Critical', 'High', 'Criticality not set']);
   assert.deepEqual(g('category'), { 'cloud hosting': 7, saas: 2, payments: 2, 'finance software': 1, '': 1 });
   assert.equal(s.groups.category.at(-1).label, 'No category', 'the group without a value comes last');
   assert.deepEqual(g('country'), { india: 8, singapore: 2, usa: 2, '': 2 });
@@ -403,7 +403,7 @@ test('concentration per client: groups and headline numbers on fixtures', async 
   assert.equal(single.headlines.find(h => h.key === 'tier_high').text, '1 of 1 High service depends on 1 third party (Solo).');
   assert.equal(lines.top_country, '8 of 13 services are hosted in India.');
   assert.equal(lines.country_unrecorded, '2 of 13 services have no hosting country recorded.');
-  assert.equal(lines.sole_source, '4 of 13 services are sole source; 4 of them are Critical or High tier.');
+  assert.equal(lines.sole_source, '4 of 13 services are sole source; 4 of them are Critical or High.');
 
   const page = await client.get(`/tprm/clients/${ws}/concentration`);
   assert.equal(page.status, 200);
@@ -411,7 +411,9 @@ test('concentration per client: groups and headline numbers on fixtures', async 
   assert.match(page.text, /data-tprm-group-row="tier:critical" data-tprm-group-count="10"/);
   assert.match(page.text, /data-tprm-concentration-without="1"/);
   assert.doesNotMatch(page.text, /Proposed Cloud/);
-  assert.match((await client.get(`/tprm/clients/${ws}`)).text, /href="\/tprm\/clients\/\d+\/concentration" data-tprm-concentration-link/);
+  const reports = (await client.get(`/tprm/clients/${ws}/reports`)).text;
+  assert.match(reports, /href="\/tprm\/clients\/\d+\/concentration" data-tprm-concentration-link/);
+  assert.match(reports, /data-tprm-headline="tier_critical">7 of 10 Critical services depend on 2 third parties \(AWS, Azure\)\./);
   assert.equal((await consultant.session.get(`/tprm/clients/${ws}/concentration`)).status, 200);
   assert.equal((await outsider.session.get(`/tprm/clients/${ws}/concentration`)).status, 404);
   assert.equal((await otherManager.session.get(`/tprm/clients/${ws}/concentration`)).status, 404);

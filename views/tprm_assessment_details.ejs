@@ -1,0 +1,65 @@
+<%
+  const a = assessment;
+  const t = thirdParty;
+  const dash = x => (x == null || x === '') ? '-' : x;
+  const when = d => tpf.dayTime(d) || '-';
+  const day = d => tpf.day(d) || '-';
+  const csrf = typeof csrfToken !== 'undefined' ? csrfToken : '';
+  const base = '/tprm/clients/' + tpClient.id + '/third-parties/' + t.id + '/assessments/' + a.id;
+  const isOpen = at.isOpen(a);
+  const statusText = typeof statusLine !== 'undefined' && statusLine && statusLine.text ? statusLine.text : (at.STATUS_LABELS[a.status] || a.status);
+%>
+<div class="tprm-stack">
+<div class="panel" data-tprm-assessment-facts>
+  <dl class="tprm-dl">
+    <div><dt>Assessment</dt><dd><%= typeLabel %></dd></div>
+    <div><dt>Status</dt><dd><%= statusText %></dd></div>
+    <div><dt>Third party</dt><dd><%= tp.STATUS_LABELS[t.status] %><% if (t.current_tier) { %> · <%= tp.TIER_LABELS[t.current_tier] %> <span class="meta text-xs"><%= tp.TIER_SOURCE_LABELS[t.tier_source] %></span><% } %></dd></div>
+    <div><dt>Criticality model</dt><dd data-tprm-model-version>Version <%= a.criticality_model_version %><% if (!modelIsActive) { %> <span class="meta text-xs">(the firm has activated a newer version; this assessment keeps the version it started under)</span><% } %></dd></div>
+    <div><dt>Review lead</dt><dd><%= dash(a.lead_consultant_name) %></dd></div>
+    <div><dt>Due date</dt><dd><%= day(a.due_date) %></dd></div>
+    <div><dt>Client decision owner</dt><dd><%= a.client_decision_owner_name || 'Not named yet' %></dd></div>
+    <div><dt>Started</dt><dd><%= when(a.created_at) %></dd></div>
+    <% if (a.proposed_by && Number(a.proposed_by) !== Number(a.confirmed_by)) { %><div><dt>Criticality proposed by</dt><dd><%= dash(a.proposed_by_name) %> <span class="meta text-xs"><%= when(a.proposed_at) %></span></dd></div><% } %>
+    <% if (a.confirmed_by) { %><div><dt>Criticality confirmed by</dt><dd><%= dash(a.confirmed_by_name) %> <span class="meta text-xs"><%= when(a.confirmed_at) %></span></dd></div><% } %>
+  </dl>
+</div>
+
+<% if (isOpen && canManage) { %>
+<div class="panel" id="details" data-tprm-assessment-details>
+  <div class="panel-head"><h2>Change the details</h2></div>
+  <form method="POST" action="<%= base %>/details" class="panel-pad tprm-form-grid">
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <input type="hidden" name="row_version" value="<%= a.row_version %>">
+    <div><label class="label" for="due-date">Due date</label><input class="input" id="due-date" type="date" name="due_date" value="<%= tpf.ymd(a.due_date) %>"></div>
+    <div><label class="label" for="decision-owner">Client decision owner</label>
+      <select class="select" id="decision-owner" name="client_decision_owner_id">
+        <option value="">Not named yet</option>
+        <% owners.forEach(o => { %><option value="<%= o.id %>" <%= Number(a.client_decision_owner_id) === Number(o.id) ? 'selected' : '' %>><%= o.name %> (<%= rbac.ROLE_LABELS[rbac.normalizeRole(o.role)] || o.role %>)</option><% }) %>
+      </select>
+      <% if (!owners.length) { %><div class="meta text-xs tpu-mt-4">No client sponsor or coordinator has a login for this client yet.</div><% } %></div>
+    <% if (typeof leads !== 'undefined' && leads.length) { %><div><label class="label" for="lead-consultant">Review lead</label>
+      <select class="select" id="lead-consultant" name="lead_consultant_id" data-tprm-lead-select>
+        <% if (!a.lead_consultant_id) { %><option value="">Not set</option><% } %>
+        <% leads.forEach(l => { %><option value="<%= l.id %>" <%= Number(a.lead_consultant_id) === Number(l.id) ? 'selected' : '' %>><%= l.name %><%= l.active === false ? ' (no longer active)' : '' %></option><% }) %>
+      </select></div><% } %>
+    <div><button class="btn btn-secondary" type="submit">Save details</button></div>
+  </form>
+  <% if (typeof canCancel !== 'undefined' && !canCancel) { %>
+  <div class="panel-pad meta tprm-divide" data-tprm-cancel-blocked>A recommendation has been issued on this assessment, so it can no longer be cancelled. The client decides on it in the client's Supplier assurance portal.</div>
+  <% } else { %>
+  <details class="panel-pad tprm-divide" data-tprm-cancel>
+    <summary class="tprm-summary meta">Cancel this assessment</summary>
+    <form method="POST" action="<%= base %>/cancel" class="tprm-form-stack tpu-mt-10">
+      <input type="hidden" name="_csrf" value="<%= csrf %>">
+      <input type="hidden" name="row_version" value="<%= a.row_version %>">
+      <label class="label" for="cancel-reason">Reason</label>
+      <textarea class="input" id="cancel-reason" name="reason" rows="2" maxlength="<%= at.LIMITS.reason %>" required></textarea>
+      <div class="meta text-xs">The assessment and its history are kept. <% if (a.confirmed_at) { %>The confirmed criticality stays on the third party.<% } %> <% if (a.status === 'recommendation_draft') { %>The recommendation that is not issued yet is withdrawn with it.<% } %></div>
+      <div class="tprm-actions"><button class="btn btn-secondary" type="submit">Cancel assessment</button></div>
+    </form>
+  </details>
+  <% } %>
+</div>
+<% } %>
+</div>

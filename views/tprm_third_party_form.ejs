@@ -44,15 +44,6 @@
         </div>
       </div>
     <% } %>
-    <% if (!thirdParty) { %>
-      <div class="tprm-form-section" data-tprm-first-service>
-        <h3 class="tprm-sub">What do they provide for this client?</h3>
-        <div class="meta text-xs">The service an assessment scopes. Only the description is required. Add any further services later on the third party's Services tab.</div>
-      </div>
-      <input type="hidden" name="first_service" value="1">
-      <%- include('tprm_service_fields', { v }) %>
-    <% } %>
-
     <% const moreFilled = ['category', 'client_label', 'last_assessment_date', 'legal_name', 'registration_number', 'website', 'country', 'primary_contact_name', 'primary_contact_email', 'business_unit', 'service_volume', 'client_owner_user_id'].some(k => val(k)) || isChecked('client_designated_critical'); %>
     <details class="tprm-full tprm-more" data-tprm-more-details<%= thirdParty || moreFilled ? ' open' : '' %>>
       <summary class="tprm-sub">More details <span class="meta text-xs">optional: category, the client's own rating, dates and contacts</span></summary>
@@ -62,14 +53,14 @@
         <div><label class="label" for="tp-label">Client's criticality label</label>
       <input class="input" id="tp-label" name="client_label" maxlength="100" value="<%= val('client_label') %>" list="tp-labels" placeholder="The client's own rating">
       <datalist id="tp-labels"><% labels.forEach(l => { %><option value="<%= l %>"><% }) %></datalist>
-      <div class="meta text-xs tpu-mt-4">Mapped to a provisional tier in this client's settings<% if (!labels.length) { %> (no labels mapped yet)<% } %>.</div></div>
+      <div class="meta text-xs tpu-mt-4">Mapped to a provisional criticality in this client's settings<% if (!labels.length) { %> (no labels mapped yet)<% } %>.</div></div>
         <div><label class="label" for="tp-last">Last assessment date</label><input class="input" id="tp-last" type="date" name="last_assessment_date" value="<%= val('last_assessment_date') %>">
       <div class="meta text-xs tpu-mt-4">Sets the next due date of an in-use third party.</div></div>
         <div class="tprm-full"><label class="tprm-checkline">
       <input type="checkbox" name="client_designated_critical" value="1" <%= isChecked('client_designated_critical') ? 'checked' : '' %>>
       The client designates this third party as Critical</label></div>
     <% if (thirdParty && thirdParty.tier_source === 'assessed') { %>
-      <div class="meta tprm-full">This third party's tier was set by an assessment, so changing the label or dates here does not change its tier or due date.</div>
+      <div class="meta tprm-full">This third party's criticality was set by an assessment, so changing the label or dates here does not change its criticality or due date.</div>
     <% } %>
 
         <div><label class="label" for="tp-legal">Legal name</label><input class="input" id="tp-legal" name="legal_name" maxlength="200" value="<%= val('legal_name') %>"></div>
@@ -78,7 +69,7 @@
         <div><label class="label" for="tp-country">Country</label><input class="input" id="tp-country" name="country" maxlength="100" value="<%= val('country') %>"></div>
         <div><label class="label" for="tp-contact">Primary contact</label><input class="input" id="tp-contact" name="primary_contact_name" maxlength="200" value="<%= val('primary_contact_name') %>"></div>
         <div><label class="label" for="tp-email">Contact email</label><input class="input" id="tp-email" type="email" name="primary_contact_email" maxlength="200" value="<%= val('primary_contact_email') %>">
-      <% if (!thirdParty) { %><div class="meta text-xs tpu-mt-4" data-tprm-contact-note>With an email, this person is added as the main contact on the People tab.</div><% } %></div>
+</div>
         <div><label class="label" for="tp-owner">Owner at the client</label>
           <select class="select" id="tp-owner" name="client_owner_user_id" data-tprm-client-owner>
             <option value="">No owner named</option>
@@ -97,4 +88,41 @@
     </div>
   </form>
 </div>
+<% if (thirdParty && ((typeof canMergeRecord !== 'undefined' && canMergeRecord) || (typeof canDeleteRecord !== 'undefined' && canDeleteRecord))) { %>
+<div class="panel tpu-narrow tpu-mt-14" data-tprm-manage-record>
+  <div class="panel-head"><h2>Duplicate or wrongly added record</h2></div>
+  <% if (typeof canMergeRecord !== 'undefined' && canMergeRecord) { %>
+    <details class="panel-pad tprm-divide-b" data-tprm-merge-panel>
+      <summary class="tprm-summary">Merge into another third party</summary>
+      <form method="POST" action="/tprm/clients/<%= tpClient.id %>/third-parties/<%= thirdParty.id %>/merge" class="tprm-form-stack tpu-mt-10" data-tprm-merge-form>
+        <input type="hidden" name="_csrf" value="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
+        <%- include('partials/tprm_confirm_fields', { title: 'Merge ' + thirdParty.name + '?', body: 'Services, contacts, documents and reviews will move into the chosen third party, and this duplicate record will be removed. This cannot be undone.', action: 'Merge third parties', tone: 'problem' }) %>
+        <div class="meta text-xs">Moves services, contacts, documents and reviews from <%= thirdParty.name %> into the third party you choose, records the merge in history, and removes this duplicate record.</div>
+        <label class="label" for="tp-merge-target">Merge into</label>
+        <select class="select" id="tp-merge-target" name="target_id" required>
+          <option value="">Choose a third party</option>
+          <% (mergeTargets || []).forEach(o => { %><option value="<%= o.id %>"><%= o.name %> (<%= o.status === 'exited' ? 'Ended' : tp.STATUS_LABELS[o.status] %><%= o.added ? ', ' + o.added : '' %><%= o.has_open_review ? ', open review' : ', no open review' %>)</option><% }) %>
+        </select>
+        <label class="label" for="tp-merge-reason">Reason</label>
+        <input class="input" id="tp-merge-reason" type="text" name="reason" maxlength="1000" placeholder="For example: Duplicate entry from AP vendor list">
+        <div class="tprm-actions"><button class="btn btn-secondary" type="submit" data-tprm-merge-submit>Merge third parties</button></div>
+      </form>
+    </details>
+  <% } %>
+  <% if (typeof canDeleteRecord !== 'undefined' && canDeleteRecord) { %>
+    <details class="panel-pad" data-tprm-delete-panel>
+      <summary class="tprm-summary">Delete third party</summary>
+      <form method="POST" action="/tprm/clients/<%= tpClient.id %>/third-parties/<%= thirdParty.id %>/delete" class="tprm-form-stack tpu-mt-10" data-tprm-delete-form>
+        <input type="hidden" name="_csrf" value="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
+        <input type="hidden" name="row_version" value="<%= thirdParty.row_version %>">
+        <%- include('partials/tprm_confirm_fields', { title: 'Delete ' + thirdParty.name + '?', body: 'It is removed with its services and contacts, and the deletion is recorded in audit history. This cannot be undone.', action: 'Delete ' + thirdParty.name, tone: 'problem' }) %>
+        <div class="meta text-xs">Only available while no review has started. The deletion is recorded in audit history.</div>
+        <label class="label" for="tp-delete-reason">Reason (optional)</label>
+        <input class="input" id="tp-delete-reason" type="text" name="reason" maxlength="1000" placeholder="Why this record is being removed">
+        <div class="tprm-actions"><button class="btn btn-danger" type="submit" data-tprm-delete-submit>Delete <%= thirdParty.name %></button></div>
+      </form>
+    </details>
+  <% } %>
+</div>
+<% } %>
 <%- include('partials/footer') %>

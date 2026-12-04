@@ -11,7 +11,11 @@
 <div class="panel tpu-narrow tpu-mb-14" data-tprm-issue-share-form>
   <div class="panel-head"><h2>Share with the third party</h2></div>
   <div class="panel-pad">
-    <p class="meta">Finding: <strong><%= finding.title %></strong>. The third party sees only the title and text below, on its questionnaire link, and is emailed that an issue was shared. Why it matters stays with the client.</p>
+    <p class="meta">Write the supplier-facing title and message below. The third party sees only what you write in the form, on its questionnaire link, and is emailed that an issue was shared. Internal notes and why it matters stay private.</p>
+    <div class="tpu-mt-10 tpu-mb-10" data-tprm-share-reference>
+      <div class="label">Internal finding (reference only, not sent)</div>
+      <div class="meta text-xs tpu-mt-4"><strong><%= finding.title %></strong><% if (finding.description) { %><div class="tpu-pre tpu-mt-4"><%= finding.description %></div><% } %></div>
+    </div>
     <% if (errors && errors.length) { %><div class="callout tprm-callout-error" role="alert" data-tprm-form-errors><ul><% errors.forEach(e => { %><li><%= e %></li><% }) %></ul></div><% } %>
     <form method="POST" action="<%= back %>/findings/<%= finding.id %>/share" class="tpu-form" data-tp-unsaved>
       <input type="hidden" name="_csrf" value="<%= csrf %>">

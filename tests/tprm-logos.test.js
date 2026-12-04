@@ -101,10 +101,10 @@ test('migration 177 adds the client logo table and the letterhead logo for dark 
     .run(ws, Buffer.from('abc'), 'a'.repeat(64)), 'the size must match the bytes');
 });
 
-test('the client Settings tab starts with a Logo section that previews the supplier top bar; uploads, replaces and removes the logo, which becomes the client logo everywhere', async () => {
+test('Client settings has a Client logo row that previews the supplier top bar; uploads, replaces and removes the logo, which becomes the client logo everywhere', async () => {
   let page = (await client.get(SETTINGS())).text;
-  assert.ok(page.indexOf('data-tprm-client-logo') < page.indexOf('data-tprm-settings'), 'the Logo section comes first');
-  assert.match(page, /<h2>Logo<\/h2>/);
+  assert.match(page, /id="logo" data-tprm-client-logo/);
+  assert.match(page, /<span class="rg-k">Client logo<\/span><span>None uploaded · <span class="rg-link">Upload<\/span>/);
   assert.match(page, /<span class="tprm-logo-bar-name" data-logo-fallback="client">Logo Settings Client<\/span>/, 'no logo: the client name in the preview');
   assert.match(page, /data-tprm-logo-file>No logo</);
   assert.match(page, /PNG, JPEG or SVG, at most 1 MB\./);
@@ -199,6 +199,26 @@ test('an old logo path still shows until a logo is uploaded; the client setup pa
   const saved = await client.post(`/workspaces/${ws}/update`, { client_name: workspace.client_name, engagement_outcome: 'certification_support', brand_display_name: '', brand_logo_path: 'https://evil.example/logo.png' });
   assert.equal(saved.status, 302, saved.text.slice(0, 300));
   assert.equal((await db.prepare('SELECT brand_logo_path FROM workspaces WHERE id = ?').get(ws)).brand_logo_path, name, 'the form no longer writes the logo path');
+  await db.prepare('UPDATE workspaces SET brand_logo_path = NULL WHERE id = ?').run(ws);
+});
+
+test('an old logo path is found in the client folder first, then in the firm folder', async () => {
+  const brand = require('../lib/tprm/client-brand');
+  const firmDir = path.join(ROOT, 'uploads', `firm_${firmId}`);
+  const clientDir = path.join(firmDir, `client_${ws}`);
+  fs.mkdirSync(clientDir, { recursive: true });
+  const name = `${crypto.randomBytes(4).toString('hex')}-folder-logo.svg`;
+  const firmSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#102030"/></svg>';
+  const clientSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#304050"/></svg>';
+  const uri = svg => `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
+  fs.writeFileSync(path.join(firmDir, name), firmSvg);
+  created.push(path.join(firmDir, name));
+  await db.prepare('UPDATE workspaces SET brand_logo_path = ? WHERE id = ?').run(name, ws);
+  assert.equal((await brand.forWorkspace(db, ws)).logo, uri(firmSvg), 'a file in the firm folder is still found');
+  fs.writeFileSync(path.join(clientDir, name), clientSvg);
+  created.push(path.join(clientDir, name));
+  assert.equal((await brand.forWorkspace(db, ws)).logo, uri(clientSvg), 'the client folder comes first');
+  assert.equal((await brand.currentLogo(db, ws)).uri, uri(clientSvg));
   await db.prepare('UPDATE workspaces SET brand_logo_path = NULL WHERE id = ?').run(ws);
 });
 

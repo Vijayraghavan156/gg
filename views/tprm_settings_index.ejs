@@ -1,17 +1,26 @@
 <%- include('partials/header', { title: 'Settings · Third-party risk', user, active }) %>
-<nav class="tprm-crumbs" aria-label="Breadcrumb"><a href="/tprm">Third-party risk</a><span class="tprm-crumb-sep" aria-hidden="true">/</span><span aria-current="page">Settings</span></nav>
-<div class="tprm-head" data-tprm-firm-settings>
-  <div class="tprm-head-main">
-    <h1 class="page-title">Settings</h1>
-    <p class="tprm-status-line">These apply to every third-party risk client.<% if (!canChange) { %> Only a manager can change them.<% } %></p>
-  </div>
+<div class="fh st">
+<div class="rg-head" data-tprm-firm-settings>
+  <nav class="rg-crumbs" aria-label="Breadcrumb"><a href="/tprm">Third-party risk</a><span aria-hidden="true"> / </span><span aria-current="page">Settings</span></nav>
+  <h1 class="page-title fh-title">Settings</h1>
+  <p class="fh-sub">These apply to every third-party risk client.<% if (!canChange) { %> Only a manager can change them.<% } %></p>
 </div>
-<% groups.forEach(g => { const items = g.items.filter(i => i.show); if (!items.length) return; %>
-<h2 class="fx-section-h"><%= g.title %></h2>
-<div class="fx-card fx-settings-list">
-  <% items.forEach(i => { %>
-  <a class="fx-settings-row" href="<%= i.href %>" <%- i.hook %>><b><%= i.label %></b><span class="fx-muted fx-sm"><%= i.about %></span></a>
-  <% }) %>
-</div>
+<% groups.forEach((g, gi) => { %>
+<section class="fh-box st-box" aria-labelledby="st-group-<%= gi %>">
+  <h2 class="fh-h2 st-box-h" id="st-group-<%= gi %>"><%= g.title %></h2>
+  <table class="st-rows">
+    <tbody>
+    <% g.items.forEach(i => { %>
+      <tr<%- i.open ? '' : ' data-tprm-settings-locked' %>>
+        <th scope="row" class="st-name"><% if (i.open) { %><a href="<%= i.href %>" <%- i.hook %>><%= i.label %></a><% } else { %><%= i.label %><% } %></th>
+        <td class="st-about"><%= i.about %></td>
+        <td class="st-note"><%= i.note %></td>
+      </tr>
+    <% }) %>
+    </tbody>
+  </table>
+</section>
 <% }) %>
+<p class="st-own" data-tprm-settings-own>Your own name, job title and phone, which your emails to clients and suppliers sign off with, are on <a href="/tprm/profile" data-tprm-profile-link>your profile</a>.</p>
+</div>
 <%- include('partials/footer') %>

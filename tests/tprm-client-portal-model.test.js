@@ -32,7 +32,8 @@ test('every third party not ended falls in exactly one of the six fixed stages',
   assert.equal(cv.boardStage(row(1, { status: 'proposed' })), 'not_started');
   assert.equal(cv.boardStage(row(2, { status: 'in_use' })), 'not_started', 'in use with no review and no decision has not started');
   assert.equal(cv.boardStage(row(3, { approval: open('scoping'), assessmentStatus: 'scoping' })), 'scoping');
-  assert.equal(cv.boardStage(row(4, { approval: open('tier_proposed'), assessmentStatus: 'tier_proposed' })), 'scoping');
+  assert.equal(cv.boardStage(row(4, { approval: open('recommendation_draft'), assessmentStatus: 'recommendation_draft', questionnaireStatus: 'closed' })), 'firm_review',
+    'the lead drafting the recommendation is with the firm; nothing waits for a second person');
   assert.equal(cv.boardStage(row(5, { approval: open('tier_confirmed'), assessmentStatus: 'tier_confirmed', questionnaireStatus: 'sent' })), 'supplier');
   assert.equal(cv.boardStage(row(6, { approval: open('tier_confirmed'), assessmentStatus: 'tier_confirmed', questionnaireStatus: 'under_review' })), 'firm_review');
   assert.equal(cv.boardStage(row(7, { approval: { pending: 'information_requested', openAssessment: { id: 1 } } })), 'firm_review');

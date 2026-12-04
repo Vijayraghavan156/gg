@@ -20,10 +20,13 @@
   <form method="POST" action="/tprm/settings/letterhead" enctype="multipart/form-data" class="panel-pad tpu-form" data-tprm-letterhead-form>
     <input type="hidden" name="_csrf" value="<%= csrf %>">
     <input type="hidden" name="row_version" value="<%= lh.rowVersion %>">
+    <% if (lh.needsDisplayName) { %>
+      <div class="em-note" role="status" data-tprm-firm-name-needed>Set your firm's display name below so emails, invitations and reports show your firm name instead of leaving it blank.</div>
+    <% } %>
     <div>
       <label class="label" for="lh-name">Firm name as printed</label>
-      <input class="input" id="lh-name" name="display_name" maxlength="<%= limits.displayName %>" value="<%= v.display_name || '' %>" placeholder="<%= lh.firmName %>">
-      <div class="meta text-xs">Left empty, the report prints the firm's account name (<%= lh.firmName %>).</div>
+      <input class="input" id="lh-name" name="display_name" maxlength="<%= limits.displayName %>" value="<%= v.display_name || '' %>" placeholder="<%= lh.firmName || 'Enter your firm name' %>">
+      <div class="meta text-xs"><%= lh.firmName ? 'Left empty, emails and reports use ' + lh.firmName + '.' : 'Enter your firm name so clients and suppliers see it in emails, invitations and reports.' %></div>
     </div>
     <div>
       <label class="label" for="lh-address">Address</label>
@@ -135,8 +138,8 @@
 <div class="panel tpu-narrow tpu-mt-14">
   <div class="panel-head"><h2>What the report contains</h2></div>
   <div class="panel-pad meta tpu-stack-6">
-    <div>For an issued recommendation version: the client, the third party, the assessment type and the version (issued on, by); the recommendation, residual risk, rationale and valid-until date; the tier and the reason for it; the findings (title, severity, control, status); the conditions with owner, due date and status; the files released to the client; the questionnaire's status; and the client's decision once recorded.</div>
-    <div>Never included: Brevis suggestions, review comments, internal notes, files not released to the client, drafts or storage paths. Each download is recorded in the assessment's history with a fingerprint (sha256) of the PDF; the PDF itself is not kept.</div>
+    <div>For an issued recommendation version: the client, the third party, the assessment type and the version (issued on, by); the recommendation, residual risk, rationale and valid-until date; the criticality and the reason for it; the findings (title, severity, control, status); the conditions with owner, due date and status; the files shared with the client; the questionnaire's status; and the client's decision once recorded.</div>
+    <div>Never included: Brevis suggestions, review comments, internal notes, files not shared with the client, drafts or storage paths. Each download is recorded in the assessment's history with a fingerprint (sha256) of the PDF; the PDF itself is not kept.</div>
   </div>
 </div>
 <%- include('partials/footer') %>

@@ -1,39 +1,37 @@
 <%- include('partials/header', { title: 'Import third parties · ' + tpClient.name, user, active }) %>
-<%- include('tprm_client_nav', { tpClient, section: 'import', canManage, canSettings }) %>
+<div class="fh rg" data-tprm-area data-tprm-import>
+<%- include('tprm_client_head', { clientHead, tab }) %>
 
 <% if (mode === 'upload') { %>
-  <div class="panel tpu-mb-14 tpu-narrow" data-tprm-import-upload>
-    <div class="panel-head"><h2>Import third parties from a CSV file</h2></div>
-    <div class="panel-pad">
-      <div class="meta tpu-mb-14">Upload the client's list.
-        <details class="tprm-how"><summary>How this works</summary>
-          <p class="tpu-my-4">Every row is checked and shown with its provisional tier and next due date before anything is saved. If any row has an error, nothing is imported: fix the file and upload it again.</p>
-          <p class="tpu-my-4" data-tprm-import-service-hint>Add a <span class="mono">service_description</span> column to record what each third party provides for this client: it becomes the third party's first service, which an assessment scopes. Rows without one get their service on the Services tab.</p>
-        </details></div>
-      <% if (typeof uploadError !== 'undefined' && uploadError) { %><div class="callout tpu-problem-edge tprm-mb-12" role="alert"><%= uploadError %></div><% } %>
-      <form method="POST" action="/tprm/clients/<%= tpClient.id %>/import/preview" enctype="multipart/form-data" class="tprm-upload-row">
-        <input type="hidden" name="_csrf" value="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
-        <div data-tp-file><label class="sr-only" for="tprm-import-file">The CSV file of third parties</label>
-        <input type="file" id="tprm-import-file" name="file" accept=".csv,text/csv" required></div>
-        <button class="btn btn-primary" type="submit">Preview</button>
-        <a class="btn btn-ghost btn-xs" href="/tprm/clients/<%= tpClient.id %>/import/template" data-tprm-template>Download the CSV template</a>
-      </form>
-      <div class="meta text-xs tpu-mt-8">UTF-8 CSV, headers in the first row, up to 5 MB and <%= maxRows %> rows.</div>
-    </div>
-  </div>
-  <div class="panel tpu-narrow">
-    <div class="panel-head"><h2>Columns</h2></div>
-    <div class="table-scroll"><table class="t">
-      <thead><tr><th>Column</th><th></th><th>What to enter</th></tr></thead>
-      <tbody><% columns.forEach(c => { %>
-        <tr><td class="mono"><%= c.label %></td><td><%= c.required ? 'Required' : 'Optional' %></td><td><%= c.hint %></td></tr>
-      <% }) %></tbody>
-    </table></div>
-  </div>
+<div class="rg-split rg-split--wide">
+  <section class="fh-box fh-pad" aria-labelledby="rg-import-title" data-tprm-import-upload>
+    <h2 class="fh-h2" id="rg-import-title">Add third parties from the client's list</h2>
+    <p class="fh-cap">A CSV or Excel (.xlsx) file, up to <%= maxRows.toLocaleString('en-GB') %> rows. Nothing is added until you check the preview and confirm.</p>
+    <% if (typeof uploadError !== 'undefined' && uploadError) { %><p class="rg-p fh-late" role="alert" data-tprm-import-error><%= uploadError %></p><% } %>
+    <form method="POST" action="/tprm/clients/<%= tpClient.id %>/import/preview" enctype="multipart/form-data" class="rg-upload" data-tprm-import-form>
+      <input type="hidden" name="_csrf" value="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
+      <div class="rg-drop" data-tp-file>
+        <label for="tprm-import-file"><b class="rg-strong">Choose the CSV or Excel file</b> <span class="fh-muted">UTF-8 CSV or .xlsx, up to 5 MB</span></label>
+        <input type="file" id="tprm-import-file" name="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
+      </div>
+      <div class="rg-actions">
+        <button class="fh-btn fh-btn--accent" type="submit">Preview</button>
+        <a class="fh-btn" href="/tprm/clients/<%= tpClient.id %>/import/template" data-tprm-template>Download the template</a>
+      </div>
+    </form>
+    <p class="fh-cap" data-tprm-import-service-hint>The preview detects the header row, maps columns to fields, checks dates and likely duplicates, and shows exactly what will be created. Nothing is saved until you confirm.</p>
+  </section>
+  <aside class="fh-box rg-side" aria-labelledby="rg-cols-title" data-tprm-import-columns>
+    <div class="fh-box-head"><h2 class="fh-h2" id="rg-cols-title">Columns</h2><p class="fh-cap">Only a name is needed</p></div>
+    <dl class="rg-cols">
+      <% groups.forEach(g => { %><div><dt><strong><%= g.titles.join(', ') %></strong> <span class="rg-mono"><%= g.labels.join(', ') %></span><span class="fh-s"><%= g.required ? 'Required' : 'Optional' %></span></dt><dd><%= g.hint %></dd></div><% }) %>
+    </dl>
+  </aside>
+</div>
 <% } else { %>
-  <% const a = analysis; %>
+  <% const a = analysis; const csrfVal = typeof csrfToken !== 'undefined' ? csrfToken : ''; %>
   <div class="panel tpu-mb-14" data-tprm-import-preview data-tprm-import-ok="<%= a.ok && !alreadyImported ? '1' : '0' %>">
-    <div class="panel-head"><h2>Preview of <%= filename %></h2><span class="meta"><%= a.summary.total %> row<%= a.summary.total === 1 ? '' : 's' %></span></div>
+    <div class="panel-head"><h2>Preview of <%= filename %></h2><span class="meta"><%= a.summary.total %> row<%= a.summary.total === 1 ? '' : 's' %><% if (a.summary.skipped) { %> (<%= a.summary.skipped %> skipped)<% } %></span></div>
     <div class="panel-pad">
       <% if (alreadyImported) { %>
         <div class="callout tpu-attention-edge" role="alert" data-tprm-import-already>This exact file was already imported for this client on <%= tpf.day(alreadyImported.committed_at) %> (<%= alreadyImported.imported_count %> third parties). Importing it again would add nothing.</div>
@@ -45,28 +43,106 @@
       <% } else if (a.summary.invalid) { %>
         <div class="callout tpu-problem-edge" role="alert" data-tprm-import-blocked>
           <div class="callout-title tpu-problem-text">Nothing can be imported yet</div>
-          <%= a.summary.invalid %> row<%= a.summary.invalid === 1 ? ' has an error' : 's have errors' %>. One bad row blocks the whole file: fix the rows marked below and upload the file again.
+          <%= a.summary.invalid %> row<%= a.summary.invalid === 1 ? ' has an error' : 's have errors' %>. One bad row blocks the whole file: fix the rows marked below and preview the file again.
+        </div>
+      <% } else if (!a.summary.total && a.summary.duplicatesSkipped) { %>
+        <div class="callout tpu-attention-edge" role="alert" data-tprm-import-all-dups>
+          <div class="callout-title">All rows match existing third parties</div>
+          <%= a.summary.duplicatesSkipped %> row<%= a.summary.duplicatesSkipped === 1 ? ' is' : 's are' %> set to Skip by default so duplicates are not created. Choose Update existing or Import as new on any row below, then click Update preview.
         </div>
       <% } else { %>
-        <div class="meta">All rows are valid. <%= a.summary.tierNeeded %> need a tier, <%= a.summary.dueNow %> to assess now, <%= a.summary.warnings %> have warnings<% if (a.summary.services) { %>, <%= a.summary.services %> get a first service<% } %>. Nothing is saved until you import.</div>
+        <div class="meta">Ready to apply: <%= a.summary.toCreate %> new<% if (a.summary.toUpdate) { %>, <%= a.summary.toUpdate %> to update<% } %><% if (a.summary.duplicatesSkipped) { %>, <%= a.summary.duplicatesSkipped %> duplicate<%= a.summary.duplicatesSkipped === 1 ? '' : 's' %> skipped by default<% } %>. <%= a.summary.tierNeeded %> need a criticality, <%= a.summary.dueNow %> to assess now, <%= a.summary.warnings %> have warnings<% if (a.summary.services) { %>, <%= a.summary.services %> get a first service<% } %><% if (a.summary.servicesAdded) { %>, <%= a.summary.servicesAdded %> add a new service to an existing record<% } %><% if (a.summary.contractEnds) { %>, <%= a.summary.contractEnds %> with contract end dates<% } %><% if (a.selectedLead) { %>, lead set to <%= a.selectedLead.name %><% } %>. Nothing is saved until you confirm.</div>
       <% } %>
+      <% if (!alreadyImported && !a.fileErrors.length && a.statusColumnMissing) { %><div class="meta tpu-mt-8" data-tprm-import-status-default>The file has no status column, so every row is set to <%= ({ in_use: 'In use', proposed: 'Not in use yet', exited: 'Ended' })[a.defaultStatus] || 'In use' %>. To change it, open Column mapping and import options and choose another default status.</div><% } %>
+      <% if (a.skippedTitleRows > 0) { %><div class="meta text-xs tpu-mt-8" data-tprm-import-header-row>Using row <%= a.headerLine %> as headers (skipped <%= a.skippedTitleRows %> row<%= a.skippedTitleRows === 1 ? '' : 's' %> above it).</div><% } %>
       <% if (a.unknownColumns.length) { %><div class="meta text-xs tpu-mt-8">Ignored columns: <%= a.unknownColumns.join(', ') %></div><% } %>
+
+      <% if (!alreadyImported && a.columnMap && a.columnMap.length && csvField) { %>
+        <details class="tpu-mt-10" data-tprm-import-mapping<%= a.fileErrors.length || a.unknownColumns.length || a.summary.duplicates || a.statusColumnMissing ? ' open' : '' %>>
+          <summary class="tprm-summary">Column mapping and import options</summary>
+          <form method="POST" action="/tprm/clients/<%= tpClient.id %>/import/preview" id="tprm-import-remap" class="tpu-mt-10" data-tprm-import-remap>
+            <input type="hidden" name="_csrf" value="<%= csrfVal %>">
+            <input type="hidden" name="csv_b64" value="<%= csvField %>">
+            <input type="hidden" name="filename" value="<%= filename %>">
+            <div class="tprm-form-grid tprm-form-2">
+              <div>
+                <label class="label" for="imp-header-row">Header row number</label>
+                <input class="input" id="imp-header-row" type="number" min="1" max="50" name="header_row" value="<%= a.headerLine %>">
+              </div>
+              <div>
+                <label class="label" for="imp-default-status">Default status (when blank or missing)</label>
+                <select class="select" id="imp-default-status" name="default_status" data-tprm-import-default-status>
+                  <% const shownStatus = a.defaultStatus; %>
+                  <option value="in_use" <%= shownStatus === 'in_use' ? 'selected' : '' %>>In use</option>
+                  <option value="proposed" <%= shownStatus === 'proposed' ? 'selected' : '' %>>Not in use yet</option>
+                  <option value="exited" <%= shownStatus === 'exited' ? 'selected' : '' %>>Ended</option>
+                </select>
+              </div>
+              <div>
+                <label class="label" for="imp-lead">Lead for imported third parties</label>
+                <select class="select" id="imp-lead" name="lead_id" data-tprm-import-lead>
+                  <option value="">No lead set</option>
+                  <% (a.leadCandidates || []).forEach(c => { %><option value="<%= c.id %>" <%= a.options.leadId === Number(c.id) ? 'selected' : '' %>><%= c.name %></option><% }) %>
+                </select>
+              </div>
+              <div>
+                <label class="label" for="imp-skip">Skip file row numbers (comma separated)</label>
+                <input class="input" id="imp-skip" type="text" name="skip_lines" value="<%= (a.options.skipLines || []).join(', ') %>" placeholder="For example: 6, 25">
+              </div>
+            </div>
+            <div class="tpu-mt-10">
+              <div class="label">Match file columns to fields</div>
+              <div class="tprm-form-grid tprm-form-2 tpu-mt-6">
+                <% a.columnMap.forEach(cm => { %>
+                  <div>
+                    <label class="text-xs meta" for="imp-col-<%= cm.index %>"><%= cm.header %></label>
+                    <select class="select" id="imp-col-<%= cm.index %>" name="col[<%= cm.index %>]" data-tprm-import-col="<%= cm.index %>">
+                      <option value="">Ignore column</option>
+                      <% columns.forEach(c => { %><option value="<%= c.key %>" <%= cm.key === c.key ? 'selected' : '' %>><%= c.title %></option><% }) %>
+                    </select>
+                  </div>
+                <% }) %>
+              </div>
+            </div>
+            <div class="tprm-actions tpu-mt-10"><button class="btn btn-secondary btn-sm" type="submit">Update preview</button></div>
+          </form>
+        </details>
+      <% } %>
     </div>
     <% if (a.rows.length) { %>
     <div class="table-scroll"><table class="t" data-tprm-import-rows>
-      <thead><tr><th class="tprm-w-60">Row</th><th>Name</th><th>Status</th><th>Last assessed</th><th>Client label</th><th>Provisional tier</th><th>Next due</th><% if (a.summary.services) { %><th>First service</th><% } %><th>Checks</th></tr></thead>
+      <% const statusWords = { in_use: 'In use', proposed: 'Not in use yet', exited: 'Ended', exiting: 'Exiting' }; const showServices = a.summary.services || a.summary.servicesAdded; %>
+      <thead><tr><th class="tprm-w-60">Row</th><th>Name</th><th>Status</th><th>Last assessed</th><th>Client label</th><th>Criticality from the label</th><th>Next review</th><% if (showServices) { %><th>Service</th><% } %><% if (a.summary.contractEnds) { %><th>Contract end</th><% } %><th>Checks</th></tr></thead>
       <tbody>
-      <% a.rows.forEach(r => { const p = r.placement; %>
-        <tr data-tprm-import-row="<%= r.line %>" data-tprm-row-state="<%= r.errors.length ? 'error' : r.warnings.length ? 'warning' : 'ok' %>">
+      <% a.rows.forEach(r => { const p = r.placement; const ex = r.existing; %>
+        <tr data-tprm-import-row="<%= r.line %>" data-tprm-row-state="<%= r.skipped ? 'skipped' : r.errors.length ? 'error' : r.warnings.length ? 'warning' : 'ok' %>"<%- ex ? ' data-tprm-import-update' : '' %>>
           <td class="num"><%= r.line %></td>
           <td><%= r.values.name || '-' %></td>
-          <td><%= r.values.status ? tp.STATUS_LABELS[r.values.status] : '-' %></td>
+          <% if (ex) { %>
+          <td data-tprm-import-status><%= statusWords[ex.status] || '-' %></td>
+          <td><%= ex.lastAssessmentDate ? tpf.day(ex.lastAssessmentDate) : '-' %></td>
+          <td><%= ex.clientLabel || '-' %></td>
+          <td data-tprm-import-tier><% if (ex.tier) { %><%= tp.TIER_LABELS[ex.tier] %><%= ex.tierSource === 'provisional_from_client_label' ? ' (provisional)' : '' %><% } else { %>Not set<% } %></td>
+          <td><% if (ex.status === 'in_use') { const d = tpLabels.due({ nextDueDate: ex.nextDueDate, lastAssessmentDate: ex.lastAssessmentDate, inProgress: ex.inProgress, today: a.today }); %><%- include('partials/tprm_status', { text: d.label, tone: d.tone, attrs: 'data-tprm-import-due="' + d.key + '"' }) %><% } else { %>-<% } %></td>
+          <% } else { %>
+          <td data-tprm-import-status><%= r.values.status ? statusWords[r.values.status] : '-' %></td>
           <td><%= tpf.day(r.values.last_assessment_date) || r.values.last_assessment_date || '-' %></td>
           <td><%= r.values.client_label || '-' %></td>
-          <td><% if (p) { %><% if (p.tier) { %><%= tp.TIER_LABELS[p.tier] %><% } else { %><%- include('partials/tprm_status', { text: tpLabels.TIER_NEEDED, tone: 'attention' }) %><% } %><% } else { %>-<% } %></td>
+          <td data-tprm-import-tier><% if (p) { %><% if (p.tier) { %><%= tp.TIER_LABELS[p.tier] %><% } else { %><%- include('partials/tprm_status', { text: 'Not set', tone: 'attention' }) %><% } %><% } else { %>-<% } %></td>
           <td><% if (p && r.values.status === 'in_use') { const d = tpLabels.due({ nextDueDate: p.nextDueDate, lastAssessmentDate: r.values.last_assessment_date || null, inProgress: false, today: a.today }); %><%- include('partials/tprm_status', { text: d.label, tone: d.tone, attrs: 'data-tprm-import-due="' + d.key + '"' }) %><% } else { %>-<% } %></td>
-          <% if (a.summary.services) { %><td data-tprm-import-service><%= r.service ? r.service.description : '-' %></td><% } %>
-          <td><% r.errors.forEach(e => { %><div class="text-danger text-xs"><%= e %></div><% }) %><% r.warnings.forEach(w => { %><div class="text-warn text-xs"><%= w %></div><% }) %><% if (!r.errors.length && !r.warnings.length) { %><span class="meta">OK</span><% } %></td>
+          <% } %>
+          <% if (showServices) { %><td data-tprm-import-service><%= !r.service ? '-' : ex && r.servicePlan && ['first', 'add'].includes(r.servicePlan.action) ? r.service.description + ' (new service on the record)' : r.servicePlan && r.servicePlan.description && !['first', 'add'].includes(r.servicePlan.action) ? r.servicePlan.description + ' (already on the record)' : ex ? '-' : r.service.description %></td><% } %>
+          <% if (a.summary.contractEnds) { %><td data-tprm-import-contract-end><%= r.contractEndSaved ? tpf.day(r.contractEndSaved) : r.service && r.service.contract_end && !r.skipped ? 'Not used' : '-' %></td><% } %>
+          <td><% if (ex && !r.skipped) { %><div class="text-xs" data-tprm-import-changes>Updates <%= r.duplicateMatch.name %>: <%= r.changes.length ? r.changes.join('; ') : 'nothing on the record changes' %>.</div><% } %><% r.errors.forEach(e => { %><div class="text-danger text-xs"><%= e %></div><% }) %><% r.warnings.forEach(w => { %><div class="text-warn text-xs"><%= w %></div><% }) %><% if (r.duplicate && r.duplicateMatch) { %>
+            <div class="tpu-mt-4">
+              <label class="sr-only" for="dup-action-<%= r.line %>">Duplicate action for row <%= r.line %></label>
+              <select class="select text-xs" id="dup-action-<%= r.line %>" name="dup_action[row_<%= r.line %>]" form="tprm-import-remap" data-tprm-dup-action="<%= r.line %>">
+                <option value="skip" <%= r.dupAction === 'skip' ? 'selected' : '' %>>Skip (do not import)</option>
+                <% if (r.duplicateMatch.source === 'register') { %><option value="update" <%= r.dupAction === 'update' ? 'selected' : '' %>>Update existing (<%= r.duplicateMatch.name %>)</option><% } %>
+                <option value="import" <%= r.dupAction === 'import' ? 'selected' : '' %>>Import as new anyway</option>
+              </select>
+            </div>
+          <% } else if (r.skipped) { %><span class="meta">Skipped</span><% } else if (!r.errors.length && !r.warnings.length) { %><span class="meta">OK</span><% } %></td>
         </tr>
       <% }) %>
       </tbody>
@@ -76,13 +152,14 @@
       <a class="btn btn-ghost" href="/tprm/clients/<%= tpClient.id %>/import">Upload another file</a>
       <% if (batch) { %>
         <form method="POST" action="/tprm/clients/<%= tpClient.id %>/import/commit" class="tpu-m-0" data-tprm-import-commit>
-          <input type="hidden" name="_csrf" value="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
+          <input type="hidden" name="_csrf" value="<%= csrfVal %>">
           <input type="hidden" name="batch_id" value="<%= batch.id %>">
           <input type="hidden" name="csv_b64" value="<%= csvField %>">
-          <button class="btn btn-primary" type="submit">Import <%= a.rows.length %> third part<%= a.rows.length === 1 ? 'y' : 'ies' %></button>
+          <button class="btn btn-primary" type="submit">Import <%= a.summary.total %> third part<%= a.summary.total === 1 ? 'y' : 'ies' %></button>
         </form>
       <% } %>
     </div>
   </div>
 <% } %>
+</div>
 <%- include('partials/footer') %>

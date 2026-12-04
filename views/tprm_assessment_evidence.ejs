@@ -12,16 +12,16 @@
 <div class="panel" id="evidence" data-tprm-evidence>
   <div class="panel-head">
     <h2>Evidence and findings</h2>
-    <span class="meta" data-tprm-evidence-count><%= ep.evidence.length %> file<%= ep.evidence.length === 1 ? '' : 's' %> · <%= released %> released to the client · <%= ep.findings.length %> finding<%= ep.findings.length === 1 ? '' : 's' %></span>
+    <span class="meta" data-tprm-evidence-count><%= ep.evidence.length %> file<%= ep.evidence.length === 1 ? '' : 's' %> · <%= released %> shared with the client · <%= ep.findings.length %> finding<%= ep.findings.length === 1 ? '' : 's' %></span>
   </div>
   <div class="panel-pad meta tprm-divide-b">
-    Release files to the client one by one; the client sees them once the recommendation is issued. The rest stay internal.
-    <details class="tprm-how"><summary>How this works</summary>The recommendation report names every file on this assessment, but the client can open only the files you release, one by one, and only after the recommendation is issued. A file's description is never shown to the client. A released file cannot be deleted.</details>
+    Share files with the client one by one; the client sees them once the recommendation is issued. The rest stay internal.
+    <details class="tprm-how"><summary>How this works</summary>The recommendation report names every file on this assessment, but the client can open only the files you share with them, one by one, and only after the recommendation is issued. A file's description is never shown to the client. A file shared with the client cannot be deleted.</details>
   </div>
   <% if (ep.frozenMessage && ep.canRelease && !['completed', 'cancelled'].includes(assessment.status)) { %>
     <div class="callout tprm-inset" role="status" data-tprm-evidence-frozen>
       <div class="callout-title">Evidence and findings are frozen</div>
-      <div><%= ep.frozenMessage %> Files can still be released to the client.</div>
+      <div><%= ep.frozenMessage %> Files can still be shared with the client.</div>
     </div>
   <% } %>
 
@@ -56,13 +56,13 @@
           <div class="meta text-xs"><%= evSize(e.size_bytes) %> · SHA-256 <span title="<%= e.sha256 %>"><%= e.sha256.slice(0, 12) %>…</span><% if (e.description) { %> · <%= e.description %><% } %></div>
           <% if (e.document_kind) { %><div class="meta text-xs" data-tprm-evidence-kind="<%= e.document_kind %>"><%= ep.documentKindLabels[e.document_kind] %><%= e.expires_on ? ', expires ' + tpf.day(e.expires_on) : ', no expiry date given' %></div><% } %></td>
         <td class="meta"<% if (e.source === 'vendor') { %> data-tprm-vendor-file<% } %>><%= e.source === 'vendor' ? 'The third party' : (e.uploaded_by_name || 'Unknown user') %><div class="text-xs"><%= evWhen(e.uploaded_at) %></div></td>
-        <td><% if (e.released_to_client) { %><%- include('partials/tprm_status', { text: 'Released', tone: 'good', attrs: 'data-tprm-released' }) %><div class="meta text-xs"><%= e.released_by_name || 'Unknown user' %> · <%= evWhen(e.released_at) %></div><% } else { %><%- include('partials/tprm_status', { text: 'Internal', attrs: 'data-tprm-internal' }) %><% } %></td>
+        <td><% if (e.released_to_client) { %><%- include('partials/tprm_status', { text: 'Shared with the client', tone: 'good', attrs: 'data-tprm-released' }) %><div class="meta text-xs"><%= e.released_by_name || 'Unknown user' %> · <%= evWhen(e.released_at) %></div><% } else { %><%- include('partials/tprm_status', { text: 'Internal', attrs: 'data-tprm-internal' }) %><% } %></td>
         <td class="tprm-right tprm-nowrap">
           <% if (ep.canRelease && !e.released_to_client) { %>
             <form method="POST" action="<%= evBase %>/evidence/<%= e.id %>/release" class="tpu-inline-form" data-tprm-release-form>
-              <input type="hidden" name="_csrf" value="<%= evCsrf %>"><%- include('partials/tprm_confirm_fields', { title: 'Release this file to the client?', body: 'The client can open it in the portal once the recommendation is issued. A released file can no longer be deleted.', action: 'Release to client' }) %>
+              <input type="hidden" name="_csrf" value="<%= evCsrf %>"><%- include('partials/tprm_confirm_fields', { title: 'Share this file with the client?', body: 'The client can open it in the portal once the recommendation is issued. A file shared with the client can no longer be deleted.', action: 'Share with the client' }) %>
               <input type="hidden" name="row_version" value="<%= e.row_version %>">
-              <button class="btn btn-secondary btn-xs" type="submit" data-tprm-release>Release to client</button>
+              <button class="btn btn-secondary btn-xs" type="submit" data-tprm-release>Share with the client</button>
             </form>
           <% } %>
           <% if (ep.canChange && !e.released_to_client && e.source !== 'vendor') { %>
@@ -91,11 +91,10 @@
     <div class="panel-pad meta" data-tprm-findings-empty>No findings recorded yet.</div>
   <% } else { %>
     <% ep.findings.forEach(f => { %>
-      <div class="panel-pad tprm-divide" data-tprm-finding="<%= f.id %>">
+      <div class="panel-pad tprm-divide" id="finding-item-<%= f.id %>" data-tprm-finding="<%= f.id %>">
         <div class="tprm-aw-between-top">
           <div>
             <span class="tpu-medium" data-tprm-finding-severity><%= ep.severityLabels[f.severity] %></span> ·
-            <% if (f.control_ref) { %><span class="meta" data-tprm-finding-control><%= f.control_ref %></span> · <% } %>
             <strong><%= f.title %></strong>
             <%- include('partials/tprm_status', { text: ep.findingStatusLabels[f.status], attrs: 'data-tprm-finding-status' }) %>
             <% if (f.after_recommendation_id) { %><span class="meta text-xs" data-tprm-finding-after>Found after the recommendation</span><% } %>
@@ -153,12 +152,36 @@
         <span class="meta text-xs">Shared by <%= i.shared_by_name || 'a consultant' %> · <%= evWhen(i.shared_at) %></span>
       </div>
       <div class="tpu-pre tpu-mt-6"><%= i.body %></div>
-      <% if (i.status === 'agreed') { %><p class="tpu-mt-6" data-tprm-issue-agreed>Agreed fix: <%= i.agreed_date ? String(i.agreed_fix || '').replace(/[.\s]+$/, '') + ' (by ' + tpf.day(i.agreed_date) + ')' : i.agreed_fix %></p><% } %>
+      <% if (i.status === 'agreed') { %>
+        <p class="tpu-mt-6" data-tprm-issue-agreed>Agreed fix: <%= i.agreed_date ? String(i.agreed_fix || '').replace(/[.\s]+$/, '') + ' (by ' + tpf.day(i.agreed_date) + ')' : i.agreed_fix %></p>
+        <% if (ip.canUpdateFixDate) { %>
+          <details class="tpu-mt-6" data-tprm-issue-fix-date-box>
+            <summary class="btn btn-ghost btn-xs">Change agreed fix date</summary>
+            <form method="POST" action="<%= evBase %>/issues/<%= i.id %>/fix-date" class="tpu-mt-8" data-tprm-issue-fix-date>
+              <input type="hidden" name="_csrf" value="<%= evCsrf %>">
+              <input type="hidden" name="row_version" value="<%= i.row_version %>">
+              <div class="tprm-form-row">
+                <div class="field"><label for="issue-fix-date-<%= i.id %>">New agreed date</label><input class="input" id="issue-fix-date-<%= i.id %>" type="date" name="agreed_date" value="<%= i.agreed_date || '' %>" required></div>
+                <div class="field"><label for="issue-fix-date-reason-<%= i.id %>">Reason</label><input class="input" id="issue-fix-date-reason-<%= i.id %>" type="text" name="reason" maxlength="1000" required placeholder="Why the agreed date changed"></div>
+              </div>
+              <button class="btn btn-secondary btn-xs tpu-mt-6" type="submit">Save new date</button>
+            </form>
+          </details>
+        <% } %>
+      <% } %>
       <% if (i.messages.length) { %>
         <ol class="tprm-issue-thread" data-tprm-issue-thread>
-          <% i.messages.forEach(m => { %>
-            <li data-tprm-issue-message="<%= m.author_kind %>"<%- m.internal ? ' data-tprm-issue-internal class="tprm-issue-internal"' : '' %>>
-              <span class="meta text-xs"><%= m.author_kind === 'firm' ? (m.author_name || 'Consultant') : m.author_kind === 'client' ? 'Client' + (m.author_name ? ', ' + m.author_name : '') : (m.author_name || 'The third party') %> · <%= evWhen(m.created_at) %><% if (m.internal) { %> · <span class="tprm-internal-tag">Internal</span> hidden from the client and the third party<% } else if (!m.client_visible) { %> · not shown to the client<% } %></span>
+          <% i.messages.forEach(m => {
+            const audienceText = m.internal
+              ? 'Visible to: your firm only'
+              : (m.client_visible && m.vendor_visible === false)
+                ? 'Visible to: client and your firm only (supplier does not see this)'
+                : !m.client_visible
+                  ? 'Visible to: supplier and your firm only (not shown to client)'
+                  : 'Visible to: client, supplier and your firm';
+          %>
+            <li data-tprm-issue-message="<%= m.author_kind %>" data-tprm-message-audience="<%= m.internal ? 'internal' : m.vendor_visible === false ? 'client' : 'all' %>"<%- m.internal ? ' data-tprm-issue-internal class="tprm-issue-internal"' : '' %>>
+              <span class="meta text-xs"><%= m.author_kind === 'firm' ? (m.author_name || 'Consultant') : m.author_kind === 'client' ? 'Client' + (m.author_name ? ', ' + m.author_name : '') : (m.author_name || 'The third party') %> · <%= evWhen(m.created_at) %> · <% if (m.internal) { %><span class="tprm-internal-tag">Internal</span> <% } %><%= audienceText %></span>
               <% if (m.proposed_fix) { %><div><span class="tpu-medium">Proposed fix:</span> <span class="tpu-pre"><%= m.proposed_fix %></span><%= m.proposed_date ? ' (by ' + tpf.day(m.proposed_date) + ')' : '' %></div><% } %>
               <% if (m.body) { %><div class="tpu-pre"><%= m.body %></div><% } %>
             </li>
@@ -178,9 +201,14 @@
           <% if (ip.canReply && findingOpen) { %><form method="POST" action="<%= evBase %>/issues/<%= i.id %>/reply" class="tprm-issue-reply" data-tprm-issue-reply>
             <input type="hidden" name="_csrf" value="<%= evCsrf %>">
             <label class="sr-only" for="issue-reply-<%= i.id %>">Comment on <%= i.title %></label>
-            <textarea class="input" id="issue-reply-<%= i.id %>" name="body" rows="2" maxlength="4000" placeholder="Write a comment. The third party and, once the recommendation is issued, the client see it."></textarea>
-            <label class="tprm-internal-switch"><input type="checkbox" name="internal" value="1" data-tprm-issue-internal-switch> Internal: only your firm sees it</label>
-            <button class="btn btn-secondary btn-xs" type="submit">Post</button>
+            <textarea class="input" id="issue-reply-<%= i.id %>" name="body" rows="2" maxlength="4000" placeholder="Write a reply and choose who sees it below."></textarea>
+            <label class="label text-xs tpu-mt-4" for="issue-audience-<%= i.id %>">Who sees this reply</label>
+            <select class="select" id="issue-audience-<%= i.id %>" name="audience" data-tprm-issue-audience data-tprm-issue-internal-switch>
+              <option value="client">Client and your firm only (supplier does not see or get emailed)</option>
+              <option value="all">Supplier, client and your firm (emails supplier)</option>
+              <option value="internal">Your firm only (internal note)</option>
+            </select>
+            <button class="btn btn-secondary btn-xs tpu-mt-6" type="submit">Post</button>
           </form><% } %>
           <% if (ip.canManage) { %><form method="POST" action="<%= evBase %>/issues/<%= i.id %>/withdraw" class="tpu-m-0" data-tprm-issue-withdraw>
             <input type="hidden" name="_csrf" value="<%= evCsrf %>"><input type="hidden" name="row_version" value="<%= i.row_version %>">

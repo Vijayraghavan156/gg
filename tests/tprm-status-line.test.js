@@ -7,27 +7,16 @@ const { statusLine } = require('../lib/tprm/status-line');
 const base = '/tprm/clients/1/third-parties/2/assessments/3';
 const day = d => ({ '2026-11-20': '20 Nov 2026', '2026-11-21': '21 Nov 2026', '2026-12-22': '22 Dec 2026' })[d] || String(d);
 const tierLabel = k => ({ high: 'High', medium: 'Medium' })[k];
-const consultant = { canManage: true, canReview: false, isManager: false, isProposer: false, selfApproveTiers: false };
-const senior = { canManage: true, canReview: true, isManager: false, isProposer: false, selfApproveTiers: false };
+const consultant = { canManage: true };
 const line = (a, extra = {}) => statusLine({ assessment: { final_tier: 'high', ...a }, thirdParty: { name: 'CloudVault' }, base, day, tierLabel, viewer: consultant, ...extra });
 
-test('scope: in progress, sent back (who and why), the consultant continues', () => {
+test('scope: the lead answers the questions and confirms the tier; nothing waits for a second person', () => {
   let l = line({ status: 'scoping' });
-  assert.deepEqual([l.key, l.text, l.action.label, l.action.href], ['scoping', 'Answer the criticality questions and propose a tier.', 'Continue the scope', `${base}?step=scope`]);
+  assert.deepEqual([l.key, l.text, l.action.label, l.action.href], ['scoping', 'Answer the criticality questions and confirm the criticality.', 'Continue the scope', `${base}?step=scope`]);
   assert.equal(l.action.step, 'scope', 'the page leaves the action out on its own step');
-  l = line({ status: 'scoping', return_comment: 'Services missing.\nAdd the backup service.', returned_by_name: 'Priya', returned_at: '2026-11-21' });
-  assert.equal(l.text, 'Sent back by Priya on 21 Nov 2026: Services missing.');
-  assert.equal(l.tone, 'attention');
+  l = line({ status: 'scoping', return_comment: 'Services missing.', returned_by_name: 'Priya', returned_at: '2026-11-21' });
+  assert.equal(l.key, 'scoping', 'an old send-back comment no longer changes the line');
   assert.equal(line({ status: 'scoping' }, { viewer: { ...consultant, canManage: false } }).action, null, 'no action for a user who cannot change it');
-});
-
-test('a proposed tier waits for a second person; only a reviewer who is not the proposer gets "Confirm the tier"', () => {
-  const a = { status: 'tier_proposed', proposed_by_name: 'Kabir' };
-  assert.equal(line(a).text, 'Tier High proposed by Kabir, waiting for a second person to confirm it.');
-  assert.equal(line(a).action, null, 'a consultant cannot confirm');
-  assert.equal(line(a, { viewer: senior }).action.label, 'Confirm the tier');
-  assert.equal(line(a, { viewer: { ...senior, isProposer: true } }).action, null, 'not the proposer');
-  assert.equal(line(a, { viewer: { ...senior, isProposer: true, isManager: true, selfApproveTiers: true } }).action.label, 'Confirm the tier', 'a manager where the firm allows self-approval');
 });
 
 test('the questionnaire: prepare, send, with the third party (named, progress, the link\'s end), no link', () => {
@@ -58,19 +47,14 @@ test('the review of answers: what is left, clarifications waited on, then close'
   assert.deepEqual([l.text, l.action], ['Every answer has a conclusion. Waiting on CloudVault for 1 clarification.', null]);
 });
 
-test('the recommendation: next, drafted, changes requested, in review (the reviewer gets the action), issued, the client', () => {
+test('the recommendation: next, drafted by the lead, issued, the client', () => {
   const closed = { questionnaire: { status: 'closed' } };
   assert.equal(line({ status: 'tier_confirmed' }, { qp: closed, rd: { canCreate: true } }).action.label, 'Draft the recommendation');
   assert.equal(line({ status: 'tier_confirmed' }, { qp: closed, rd: { canCreate: false } }).action, null);
   assert.equal(line({ status: 'recommendation_draft' }, { rd: { open: { status: 'draft', version: 2, author_name: 'Kabir' }, canEdit: true } }).text,
     'Recommendation version 2 is being drafted by Kabir.');
-  const changes = line({ status: 'recommendation_draft' }, { rd: { open: { status: 'changes_requested', version: 2, reviewer_name: 'Priya', review_comment: 'Rating too low for an open High finding.' }, canEdit: true } });
-  assert.deepEqual([changes.text, changes.action.label], ['Changes requested on recommendation version 2 by Priya: Rating too low for an open High finding.', 'Change the recommendation']);
-  const inReview = { status: 'recommendation_in_review' };
-  const rd = c => ({ open: { status: 'in_review', version: 2, submitted_at: '2026-11-21' }, canReviewOpen: c });
-  assert.equal(line(inReview, { rd: rd(false) }).text, 'Recommendation version 2 is waiting for a second person to review it since 21 Nov 2026.');
-  assert.equal(line(inReview, { rd: rd(false) }).action, null);
-  assert.equal(line(inReview, { rd: rd(true), viewer: senior }).action.label, 'Review the recommendation');
+  assert.equal(line({ status: 'recommendation_draft' }, { rd: { open: { status: 'draft', version: 2, author_name: 'Kabir' }, canEdit: true } }).action.label,
+    'Continue the recommendation');
   const issued = line({ status: 'recommendation_issued', client_decision_owner_name: 'Anita Rao' }, { rd: { issued: { issued_at: '2026-11-21' } } });
   assert.deepEqual([issued.text, issued.action], ['Recommendation issued on 21 Nov 2026. Waiting on Anita Rao to record the client\'s decision.', null]);
   assert.match(line({ status: 'recommendation_issued' }, { rd: { issued: {} } }).text, /Waiting on the client decision owner/);
@@ -86,8 +70,8 @@ test('more information, completed and cancelled', () => {
 
 test('every line is one plain sentence or two: no raw keys, no "undefined", no dashes', () => {
   const samples = [
-    line({ status: 'scoping' }), line({ status: 'tier_proposed' }), line({ status: 'tier_confirmed' }, { qp: { questionnaire: null } }),
-    line({ status: 'recommendation_in_review' }, { rd: {} }), line({ status: 'recommendation_issued' }, { rd: {} }),
+    line({ status: 'scoping' }), line({ status: 'tier_confirmed' }, { qp: { questionnaire: null } }),
+    line({ status: 'recommendation_draft' }, { rd: {} }), line({ status: 'recommendation_issued' }, { rd: {} }),
     line({ status: 'information_requested' }, { dp: {} }), line({ status: 'completed' }, { dp: {} }), line({ status: 'cancelled' }),
   ];
   for (const l of samples) {

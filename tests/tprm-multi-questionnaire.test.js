@@ -77,6 +77,7 @@ test.before(async () => {
   vendorRoute = require('../routes/tprm-vendor');
   EMPTY = require('../lib/tprm/vendor-answers').answerHash(null);
   firmId = (await db.prepare('SELECT id FROM firms ORDER BY id LIMIT 1').get()).id;
+  await db.prepare("UPDATE firms SET name = 'Test Advisory Partners' WHERE id = ?").run(firmId);
   consultant = await makeUser('mq-consultant@test.local', { role: 'consultant' });
   senior = await makeUser('mq-senior@test.local', { role: 'senior_consultant' });
   for (const u of [consultant, senior]) u.session = await signIn(u.email);
@@ -151,10 +152,9 @@ async function setup(name, { owner = false, status = 'in_use' } = {}) {
   const a = idIn(started.location, /assessments\/(\d+)/);
   const ctx = { ws, tp, a };
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const scope = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const scope = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(LOW)) scope[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ctx)}/scope`, scope)).status, 302);
-  assert.equal((await senior.session.post(`${aBase(ctx)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   if (owner) {
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     ctx.owner = await makeUser(`mq-owner-${slug}@test.local`, { type: 'client', workspaceId: ws, memberRole: 'client_owner' });
@@ -342,12 +342,11 @@ test('extras do not hold up the recommendation, survive completion, and can be a
 
   assert.equal((await consultant.session.post(`${aBase(ctx)}/recommendations`, { row_version: String((await assessmentRow(ctx.a)).row_version) })).status, 302);
   ctx.rid = Number((await db.prepare("SELECT id FROM tp_recommendations WHERE assessment_id=? AND status='draft'").get(ctx.a)).id);
-  const body = { outcome: 'approve', residual_rating: 'medium', rationale: 'Adequate.', valid_until: '2099-12-31', intent: 'submit',
+  const body = { outcome: 'approve', residual_rating: 'medium', rationale: 'Adequate.', valid_until: '2099-12-31',
     row_version: String((await db.prepare('SELECT row_version FROM tp_recommendations WHERE id=?').get(ctx.rid)).row_version) };
   const saved = await consultant.session.post(`${aBase(ctx)}/recommendations/${ctx.rid}`, body);
   assert.equal(saved.status, 302, String(saved.text).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 400));
-  assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_in_review');
-  const issued = await senior.session.post(`${aBase(ctx)}/recommendations/${ctx.rid}/issue`, {
+  const issued = await consultant.session.post(`${aBase(ctx)}/recommendations/${ctx.rid}/issue`, {
     row_version: String((await db.prepare('SELECT row_version FROM tp_recommendations WHERE id=?').get(ctx.rid)).row_version) });
   assert.equal(issued.status, 302, toast(issued));
   const owner = await signIn(ctx.owner.email);
@@ -387,7 +386,8 @@ test('extras do not hold up the recommendation, survive completion, and can be a
   const concl = await consultant.session.post(`${aBase(ctx)}/questionnaires/${extra.id}/answers/${ans.id}/review`, {
     conclusion: 'satisfactory', comment: '', row_version: String(ans.row_version) });
   assert.equal(concl.status, 302, toast(concl));
-  assert.match(toast(concl), /Conclusion saved for CNX-01/);
+  assert.match(toast(concl), /Conclusion saved for Question 1 \("Upload your latest recovery test report\."\): Satisfactory/);
+  assert.doesNotMatch(toast(concl), /CNX-01/, 'the toast names the question, not its code');
   assert.match(concl.location, new RegExp(`q=${extra.id}`));
   const q2 = await db.prepare('SELECT row_version FROM tp_questionnaires WHERE id = ?').get(extra.id);
   assert.match(toast(await consultant.session.post(`${aBase(ctx)}/questionnaires/${extra.id}/close`, { row_version: String(q2.row_version) })), /Review of the answers closed/);
@@ -417,7 +417,7 @@ test('extras do not hold up the recommendation, survive completion, and can be a
   assert.equal(receipt.subject, 'Received: your Payments review for After Done Client');
 
   const lateBase = `${aBase(ctx)}/questionnaires/${lateQ.id}`;
-  assert.match(toast(await consultant.session.post(`${lateBase}/clarifications`, { question_id: 'PAY-01', body: 'Which provider tokenises the cards?' })), /Follow-up on PAY-01 saved/);
+  assert.match(toast(await consultant.session.post(`${lateBase}/clarifications`, { question_id: 'PAY-01', body: 'Which provider tokenises the cards?' })), /Follow-up on Question \d+ \("[^"]+"\) saved/);
   const before = fs.readFileSync(process.env.EMAIL_DEV_OUTBOX, 'utf8').length;
   const sent = await consultant.session.post(`${lateBase}/clarifications/send`, {});
   assert.equal(sent.status, 302);
@@ -433,7 +433,7 @@ test('extras do not hold up the recommendation, survive completion, and can be a
   assert.equal((await request('POST', `/vendor/q/${clarToken}/clarifications/${clar.id}`, { body: form.body, headers: form.headers })).status, 303);
   const answered = await db.prepare('SELECT status, row_version FROM tp_clarifications WHERE id = ?').get(clar.id);
   assert.equal(answered.status, 'answered');
-  assert.match(toast(await consultant.session.post(`${lateBase}/clarifications/${clar.id}/close`, { row_version: String(answered.row_version) })), /Clarification on PAY-01 closed/);
+  assert.match(toast(await consultant.session.post(`${lateBase}/clarifications/${clar.id}/close`, { row_version: String(answered.row_version) })), /Clarification on Question \d+ \("[^"]+"\) closed/);
   assert.equal((await assessmentRow(ctx.a)).status, 'completed');
   for (const table of ['email_outbox', 'tp_events']) {
     for (const t of [lateToken, clarToken]) {
@@ -536,8 +536,13 @@ test('Questionnaires out lists each questionnaire on its own row; remind, reopen
   const rows = [...page.text.matchAll(/data-tprm-out-questionnaire="(\d+)" data-tprm-out-row="(\d+)"/g)].map(m => [Number(m[1]), Number(m[2])]);
   assert.deepEqual(rows.map(r => r[0]).sort((x, y) => x - y), [Number(primary.id), Number(privacy.id), Number(payments.id)]);
   assert.ok(rows.every(r => r[1] === ctx.a));
-  assert.match(page.text, new RegExp(`action="/tprm/clients/${ctx.ws}/questionnaires-out/${ctx.a}/q/${privacy.id}/remind"`));
-  assert.match(page.text, new RegExp(`action="/tprm/clients/${ctx.ws}/questionnaires-out/${ctx.a}/remind"`));
+  assert.match(page.text, new RegExp(`action="/tprm/clients/${ctx.ws}/questionnaires-out/${ctx.a}/q/${privacy.id}/remind-preview"`));
+  assert.match(page.text, new RegExp(`action="/tprm/clients/${ctx.ws}/questionnaires-out/${ctx.a}/remind-preview"`));
+  const shown = await consultant.session.post(`/tprm/clients/${ctx.ws}/questionnaires-out/${ctx.a}/q/${privacy.id}/remind-preview`, { show: 'all' });
+  assert.equal(shown.status, 200, 'Remind on the list shows the email first');
+  assert.match(shown.text, /data-tprm-preview-subject><strong>Reminder: Privacy addendum for Tracker Co Client, due /);
+  assert.match(shown.text, new RegExp(`action="/tprm/clients/${ctx.ws}/questionnaires-out/${ctx.a}/q/${privacy.id}/remind"[^>]*data-tprm-preview-send-form`));
+  assert.match(shown.text, /<input type="hidden" name="show" value="all">/);
   assert.match(page.text, /data-tprm-out-title>Payments review</);
 
   const reminded = await consultant.session.post(`/tprm/clients/${ctx.ws}/questionnaires-out/${ctx.a}/q/${privacy.id}/remind`, {});
@@ -659,6 +664,20 @@ test('Brevis reviews each questionnaire on its own: runs, input, suggestions, ac
     const answers = await db.prepare('SELECT question_id, review_conclusion FROM tp_answers WHERE assessment_id = ? ORDER BY question_id').all(ctx.a);
     assert.deepEqual(answers.map(a => [a.question_id, a.review_conclusion]), [['PAY-01', 'not_reviewed'], ['PRA-01', 'unsatisfactory']],
       'accepting changes only that questionnaire\'s answer');
+    const extraPra = answers.find(a => a.question_id === 'PRA-01');
+    assert.ok(extraPra);
+    const extraTable = (await consultant.session.get(`${aBase(ctx)}?step=review&q=${extra.id}`)).text;
+    assert.match(extraTable, new RegExp(`data-tprm-extra-answers="${extra.id}"[\\s\\S]*?: the supplier(&#39;|')s answers`), 'the added questionnaire has its own answers table');
+    assert.doesNotMatch(extraTable, /data-tprm-bulk-accept-form/, 'nothing left to accept on it');
+    const mainTable = (await consultant.session.get(`${aBase(ctx)}?step=review`)).text;
+    const pay = await db.prepare("SELECT id FROM tp_answers WHERE assessment_id = ? AND question_id = 'PAY-01'").get(ctx.a);
+    assert.match(mainTable, new RegExp(`data-tprm-bulk-accept-form>[\\s\\S]*?name="ids" value="${pay.id}"`));
+    const wrong = await consultant.session.post(`${aBase(ctx)}/ai-suggestions/accept-many`, { ids: String(pay.id), questionnaire_id: String(extra.id) });
+    assert.match(toast(wrong), /No Brevis suggestion was accepted/, 'an answer of the main questionnaire is not accepted through an added one');
+    assert.match(wrong.location, new RegExp(`q=${extra.id}`));
+    const bulk = await consultant.session.post(`${aBase(ctx)}/ai-suggestions/accept-many`, { ids: String(pay.id) });
+    assert.match(toast(bulk), /Brevis accepted for 1 answer: PAY-01/);
+    assert.equal((await db.prepare("SELECT review_conclusion FROM tp_answers WHERE id = ?").get(pay.id)).review_conclusion, 'satisfactory');
 
     const runExtra = () => consultant.session.post(`${aBase(ctx)}/questionnaires/${extra.id}/ai-review`, {});
     const runMain = () => consultant.session.post(`${aBase(ctx)}/ai-review`, {});
@@ -692,17 +711,15 @@ test('submitting and issuing a recommendation warns, without blocking, about add
   const esc = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const draft = await consultant.session.get(`${aBase(ctx)}?step=recommendation`);
   assert.match(draft.text, new RegExp(`data-tprm-rec-extras-out="page">${esc(text)}<`));
-  assert.match(draft.text, new RegExp(`data-tprm-rec-extras-out="submit">${esc(text)}<`));
   const saved = await consultant.session.post(`${aBase(ctx)}/recommendations/${rid}`, { outcome: 'approve', residual_rating: 'medium', rationale: 'Adequate.',
-    valid_until: '2099-12-31', intent: 'submit', row_version: String((await db.prepare('SELECT row_version FROM tp_recommendations WHERE id=?').get(rid)).row_version) });
+    valid_until: '2099-12-31', row_version: String((await db.prepare('SELECT row_version FROM tp_recommendations WHERE id=?').get(rid)).row_version) });
   assert.equal(saved.status, 302);
-  assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_in_review', 'the warning does not block submitting');
-  const review = await senior.session.get(`${aBase(ctx)}?step=recommendation`);
+  const review = await consultant.session.get(`${aBase(ctx)}?step=recommendation`);
   assert.match(review.text, new RegExp(`data-tprm-rec-extras-out="issue">${esc(text)}<`));
-  const issued = await senior.session.post(`${aBase(ctx)}/recommendations/${rid}/issue`, {
+  const issued = await consultant.session.post(`${aBase(ctx)}/recommendations/${rid}/issue`, {
     row_version: String((await db.prepare('SELECT row_version FROM tp_recommendations WHERE id=?').get(rid)).row_version) });
   assert.equal(issued.status, 302, toast(issued));
-  assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_issued', 'nor issuing');
+  assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_issued', 'the warning does not block issuing');
 });
 
 test('a finding from an added questionnaire after issue is labelled and told to the client; after the decision a reviewer revises the recommendation, the client decides again and the earlier decision is marked replaced', async () => {
@@ -714,10 +731,10 @@ test('a finding from an added questionnaire after issue is labelled and told to 
   const v1 = Number((await db.prepare("SELECT id FROM tp_recommendations WHERE assessment_id=? AND status='draft'").get(ctx.a)).id);
   const recRow = async id => db.prepare('SELECT * FROM tp_recommendations WHERE id=?').get(id);
   const saved = await consultant.session.post(`${aBase(ctx)}/recommendations/${v1}`, { outcome: 'approve_with_conditions', residual_rating: 'medium', rationale: 'Adequate with a fix.',
-    valid_until: '2099-12-31', intent: 'submit', 'conditions[0][description]': 'Encrypt the backups', 'conditions[0][owner]': 'vendor', 'conditions[0][due_date]': '2099-01-31',
+    valid_until: '2099-12-31', 'conditions[0][description]': 'Encrypt the backups', 'conditions[0][owner]': 'vendor', 'conditions[0][due_date]': '2099-01-31',
     row_version: String((await recRow(v1)).row_version) });
   assert.equal(saved.status, 302);
-  assert.equal((await senior.session.post(`${aBase(ctx)}/recommendations/${v1}/issue`, { row_version: String((await recRow(v1)).row_version) })).status, 302);
+  assert.equal((await consultant.session.post(`${aBase(ctx)}/recommendations/${v1}/issue`, { row_version: String((await recRow(v1)).row_version) })).status, 302);
   const snap = await db.prepare('SELECT content_sha256 FROM tp_recommendation_snapshots WHERE recommendation_id = ?').get(v1);
 
   const [extra] = await extrasOf(ctx.a);
@@ -792,9 +809,9 @@ test('a finding from an added questionnaire after issue is labelled and told to 
   assert.match(portalRevising.text, /data-tprm-portal-revising-decided>/);
 
   const saved2 = await senior.session.post(`${aBase(ctx)}/recommendations/${v2.id}`, { outcome: 'reject', residual_rating: 'high', rationale: 'No record of processing.',
-    valid_until: '2099-12-31', intent: 'submit', row_version: String((await recRow(v2.id)).row_version) });
+    valid_until: '2099-12-31', row_version: String((await recRow(v2.id)).row_version) });
   assert.equal(saved2.status, 302);
-  const issued2 = await client.post(`${aBase(ctx)}/recommendations/${v2.id}/issue`, { row_version: String((await recRow(v2.id)).row_version) });
+  const issued2 = await senior.session.post(`${aBase(ctx)}/recommendations/${v2.id}/issue`, { row_version: String((await recRow(v2.id)).row_version) });
   assert.equal(issued2.status, 302, toast(issued2));
   assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_issued');
   const changedMail = await db.prepare("SELECT subject, to_email FROM email_outbox WHERE workspace_id = ? AND subject LIKE 'The recommendation changed:%' ORDER BY id DESC LIMIT 1").get(ctx.ws);
@@ -807,7 +824,8 @@ test('a finding from an added questionnaire after issue is labelled and told to 
   const firstDecision = await db.prepare('SELECT id FROM tp_client_decisions WHERE recommendation_id = ?').get(v1);
   assert.ok(firstDecision, 'the earlier decision is kept');
   const decisionStep = await consultant.session.get(`${aBase(ctx)}?step=decision`);
-  assert.match(decisionStep.text, new RegExp(`data-tprm-client-decision="${firstDecision.id}"[\\s\\S]*?data-tprm-decision-replaced>Replaced by the decision on version 2<`));
+  assert.match(decisionStep.text, /data-tprm-earlier-decision="1">[^]*?data-tprm-earlier-decision-replaced>Replaced by the decision on version 2\.</);
+  assert.doesNotMatch(decisionStep.text, new RegExp(`data-tprm-client-decision="${firstDecision.id}"`), 'the earlier decision is shown once, under the earlier versions');
   assert.match((await owner.get(portal(v1))).text, /data-tprm-portal-decision-replaced>Replaced by the decision on version 2</);
   const history = await consultant.session.get(`${aBase(ctx)}?step=history`);
   assert.match(history.text, /data-tprm-history-decision-replaced>Replaced by the decision on version 2</);
@@ -819,7 +837,7 @@ test('a finding from an added questionnaire after issue is labelled and told to 
   assert.ok(JSON.stringify(data2).includes('No record of processing'), 'the new version carries the finding');
   const approval = await require('../lib/tprm/decisions').currentApproval(db, wsRow, ctx.tp);
   assert.equal((await assessmentRow(ctx.a)).type, 'reassessment');
-  assert.equal(approval.state, 'exited', 'the new decision is the one that counts: a rejected reassessment exits the third party');
+  assert.equal(approval.state, 'exiting', 'the new decision is the one that counts: a rejected reassessment sets exiting');
 });
 
 test('revising an onboarding the client approved: a rejection on the new version puts the third party back to proposed', async () => {
@@ -834,21 +852,21 @@ test('revising an onboarding the client approved: a rejection on the new version
   const owner = await signIn(ctx.owner.email);
   sessions.push(owner);
   const portal = rid => `/workspaces/${ctx.ws}/client-portal/third-party-risk/recommendations/${rid}`;
-  const issueAs = async (author, issuer, rid, outcome) => {
+  const issueAs = async (author, rid, outcome) => {
     assert.equal((await author.post(`${aBase(ctx)}/recommendations/${rid}`, { outcome, residual_rating: 'medium', rationale: 'Reasoned.', valid_until: '2099-12-31',
-      intent: 'submit', row_version: String((await recRow(rid)).row_version) })).status, 302);
-    assert.equal((await issuer.post(`${aBase(ctx)}/recommendations/${rid}/issue`, { row_version: String((await recRow(rid)).row_version) })).status, 302);
+      row_version: String((await recRow(rid)).row_version) })).status, 302);
+    assert.equal((await author.post(`${aBase(ctx)}/recommendations/${rid}/issue`, { row_version: String((await recRow(rid)).row_version) })).status, 302);
   };
   assert.equal((await consultant.session.post(`${aBase(ctx)}/recommendations`, { row_version: String((await assessmentRow(ctx.a)).row_version) })).status, 302);
   const v1 = Number((await db.prepare("SELECT id FROM tp_recommendations WHERE assessment_id=? AND status='draft'").get(ctx.a)).id);
-  await issueAs(consultant.session, senior.session, v1, 'approve');
+  await issueAs(consultant.session, v1, 'approve');
   await owner.get(portal(v1));
   assert.equal((await owner.post(`${portal(v1)}/decision`, { outcome: 'approve' })).status, 302);
   const tpRow = async () => db.prepare('SELECT status, next_due_date FROM tp_third_parties WHERE id = ?').get(ctx.tp);
   assert.equal((await tpRow()).status, 'in_use');
   assert.equal((await senior.session.post(`${aBase(ctx)}/recommendations/revise`, { reason: 'The supplier changed its hosting.' })).status, 302);
   const v2 = Number((await db.prepare("SELECT id FROM tp_recommendations WHERE assessment_id=? AND status='draft'").get(ctx.a)).id);
-  await issueAs(senior.session, client, v2, 'reject');
+  await issueAs(senior.session, v2, 'reject');
   await owner.get(portal(v2));
   assert.equal((await owner.post(`${portal(v2)}/decision`, { outcome: 'reject' })).status, 302);
   const after = await tpRow();
@@ -876,8 +894,8 @@ test('revising keeps proved conditions done: a verified condition stays met thro
   assert.equal((await consultant.session.post(`${aBase(ctx)}/recommendations`, { row_version: String((await assessmentRow(ctx.a)).row_version) })).status, 302);
   const v1 = Number((await db.prepare("SELECT id FROM tp_recommendations WHERE assessment_id=? AND status='draft'").get(ctx.a)).id);
   assert.equal((await consultant.session.post(`${aBase(ctx)}/recommendations/${v1}`, { outcome: 'approve_with_conditions', residual_rating: 'medium', rationale: 'Two fixes.',
-    valid_until: '2099-12-31', intent: 'submit', ...conds, row_version: String((await recRow(v1)).row_version) })).status, 302);
-  assert.equal((await senior.session.post(`${aBase(ctx)}/recommendations/${v1}/issue`, { row_version: String((await recRow(v1)).row_version) })).status, 302);
+    valid_until: '2099-12-31', ...conds, row_version: String((await recRow(v1)).row_version) })).status, 302);
+  assert.equal((await consultant.session.post(`${aBase(ctx)}/recommendations/${v1}/issue`, { row_version: String((await recRow(v1)).row_version) })).status, 302);
   await owner.get(portal(v1));
   assert.equal((await owner.post(`${portal(v1)}/decision`, { outcome: 'approve_with_conditions' })).status, 302);
 
@@ -911,10 +929,10 @@ test('revising keeps proved conditions done: a verified condition stays met thro
     row_version: String((await recRow(v2)).row_version) })).status, 302);
   carried = await db.prepare('SELECT * FROM tp_conditions WHERE recommendation_id = ? ORDER BY position').all(v2);
   assert.equal(carried[0].status, 'open', 'an edited condition follows the normal rules and is open again');
-  assert.equal((await save({ intent: 'submit', 'conditions[0][carried_from]': String(encrypt.id), row_version: String((await recRow(v2)).row_version) })).status, 302);
+  assert.equal((await save({ 'conditions[0][carried_from]': String(encrypt.id), row_version: String((await recRow(v2)).row_version) })).status, 302);
   carried = await db.prepare('SELECT * FROM tp_conditions WHERE recommendation_id = ? ORDER BY position').all(v2);
   assert.deepEqual(carried.map(c => c.status), ['verified', 'open'], 'unchanged, it is met again');
-  assert.equal((await client.post(`${aBase(ctx)}/recommendations/${v2}/issue`, { row_version: String((await recRow(v2)).row_version) })).status, 302);
+  assert.equal((await senior.session.post(`${aBase(ctx)}/recommendations/${v2}/issue`, { row_version: String((await recRow(v2)).row_version) })).status, 302);
   await owner.get(portal(v2));
   assert.equal((await owner.post(`${portal(v2)}/decision`, { outcome: 'approve_with_conditions' })).status, 302);
   assert.equal((await assessmentRow(ctx.a)).status, 'completed');

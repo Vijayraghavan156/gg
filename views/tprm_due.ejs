@@ -50,7 +50,7 @@
     <div class="panel-head"><h2><%= R.BUCKET_LABELS[b] %></h2><span class="meta"><%= q.counts[b] %></span></div>
     <div class="table-scroll">
     <table class="t" data-tp-list>
-      <thead><tr><%- L.th('client', 'Client') %><%- L.th('third_party', 'Third party') %><th class="tprm-w-130">Tier</th><%- L.th('due', 'Due') %><th class="tpu-w-200">Client decision</th><th class="tpu-w-170"></th></tr></thead>
+      <thead><tr><%- L.th('client', 'Client') %><%- L.th('third_party', 'Third party') %><th class="tprm-w-130">Criticality</th><%- L.th('due', 'Due') %><th class="tpu-w-200">Client decision</th><th class="tpu-w-170"></th></tr></thead>
       <tbody>
       <% shownRows.filter(r => r.bucket === b).forEach(r => { const tpHref = '/tprm/clients/' + r.clientId + '/third-parties/' + r.id; %>
         <tr <%- L.row(r, txt) %> data-tprm-due-row="<%= r.id %>" data-tprm-due-client="<%= r.clientId %>">

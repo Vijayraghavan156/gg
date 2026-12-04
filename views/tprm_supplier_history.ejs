@@ -1,0 +1,63 @@
+<%
+  const H = P.history;
+  const f = H.filters;
+  const qs = over => { const p = new URLSearchParams(); p.set('tab', 'history'); const v = { q: f.q, who: f.who, kind: f.kind, scope: f.earlier && a ? 'earlier' : '', ...over }; for (const k of ['q', 'who', 'kind', 'scope', 'export']) if (v[k]) p.set(k, v[k]); return P.base + '?' + p.toString(); };
+  const lead = (row) => { if (row.subject && row.text.indexOf(row.subject) === 0) return { who: row.subject, rest: row.text.slice(row.subject.length) }; return { who: '', rest: row.text }; };
+  const others = assessmentList.filter(x => !a || Number(x.id) !== Number(a.id));
+%>
+<div class="fh-box" data-tprm-assessment-history data-tprm-history>
+  <form method="GET" action="<%= P.base %>" class="rg-filters sp-hfilters" role="search" data-tp-list-controls>
+    <input type="hidden" name="tab" value="history">
+    <label class="sr-only" for="history-q">Search the history</label>
+    <input class="fh-input fh-search" id="history-q" type="search" name="q" value="<%= f.q %>" placeholder="Search the history" data-tp-list-search>
+    <label class="sr-only" for="history-who">Person</label>
+    <select class="fh-input" id="history-who" name="who" data-tprm-history-who><option value="">Everyone</option><% H.people.forEach(p => { %><option value="<%= p %>"<%= f.who === p ? ' selected' : '' %>><%= p %></option><% }) %></select>
+    <label class="sr-only" for="history-kind">Kind of event</label>
+    <select class="fh-input" id="history-kind" name="kind" data-tprm-history-kind><option value="">Any kind of event</option><% H.kinds.forEach(([k, l]) => { %><option value="<%= k %>"<%= f.kind === k ? ' selected' : '' %>><%= l %></option><% }) %></select>
+    <% if (a) { %>
+    <label class="sr-only" for="history-scope">Which reviews</label>
+    <select class="fh-input" id="history-scope" name="scope" data-tprm-history-scope><option value="">This review</option><option value="earlier"<%= f.earlier ? ' selected' : '' %>>This review and earlier ones</option></select>
+    <% } %>
+    <button class="fh-btn" type="submit">Show</button>
+    <% if (H.searched) { %><a class="rg-clear" href="<%= P.base %>?tab=history<%= f.earlier && a ? '&amp;scope=earlier' : '' %>" data-tp-list-clear>Clear</a><% } %>
+    <a class="fh-btn sp-push" href="<%= qs({ export: 'csv' }) %>" data-tprm-history-export>Export</a>
+  </form>
+  <% if (!H.days.length) { %>
+    <p class="fh-empty" data-tprm-history-empty><%= H.searched ? 'Nothing in the history matches.' : 'Nothing has happened yet.' %></p>
+  <% } else { %>
+  <table class="fh-table sp-history" data-tp-list data-tp-total="<%= H.shown %>">
+    <% H.days.forEach(d => { %>
+      <tbody>
+        <tr class="fh-group"><th colspan="2" scope="rowgroup"><b><%= d.label %></b></th></tr>
+        <% d.rows.forEach(r => { const l = lead(r); %>
+          <tr data-tp-row data-tprm-history-action="<%= r.action %>" data-tprm-history-kind-row="<%= r.kind %>"<% if (r.extra && r.extra.decision) { %> data-tprm-history-decision="<%= r.extra.decision %>"<% } %>>
+            <td class="fh-when sp-time"><%= r.time %></td>
+            <td><% if (l.who && r.thirdParty) { %><b class="sp-strong" data-tprm-history-third-party><%= l.who %></b><% } else if (l.who) { %><b class="sp-strong"><%= l.who %></b><% } %><%= l.rest %><% if (r.extra) { %><% if (r.extra.selfApproved) { %> <span class="fh-muted" data-tprm-history-self-approved><%= r.extra.selfApproved %></span><% } %><% if (r.extra.selfIssued) { %> <span class="fh-muted" data-tprm-history-self-issued><%= r.extra.selfIssued %></span><% } %><% if (r.extra.replaced) { %> <span class="fh-muted" data-tprm-history-decision-replaced><%= r.extra.replaced %></span><% } %><% } %></td>
+          </tr>
+        <% }) %>
+      </tbody>
+    <% }) %>
+  </table>
+  <% } %>
+  <% if (H.capped) { %><p class="fh-note" data-tprm-history-capped>The latest <%= H.capped %> are shown; search, filter or export to see older ones.</p><% } %>
+  <p class="fh-note fh-muted" data-tp-list-count><%= H.searched ? H.shown + ' of ' + H.total + ' events match.' : H.total + ' event' + (H.total === 1 ? '' : 's') + ' in all' %>; repeated ones (each answer saved, each suggestion accepted) are grouped into one line. Times are in the client's time zone (<%= tpf.zone %>).</p>
+</div>
+
+<% if (assessmentList.length) { %>
+<div class="fh-box" id="assessments" data-tprm-assessments>
+  <div class="fh-box-head"><h2 class="fh-h2">Reviews of <%= t.name %></h2><p class="fh-cap"><%= assessmentList.length %> in all, newest first</p></div>
+  <table class="fh-table">
+    <thead><tr><th scope="col">Review</th><th scope="col">Where it ended</th><th scope="col">Criticality</th><th scope="col">Started</th></tr></thead>
+    <tbody>
+      <% assessmentList.forEach(x => { const here = a && Number(x.id) === Number(a.id); %>
+        <tr data-tprm-assessment-row="<%= x.id %>">
+          <td><% if (here) { %><b class="sp-strong"><%= x.type_label || at.TYPE_LABELS[x.type] %></b> <span class="fh-muted">(shown)</span><% } else { %><a href="<%= tpHref %>/assessments/<%= x.id %>"><%= x.type_label || at.TYPE_LABELS[x.type] %></a><% } %></td>
+          <td data-label="Where it ended"><%= x.status === 'tier_confirmed' ? 'Criticality confirmed, review under way' : String(at.STATUS_LABELS[x.status] || x.status).replace(/\btier\b/g, 'criticality') %></td>
+          <td data-label="Criticality"><%= x.final_tier && x.status !== 'scoping' ? tp.TIER_LABELS[x.final_tier] : '-' %></td>
+          <td data-label="Started" class="fh-muted"><%= tpf.day(x.created_at) %></td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+<% } %>

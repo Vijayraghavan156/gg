@@ -184,10 +184,9 @@ async function withConditions(c, name, { decide = 'approve_with_conditions', sta
   assert.equal(started.status, 302);
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ws, tp, a)}/scope`, body)).status, 302);
-  assert.equal((await senior.session.post(`${aBase(ws, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   assert.equal((await consultant.session.post(`${aBase(ws, tp, a)}/details`, {
     client_decision_owner_id: String(c.owner.id), due_date: '', row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   assert.equal((await consultant.session.post(rBase(ws, tp, a), { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
@@ -196,9 +195,9 @@ async function withConditions(c, name, { decide = 'approve_with_conditions', sta
     outcome: 'approve_with_conditions', residual_rating: 'medium', rationale: 'Adequate with two fixes.', valid_until: VALID_UNTIL,
     'conditions[0][description]': 'Enforce MFA for all admin accounts', 'conditions[0][owner]': 'vendor', 'conditions[0][due_date]': DUE_VENDOR,
     'conditions[1][description]': 'Sign the data processing agreement', 'conditions[1][owner]': 'client', 'conditions[1][due_date]': DUE_CLIENT,
-    intent: 'submit', row_version: String((await recRow(rid)).row_version) });
+    row_version: String((await recRow(rid)).row_version) });
   assert.equal(saved.status, 302);
-  assert.equal((await senior.session.post(`${rBase(ws, tp, a)}/${rid}/issue`, { row_version: String((await recRow(rid)).row_version) })).status, 302);
+  assert.equal((await consultant.session.post(`${rBase(ws, tp, a)}/${rid}/issue`, { row_version: String((await recRow(rid)).row_version) })).status, 302);
   assert.equal((await recRow(rid)).status, 'issued');
   const conds = await db.prepare('SELECT * FROM tp_conditions WHERE recommendation_id=? ORDER BY position').all(rid);
   const ctx = { ws, tp, a, rid, c, vendorId: Number(conds[0].id), clientId: Number(conds[1].id) };
@@ -333,7 +332,7 @@ test('the client submits proof in the portal for a client-owned condition; a con
   assert.equal(inline.headers['x-content-type-options'], 'nosniff');
   const verified = await firmAction(consultant.session, ctx, ctx.clientId, 'verify', { comment: 'Checked against the signed copy.' });
   assert.equal(verified.status, 302);
-  assert.match(toast(verified), /Condition verified/);
+  assert.match(toast(verified), /Evidence accepted: the condition is met/);
   cond = await condRow(ctx.clientId);
   assert.deepEqual([cond.status, Number(cond.verified_by)], ['verified', consultant.id]);
   const reviewed = (await proofsOf(ctx.clientId))[0];
@@ -360,7 +359,7 @@ test('portal proof: only client owners and ISMS managers of this workspace, only
   const owner = await sessionFor(c.owner);
   const vendorRes = await portalProof(owner, ctx, ctx.vendorId, [{ filename: 'v.txt', content: 'v' }]);
   assert.equal(vendorRes.status, 403);
-  assert.match(vendorRes.text, /collect its proof from the third party/);
+  assert.match(vendorRes.text, /collect its evidence from the third party/);
   const otherClient = await tprmClient('Cond Portal Other Client');
   const outsider = await sessionFor(otherClient.owner);
   await outsider.get(portal(otherClient.id));
@@ -433,12 +432,13 @@ test('third-party-owned: the consultant uploads, cannot verify their own proof; 
   assert.equal(approval.state, 'approved');
   assert.deepEqual([approval.conditions.state, approval.conditions.label], ['met', 'Conditions met']);
   const register = await client.get(`/tprm/clients/${ctx.ws}`);
-  assert.match(register.text, /data-tprm-conditions-state="met"[^>]*>Conditions met/);
+  assert.match(register.text, /data-tprm-conditions-state="met">\d+ of \d+ conditions? met\./);
   const tpPage = await client.get(`/tprm/clients/${ctx.ws}/third-parties/${ctx.tp}`);
   assert.match(tpPage.text, /data-tprm-conditions-state="met"[^>]*>Conditions met/);
-  assert.match(tpPage.text, /All conditions met/);
+  assert.match(tpPage.text, /Every condition is met/);
   page = await allSteps(senior.session, aBase(ctx.ws, ctx.tp, ctx.a));
-  assert.match(page.text, /data-tprm-rec-condition-status="verified">Verified/);
+  assert.match(page.text, /data-tprm-condition-status="verified"/);
+  assert.doesNotMatch(page.text, /data-tprm-rec-condition-status=/, 'the conditions are listed once, in the tracker');
 });
 
 test('the database holds the lifecycle and maker-checker', async () => {
@@ -525,11 +525,11 @@ test('overdue conditions: "Conditions overdue" beside the approval, and the cond
   due = await C.conditionsDue(deps, user, { today: '2099-01-15' });
   assert.deepEqual(mine(due.awaiting), [ctx.vendorId]);
   assert.deepEqual(mine(due.dueSoon), []);
-  const page = await client.get('/tprm/conditions');
+  const page = await client.get(`/tprm/conditions?client=${ctx.ws}`);
   assert.equal(page.status, 200);
   assert.match(page.text, /data-tprm-conditions-due/);
-  assert.match(page.text, new RegExp(`data-tprm-conditions-list="awaiting"[\\s\\S]*data-tprm-conditions-row="${ctx.vendorId}"`));
-  assert.match((await client.get('/tprm')).text, /href="\/tprm\/conditions"/);
+  assert.match(page.text, new RegExp(`data-tprm-conditions-row="${ctx.vendorId}" data-tprm-condition-state="sent"`));
+  assert.match(page.text, /<a href="\/tprm">Third-party risk<\/a>/, 'the conditions page keeps its address and links back home');
   const stranger = await makeUser('cond-stranger@test.local', { role: 'consultant' });
   const strangerDue = await C.conditionsDue(deps, { ...stranger, user_type: 'firm' }, { today: '2099-04-01' });
   assert.deepEqual(mine(strangerDue.overdue), []);
@@ -559,6 +559,8 @@ test('the review queue lists proof to verify, never the user\'s own upload', asy
   const seniorQueue = await senior.session.get('/tprm/review');
   assert.equal(seniorQueue.status, 200);
   assert.match(seniorQueue.text, /data-tprm-review-proofs/);
+  assert.match(seniorQueue.text, /<h2>Evidence to verify<\/h2>/);
+  assert.doesNotMatch(seniorQueue.text, /Proof to verify/);
   assert.match(seniorQueue.text, new RegExp(`data-tprm-review-proof="${ctx.vendorId}"`));
   assert.match(seniorQueue.text, new RegExp(`data-tprm-review-proof="${ctx.clientId}"`));
   const consultantQueue = await consultant.session.get('/tprm/review');
@@ -673,7 +675,7 @@ test('every change writes an event in the assessment chain and the chains verify
   const ctx = main.ctx;
   const actions = (await chain(ctx.ws, 'assessment', ctx.a)).map(e => e.action).filter(x => !x.startsWith('message.'));
   const tail = actions.slice(actions.indexOf('client_decision.recorded') + 1);
-  assert.deepEqual(tail, ['condition.proof_submitted', 'condition.verified', 'condition.proof_submitted', 'condition.changes_requested',
+  assert.deepEqual(tail, ['assessment.stage_changed', 'condition.proof_submitted', 'condition.verified', 'condition.proof_submitted', 'condition.changes_requested',
     'condition.proof_submitted', 'condition.verified']);
   const ev = (await chain(ctx.ws, 'assessment', ctx.a)).filter(e => e.action.startsWith('condition.'));
   assert.equal(Number(ev[0].actor_user_id), main.owner.id, 'the client user is the actor of the client\'s submission');
@@ -735,15 +737,17 @@ test('an overdue condition is flagged on every page that shows it, and listed fi
   assert.match(page.text, /data-tprm-conditions-summary="overdue"/);
   assert.match(page.text, new RegExp(`data-tprm-condition="${ctx.clientId}"[^>]*>[\\s\\S]*?data-tprm-condition-overdue`));
   const register = await client.get(`/tprm/clients/${ctx.ws}`);
-  assert.match(register.text, /data-tprm-conditions-state="overdue"[^>]*>Conditions overdue/);
+  assert.match(register.text, /data-tprm-conditions-state="overdue">\d+ of \d+ conditions? met, \d+ overdue\./);
   const tpPage = await client.get(`/tprm/clients/${ctx.ws}/third-parties/${ctx.tp}`);
   assert.match(tpPage.text, /data-tprm-conditions-state="overdue"[^>]*>Conditions overdue/);
   assert.match(tpPage.text, /data-tprm-approval="approved"/, 'the approval itself is unchanged');
   const portalPage = await (await sessionFor(c.owner)).get(recPage(ctx.ws, ctx.rid));
   assert.match(portalPage.text, /data-tprm-portal-condition-overdue/);
   assert.match(portalPage.text, /data-tprm-portal-conditions-summary="overdue"/);
-  const due = await client.get('/tprm/conditions');
-  assert.match(due.text, new RegExp(`data-tprm-conditions-list="overdue"[\\s\\S]*?data-tprm-conditions-row="${ctx.clientId}"[\\s\\S]*?data-tprm-conditions-list="due-soon"`));
+  const due = await client.get(`/tprm/conditions?client=${ctx.ws}`);
+  assert.match(due.text, new RegExp(`data-tprm-conditions-row="${ctx.clientId}" data-tprm-condition-state="open" data-tprm-condition-late[\\s\\S]*?data-tprm-conditions-row="${ctx.vendorId}"`));
+  assert.match((await client.get(`/tprm/conditions?client=${ctx.ws}&late=1`)).text, new RegExp(`data-tprm-conditions-row="${ctx.clientId}"`));
+  assert.doesNotMatch((await client.get(`/tprm/conditions?client=${ctx.ws}&late=1`)).text, new RegExp(`data-tprm-conditions-row="${ctx.vendorId}"`));
   assert.equal((await portalProof(await sessionFor(c.owner), ctx, ctx.clientId, [{ filename: 'late.txt', content: `late ${unique('l')}` }])).status, 302);
   const queue = await senior.session.get('/tprm/review');
   assert.match(queue.text, new RegExp(`data-tprm-review-proof="${ctx.clientId}"[\\s\\S]*?Overdue`));
@@ -781,7 +785,7 @@ test('the cross-client lists show nothing of a client the user cannot reach (rea
   const lctx = await withConditions(c, 'Lists Isolation Co');
   await backdate(lctx.clientId, "due_date = DATE '2020-01-31'");
   assert.equal((await firmProof(consultant.session, lctx, lctx.vendorId, [{ filename: 'iso.txt', content: `iso ${unique('i')}` }])).status, 302);
-  assert.match((await consultant2.session.get('/tprm/conditions')).text, new RegExp(`data-tprm-conditions-row="${lctx.clientId}"`));
+  assert.match((await consultant2.session.get(`/tprm/conditions?client=${lctx.ws}`)).text, new RegExp(`data-tprm-conditions-row="${lctx.clientId}"`));
   assert.match((await consultant2.session.get('/tprm/review')).text, new RegExp(`data-tprm-review-proof="${lctx.vendorId}"`));
   const unassigned = await makeUser('cond-lists-unassigned@test.local', { role: 'consultant' });
   const firm2 = Number((await db.prepare("INSERT INTO firms (name) VALUES ('Cond Lists Other Firm')").run()).lastInsertRowid);
@@ -796,4 +800,391 @@ test('the cross-client lists show nothing of a client the user cannot reach (rea
     const queue = await s.get('/tprm/review');
     assert.doesNotMatch(queue.text, new RegExp(`data-tprm-review-proof="${lctx.vendorId}"`));
   }
+});
+
+const listRows = text => [...text.matchAll(/data-tprm-conditions-row="(\d+)"/g)].map(m => Number(m[1]));
+const waitingRows = text => [...text.matchAll(/data-tprm-conditions-waiting-row="(\d+)"/g)].map(m => Number(m[1]));
+
+test('the conditions list: rows in force, the client\'s decision still to come, counts that match the firm home', async () => {
+  const c = await tprmClient('Cond List Client');
+  const one = await withConditions(c, 'List Alpha Co');
+  const two = await withConditions(c, 'List Bravo Co');
+  const waiting = await withConditions(c, 'List Charlie Co', { decide: null });
+  const declined = await withConditions(c, 'List Delta Co', { decide: 'approve' });
+  const base = `/tprm/conditions?client=${c.id}`;
+  let page = await client.get(base);
+  assert.equal(page.status, 200);
+  assert.deepEqual(listRows(page.text).sort((a, b) => a - b), [one.vendorId, one.clientId, two.vendorId, two.clientId].sort((a, b) => a - b));
+  assert.deepEqual(waitingRows(page.text).sort((a, b) => a - b), [waiting.vendorId, waiting.clientId].sort((a, b) => a - b));
+  for (const id of [declined.vendorId, declined.clientId]) assert.doesNotMatch(page.text, new RegExp(`data-tprm-conditions-(waiting-)?row="${id}"`), 'a decision without conditions puts none in force');
+  assert.match(page.text, /data-tprm-conditions-summary>[^<]*4 conditions in force at 1 client\. None met, none overdue, the first due 31 Mar 2099\. 2 more apply if Cond List Client decides List Charlie Co &#34;with conditions&#34;\./);
+  assert.match(page.text, /data-tprm-stand-count="open"><i[^>]*><\/i>Open 4</);
+  assert.match(page.text, /In force · 4/);
+  assert.match(page.text, /Waiting for the client's decision · 2/);
+  const home = await client.get(`/tprm?client=${c.id}`);
+  assert.match(home.text, new RegExp(`data-tprm-client-row="${c.id}"[\\s\\S]*?data-tprm-card-counts>[^<]*<b>\\d+</b> on you · \\d+ on the client · 4 open conditions`), 'the home counts the same conditions in force');
+  assert.match(home.text, new RegExp(`href="/tprm/conditions\\?client=${c.id}" data-tprm-conditions-link>Conditions<`), 'the home links to the list for the picked client');
+  assert.match((await client.get('/tprm')).text, /href="\/tprm\/conditions" data-tprm-conditions-link>Conditions</);
+
+  const hrefOf = (text, id) => ((text.match(new RegExp(`<a href="([^"#]+)#condition-${id}"`)) || [])[1] || '').replace(/&amp;/g, '&');
+  for (const id of [one.vendorId, waiting.clientId]) {
+    const href = hrefOf(page.text, id);
+    assert.match(href, /\/assessments\/\d+\?tab=findings&part=conditions$/, `row ${id} links to the Findings and conditions tab`);
+    const target = await client.get(href);
+    assert.equal(target.status, 200, href);
+    assert.match(target.text, new RegExp(`id="condition-${id}"`));
+    assert.match(target.text, /id="conditions-follow" open data-tprm-conditions-follow/);
+  }
+  assert.equal((await firmAction(client, one, one.clientId, 'waive', { reason: 'Accepted by the board.' })).status, 302);
+  page = await client.get(base);
+  assert.doesNotMatch(page.text, new RegExp(`data-tprm-conditions-row="${one.clientId}"`), 'met and waived leave the default list');
+  assert.match(page.text, /4 conditions in force at 1 client\. 1 met, none overdue/);
+  assert.match(page.text, /data-tprm-stand-count="met"><i[^>]*><\/i>Met 1 \(1 waived\)</);
+  assert.match(page.text, /data-tprm-show-done/);
+  const done = await client.get(`${base}&status=done`);
+  assert.deepEqual(listRows(done.text), [one.clientId]);
+  assert.match(done.text, /data-tprm-condition-state="waived"/);
+  assert.deepEqual(waitingRows(done.text), [], 'only a state filter of any or none shows the conditions still waiting for the decision');
+  assert.deepEqual(listRows((await client.get(`${base}&status=waived`)).text), [one.clientId]);
+  assert.deepEqual(listRows((await client.get(`${base}&status=met`)).text), []);
+  assert.equal(listRows((await client.get(`${base}&status=all`)).text).length, 4);
+});
+
+test('the conditions list filters, sorts, pages, exports and keeps the old addresses working', async () => {
+  const c = await tprmClient('Cond Filter Client');
+  const one = await withConditions(c, 'Filter Alpha Co');
+  const two = await withConditions(c, 'Filter Bravo Co');
+  const base = `/tprm/conditions?client=${c.id}`;
+  const rows = async q => listRows((await client.get(`${base}${q}`)).text);
+  assert.deepEqual((await rows('&owner=supplier')).sort(), [one.vendorId, two.vendorId].sort());
+  assert.deepEqual((await rows('&owner=client')).sort(), [one.clientId, two.clientId].sort());
+  assert.deepEqual(await rows('&q=mfa+bravo'), [two.vendorId], 'search runs over the condition and the third party');
+  assert.deepEqual(await rows('&due=none'), []);
+  assert.deepEqual(await rows('&late=1'), []);
+  const leadId = Number((await assessmentRow(one.a)).lead_consultant_id);
+  assert.equal((await rows(`&lead=${leadId}`)).length, 4);
+  assert.deepEqual(await rows('&lead=none'), []);
+  assert.equal((await firmProof(consultant.session, one, one.vendorId, [{ filename: 'f.txt', content: `f ${unique('f')}` }])).status, 302);
+  assert.deepEqual(await rows('&status=sent'), [one.vendorId]);
+  assert.deepEqual(await rows('&status=changes'), []);
+  await backdate(two.clientId, "due_date = DATE '2020-02-01'");
+  assert.deepEqual(await rows('&late=1'), [two.clientId]);
+  assert.deepEqual((await rows('')).slice(0, 1), [two.clientId], 'due date first, soonest first');
+  const byParty = await rows('&sort=party');
+  assert.ok(byParty.indexOf(one.clientId) < byParty.indexOf(two.clientId));
+  const byPartyDesc = await rows('&sort=party&dir=desc');
+  assert.ok(byPartyDesc.indexOf(two.clientId) < byPartyDesc.indexOf(one.clientId));
+  const byNow = await rows('&sort=now');
+  assert.equal(byNow[0], one.vendorId, 'evidence to check comes first');
+  const old = await client.get(`/tprm/conditions?q=Filter+Bravo&sort=third_party&dir=desc`);
+  assert.equal(old.status, 200, 'an old link to the conditions due page still opens');
+  assert.match(old.text, /Sorted by third party, Z to A/);
+  assert.deepEqual(listRows(old.text).sort(), [two.vendorId, two.clientId].sort());
+
+  await db.exec('ALTER TABLE tp_conditions DISABLE TRIGGER tp_conditions_guard');
+  try {
+    for (let i = 0; i < 24; i += 1) {
+      await db.prepare(`INSERT INTO tp_conditions (workspace_id, recommendation_id, position, description, owner, due_date)
+        VALUES (?, ?, ?, ?, 'vendor', DATE '2099-09-01' + ?::integer)`).run(one.ws, one.rid, 10 + i, `Extra condition ${i}`, i);
+    }
+  } finally {
+    await db.exec('ALTER TABLE tp_conditions ENABLE TRIGGER tp_conditions_guard');
+  }
+  const p1 = await client.get(base);
+  assert.equal(listRows(p1.text).length, 25);
+  assert.match(p1.text, /Showing 1 to 25 of 28 · 25 per page/);
+  assert.match(p1.text, /Page 1 of 2/);
+  const p2 = await client.get(`${base}&page=2`);
+  assert.equal(listRows(p2.text).length, 3);
+  assert.match(p2.text, /Showing 26 to 28 of 28/);
+  assert.match(p1.text, /data-tprm-page-next/);
+
+  const csv = await client.get(`/tprm/conditions.csv?client=${c.id}&owner=client`);
+  assert.equal(csv.status, 200);
+  assert.match(csv.headers['content-type'], /text\/csv/);
+  assert.match(csv.text, /Group,Client,Third party,Criticality,Condition/);
+  assert.match(csv.text, /In force,Cond Filter Client,Filter Bravo Co,[^,]*,Sign the data processing agreement/);
+  assert.doesNotMatch(csv.text, /Enforce MFA/, 'the export follows the filters');
+  assert.notEqual((await (await sessionFor(c.owner)).get('/tprm/conditions.csv')).status, 200);
+});
+
+test('row actions on the conditions list keep their permission checks and return to the list', async () => {
+  const c = await tprmClient('Cond Actions Client');
+  const ctx = await withConditions(c, 'Actions Co');
+  const base = `/tprm/conditions?client=${c.id}`;
+  const back = `${base}&owner=supplier`;
+  assert.equal((await firmProof(consultant.session, ctx, ctx.vendorId, [{ filename: 'a.txt', content: `a ${unique('a')}` }])).status, 302);
+  const own = await consultant.session.get(base);
+  assert.match(own.text, new RegExp(`data-tprm-conditions-row="${ctx.vendorId}"[\\s\\S]*?You sent it, so someone else checks it\\.[\\s\\S]*?data-tprm-condition-open>Open<`));
+  assert.doesNotMatch((await consultant.session.get(`${base}&act=${ctx.vendorId}`)).text, /data-tprm-condition-verify/, 'no check for your own evidence');
+  const listed = await senior.session.get(base);
+  assert.match(listed.text, new RegExp(`href="/tprm/conditions\\?client=${c.id}&amp;act=${ctx.vendorId}#condition-row-${ctx.vendorId}"[^>]*data-tprm-condition-action="check">Check evidence<`));
+  const opened = await senior.session.get(`${base}&act=${ctx.vendorId}`);
+  assert.match(opened.text, /data-tprm-condition-panel/);
+  assert.match(opened.text, new RegExp(`action="${cBase(ctx, ctx.vendorId)}/verify"`));
+  assert.match(opened.text, /data-tprm-condition-request-changes/);
+  assert.match(opened.text, /data-tprm-proof-file=/);
+  const rv = String((await condRow(ctx.vendorId)).row_version);
+  const sentBack = await senior.session.post(`${cBase(ctx, ctx.vendorId)}/request-changes`, { comment: 'Show the admin group too.', row_version: rv, back });
+  assert.equal(sentBack.status, 302);
+  assert.ok(String(sentBack.location).startsWith(`${back}&toast=`) && String(sentBack.location).endsWith(`#condition-row-${ctx.vendorId}`), sentBack.location);
+  assert.equal((await condRow(ctx.vendorId)).status, 'changes_requested');
+  assert.match((await client.get(`${base}&status=changes`)).text, /Sent back [^<]*: Show the admin group too\./);
+
+  assert.equal((await firmProof(consultant.session, ctx, ctx.vendorId, [{ filename: 'b.txt', content: `b ${unique('b')}` }])).status, 302);
+  const offsite = await senior.session.post(`${cBase(ctx, ctx.vendorId)}/verify`, { row_version: String((await condRow(ctx.vendorId)).row_version), back: 'https://example.com/tprm/conditions' });
+  assert.equal(offsite.status, 302);
+  assert.match(String(offsite.location), new RegExp(`^${aBase(ctx.ws, ctx.tp, ctx.a)}\\?step=decision`), 'a back address off the list is ignored');
+  assert.equal((await condRow(ctx.vendorId)).status, 'verified');
+
+  const noWaive = await consultant.session.get(`${base}&act=${ctx.clientId}`);
+  assert.doesNotMatch(noWaive.text, /data-tprm-condition-waive/, 'a consultant is not offered a waiver');
+  const refused = await consultant.session.post(`${cBase(ctx, ctx.clientId)}/waive`, { reason: 'No.', row_version: String((await condRow(ctx.clientId)).row_version), back: base });
+  assert.equal(refused.status, 403);
+  assert.equal((await condRow(ctx.clientId)).status, 'open');
+  const managerPanel = await client.get(`${base}&act=${ctx.clientId}`);
+  assert.match(managerPanel.text, /data-tprm-condition-waive>/);
+  const waived = await client.post(`${cBase(ctx, ctx.clientId)}/waive`, { reason: 'Board accepted it.', row_version: String((await condRow(ctx.clientId)).row_version), back: base });
+  assert.equal(waived.status, 302);
+  assert.ok(String(waived.location).startsWith(`${base}&toast=`) && String(waived.location).endsWith(`#condition-row-${ctx.clientId}`), waived.location);
+
+  const other = await withConditions(c, 'Actions Link Co');
+  const linkRow = await client.get(base);
+  assert.match(linkRow.text, new RegExp(`act=${other.vendorId}#condition-row-${other.vendorId}"[^>]*data-tprm-condition-action="link">Send the evidence link<`));
+  const linkPanel = await client.get(`${base}&act=${other.vendorId}`);
+  assert.match(linkPanel.text, new RegExp(`action="${aBase(other.ws, other.tp, other.a)}/conditions-link-preview"`));
+  const made = await client.post(`${aBase(other.ws, other.tp, other.a)}/conditions-link`, { recipient_name: 'Sam Supplier', recipient_email: 'sam@supplier.example', expires_in_days: '30', back: base });
+  assert.equal(made.status, 200);
+  assert.match(made.text, new RegExp(`href="/tprm/conditions\\?client=${c.id}#conditions-list">Back to the conditions<`));
+  const after = await client.get(base);
+  assert.match(after.text, new RegExp(`data-tprm-conditions-row="${other.vendorId}"[\\s\\S]*?Evidence link sent to Sam Supplier`));
+  assert.doesNotMatch(after.text, new RegExp(`act=${other.vendorId}#condition-row-${other.vendorId}"[^>]*data-tprm-condition-action=`), 'with a link out, the row opens the supplier page');
+  assert.match(after.text, new RegExp(`act=${other.vendorId}#condition-row-${other.vendorId}" data-tprm-condition-waive-open>Waive<`), 'a manager can still waive from the row');
+
+  assert.notEqual((await (await sessionFor(c.owner)).get(base)).status, 200, 'a client user never sees the firm list');
+});
+
+test('a consultant who sees only their own third parties sees only their conditions, in the list, the counts, the export and the add form', async () => {
+  const c = await tprmClient('Cond Scope Client');
+  const shown = await withConditions(c, 'Scope Shown Co');
+  await withConditions(c, 'Scope Hidden Co');
+  await withConditions(c, 'Scope Hidden Waiting Co', { decide: null });
+  await db.prepare('UPDATE tp_third_parties SET team_owner_id = ? WHERE id = ?').run(consultant2.id, shown.tp);
+  await db.prepare('INSERT INTO tp_firm_settings (firm_id) VALUES (?) ON CONFLICT (firm_id) DO NOTHING').run(firmId);
+  await db.prepare('UPDATE tp_firm_settings SET consultants_own_only = true WHERE firm_id = ?').run(firmId);
+  try {
+    const s = consultant2.session;
+    const page = await s.get(`/tprm/conditions?client=${c.id}&status=all`);
+    assert.equal(page.status, 200);
+    assert.deepEqual(listRows(page.text).sort((a, b) => a - b), [shown.vendorId, shown.clientId].sort((a, b) => a - b));
+    assert.deepEqual(waitingRows(page.text), []);
+    assert.doesNotMatch(page.text, /Scope Hidden/);
+    assert.match(page.text, /data-tprm-conditions-summary>[^<]*2 conditions in force at 1 client\. None met, none overdue, the first due [^.]*\.</);
+    const csv = await s.get(`/tprm/conditions.csv?client=${c.id}&status=all`);
+    assert.equal(csv.status, 200);
+    assert.match(csv.text, /Scope Shown Co/);
+    assert.doesNotMatch(csv.text, /Scope Hidden/);
+    const form = await s.get(`/tprm/clients/${c.id}/third-parties/new`);
+    assert.equal(form.status, 200);
+    assert.match(form.text, /"name":"Scope Shown Co"/);
+    assert.doesNotMatch(form.text, /Scope Hidden/);
+    const everyone = await client.get(`/tprm/conditions?client=${c.id}`);
+    assert.match(everyone.text, /Scope Hidden Co/, 'a manager still sees them all');
+    assert.match(everyone.text, /Scope Hidden Waiting Co/);
+  } finally {
+    await db.prepare('UPDATE tp_firm_settings SET consultants_own_only = false WHERE firm_id = ?').run(firmId);
+  }
+});
+
+test('a refused row action comes back to the list with that row open', async () => {
+  const c = await tprmClient('Cond Refused Client');
+  const ctx = await withConditions(c, 'Refused Co');
+  const base = `/tprm/conditions?client=${c.id}`;
+  await client.get(`${base}&act=${ctx.clientId}`);
+  const res = await client.post(`${cBase(ctx, ctx.clientId)}/waive`, { reason: '', row_version: String((await condRow(ctx.clientId)).row_version), back: `${base}&q=a*b` });
+  assert.equal(res.status, 302);
+  assert.match(String(res.location), new RegExp(`^/tprm/conditions\\?client=${c.id}&q=a\\*b&act=${ctx.clientId}&toast=[^#]+&toastKind=error#condition-row-${ctx.clientId}$`));
+});
+
+test('conditions can be added, amended and removed after decision with history, notifications and supplier link updates', async () => {
+  const c = await tprmClient('Cond Amend Client');
+  const ctx = await withConditions(c, 'Amend Co', { decide: null });
+
+  const owner = await sessionFor(c.owner);
+  await owner.get(recPage(ctx.ws, ctx.rid));
+  const dec = await owner.post(`${recPage(ctx.ws, ctx.rid)}/decision`, {
+    outcome: 'approve_with_conditions',
+    requested_changes: 'Move MFA due date to 2099-08-31 and add quarterly access review.',
+  });
+  assert.equal(dec.status, 302, toast(dec));
+
+  let firmPage = await allSteps(consultant.session, aBase(ctx.ws, ctx.tp, ctx.a));
+  assert.match(firmPage.text, /data-tprm-client-requested-changes/);
+  assert.match(firmPage.text, /Move MFA due date to 2099-08-31 and add quarterly access review\./);
+
+  const linkRes = await consultant.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/conditions-link`, {
+    recipient_name: 'Maya Supplier',
+    recipient_email: 'maya@amendco.example',
+    expires_in_days: '30',
+  });
+  assert.equal(linkRes.status, 200);
+  const linkPath = (linkRes.text.match(/\/vendor\/c\/[A-Za-z0-9_-]+/) || [])[0];
+  assert.ok(linkPath, 'condition link created');
+
+  const unauthAdd = await consultant2.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/conditions/add`, {
+    description: 'Unauthorised condition',
+    owner: 'vendor',
+    due_date: '2099-09-30',
+    reason: 'Should be blocked.',
+  });
+  assert.equal(unauthAdd.status, 403);
+  const unauthEdit = await consultant2.session.post(`${cBase(ctx, ctx.vendorId)}/amend`, {
+    description: 'Unauthorised edit',
+    owner: 'vendor',
+    due_date: '2099-08-31',
+    reason: 'Should be blocked.',
+    row_version: String((await condRow(ctx.vendorId)).row_version),
+  });
+  assert.equal(unauthEdit.status, 403);
+  const unauthRemove = await consultant2.session.post(`${cBase(ctx, ctx.clientId)}/remove`, {
+    reason: 'Should be blocked.',
+    row_version: String((await condRow(ctx.clientId)).row_version),
+  });
+  assert.equal(unauthRemove.status, 403);
+
+  await assert.rejects(
+    db.prepare('UPDATE tp_conditions SET description = ? WHERE id = ?').run('Direct bypass', ctx.vendorId),
+    /conditions change only while their recommendation is a draft/i,
+  );
+
+  const noReason = await consultant.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/conditions/add`, {
+    description: 'Quarterly access review',
+    owner: 'vendor',
+    due_date: '2099-09-30',
+    reason: '',
+  });
+  assert.equal(noReason.status, 302);
+  assert.match(toast(noReason), /reason/i);
+
+  const added = await consultant.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/conditions/add`, {
+    description: 'Quarterly access review',
+    owner: 'vendor',
+    due_date: '2099-09-30',
+    reason: 'Requested by the client at decision.',
+  });
+  assert.equal(added.status, 302, toast(added));
+  assert.match(toast(added), /Condition added/);
+
+  const amended = await consultant.session.post(`${cBase(ctx, ctx.vendorId)}/amend`, {
+    description: 'Enforce MFA for all admin and support accounts',
+    owner: 'vendor',
+    due_date: '2099-08-31',
+    reason: 'Client extended the due date.',
+    row_version: String((await condRow(ctx.vendorId)).row_version),
+  });
+  assert.equal(amended.status, 302, toast(amended));
+  assert.match(toast(amended), /Condition updated/);
+  const updatedVendor = await condRow(ctx.vendorId);
+  assert.equal(updatedVendor.description, 'Enforce MFA for all admin and support accounts');
+  assert.equal(updatedVendor.due_date, '2099-08-31');
+
+  const removed = await client.post(`${cBase(ctx, ctx.clientId)}/remove`, {
+    reason: 'DPA already signed under master agreement.',
+    row_version: String((await condRow(ctx.clientId)).row_version),
+  });
+  assert.equal(removed.status, 302, toast(removed));
+  assert.match(toast(removed), /Condition removed/);
+  assert.equal(await condRow(ctx.clientId), undefined);
+
+  const vendorClient = makeClient(env.app);
+  try {
+    const supplierPage = await vendorClient.get(linkPath);
+    assert.equal(supplierPage.status, 200);
+    assert.match(supplierPage.text, /Enforce MFA for all admin and support accounts/);
+    assert.match(supplierPage.text, /Quarterly access review/);
+    assert.match(supplierPage.text, /31 Aug 2099/);
+    assert.doesNotMatch(supplierPage.text, /Sign the data processing agreement/);
+  } finally {
+    await vendorClient.close();
+  }
+
+  const evs = await chain(ctx.ws, 'assessment', ctx.a);
+  const actions = evs.map(e => e.action);
+  assert.ok(actions.includes('condition.added'));
+  assert.ok(actions.includes('condition.amended'));
+  assert.ok(actions.includes('condition.removed'));
+  const noticeEvents = evs.filter(e => e.action === 'message.sent' && e.after_state && e.after_state.kind === 'condition_amended');
+  assert.ok(noticeEvents.some(e => e.after_state.to === 'client'), 'client amendment notice recorded');
+  assert.ok(noticeEvents.some(e => e.after_state.to === 'third_party'), 'supplier amendment notice recorded');
+  assert.deepEqual(await events.verifyChains(db, ctx.ws), []);
+
+  firmPage = await allSteps(consultant.session, aBase(ctx.ws, ctx.tp, ctx.a));
+  assert.match(firmPage.text, /data-tprm-history-action="condition.added"/);
+  assert.match(firmPage.text, /data-tprm-history-action="condition.amended"/);
+  assert.match(firmPage.text, /data-tprm-history-action="condition.removed"/);
+});
+
+test('issued recommendation can be corrected before decision and agreed issue fix dates can be updated', async () => {
+  const c = await tprmClient('Cond PreDecision Client');
+  const ctx = await withConditions(c, 'PreDecision Co', { decide: null });
+
+  const page = await allSteps(consultant.session, aBase(ctx.ws, ctx.tp, ctx.a));
+  assert.match(page.text, /Correct and issue a new version/);
+  const v2 = await consultant.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/new-version`, {
+    reason: 'Correcting the due date before the client decides.',
+  });
+  assert.equal(v2.status, 302, toast(v2));
+  const allRecs = await recsOf(ctx.a);
+  assert.equal(allRecs.length, 2);
+  assert.equal(allRecs[1].status, 'draft');
+
+  const fRes = await consultant.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/findings`, {
+    title: 'Backup restore not tested',
+    severity: 'high',
+    description: 'No restore logs provided.',
+    client_description: 'Backup restore tests are overdue.',
+  });
+  assert.equal(fRes.status, 302, toast(fRes));
+  const finding = await db.prepare('SELECT id FROM tp_findings WHERE workspace_id=? AND assessment_id=? ORDER BY id DESC LIMIT 1').get(ctx.ws, ctx.a);
+  assert.ok(finding);
+
+  const shareRes = await consultant.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/findings/${finding.id}/share`, {
+    title: 'Backup restore logs needed',
+    body: 'Please confirm when restore testing will be completed.',
+  });
+  assert.equal(shareRes.status, 302, toast(shareRes));
+  const issue = await db.prepare('SELECT id, row_version FROM tp_issues WHERE workspace_id=? AND assessment_id=? ORDER BY id DESC LIMIT 1').get(ctx.ws, ctx.a);
+  assert.ok(issue);
+
+  await db.prepare(`INSERT INTO tp_issue_messages (workspace_id, issue_id, author_kind, author_name, body, proposed_fix, proposed_date)
+    VALUES (?, ?, 'third_party', 'Supplier Contact', 'We will run a full test.', 'Run full backup restore test', DATE '2099-05-01')`).run(ctx.ws, issue.id);
+  await db.prepare(`UPDATE tp_issues SET status = 'proposed', row_version = row_version + 1 WHERE id = ?`).run(issue.id);
+  const proposedRow = await db.prepare('SELECT row_version FROM tp_issues WHERE id=?').get(issue.id);
+  const agreeRes = await consultant.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/issues/${issue.id}/agree`, {
+    row_version: String(proposedRow.row_version),
+  });
+  assert.equal(agreeRes.status, 302, toast(agreeRes));
+
+  const agreedRow = await db.prepare('SELECT row_version, agreed_date::text AS agreed_date FROM tp_issues WHERE id=?').get(issue.id);
+  assert.equal(agreedRow.agreed_date, '2099-05-01');
+
+  const unauthFix = await consultant2.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/issues/${issue.id}/fix-date`, {
+    agreed_date: '2099-07-15',
+    reason: 'Should fail for non-lead.',
+    row_version: String(agreedRow.row_version),
+  });
+  assert.equal(unauthFix.status, 403);
+
+  const updatedFix = await consultant.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/issues/${issue.id}/fix-date`, {
+    agreed_date: '2099-07-15',
+    reason: 'Aligned with quarterly DR window.',
+    row_version: String(agreedRow.row_version),
+  });
+  assert.equal(updatedFix.status, 302, toast(updatedFix));
+  assert.match(toast(updatedFix), /Agreed fix date updated/);
+  const afterFix = await db.prepare('SELECT agreed_date::text AS agreed_date FROM tp_issues WHERE id=?').get(issue.id);
+  assert.equal(afterFix.agreed_date, '2099-07-15');
+  const evs = await chain(ctx.ws, 'assessment', ctx.a);
+  assert.ok(evs.some(e => e.action === 'issue.fix_date_updated' && e.after_state.agreed_date === '2099-07-15'));
+  assert.deepEqual(await events.verifyChains(db, ctx.ws), []);
 });

@@ -132,7 +132,7 @@ test('a consultant files a certificate on the supplier and it counts as assuranc
   assert.match(page.text, /data-tprm-party-library-expiry="soon"/);
   assert.match(page.text, /data-tprm-party-library-expiry="expired"/);
   assert.match(page.text, /data-tprm-party-library-expiry="valid"/);
-  const overview = await s.get(firmBase(A));
+  const overview = await s.get(`${firmBase(A)}?tab=documents`);
   const renew = overview.text.slice(overview.text.indexOf('data-tprm-party-doc-expiry'));
   assert.match(renew, /data-tprm-party-doc-expiry-state="soon"/);
   assert.match(renew, /data-tprm-party-doc-expiry-state="expired"/);
@@ -145,6 +145,33 @@ test('a consultant files a certificate on the supplier and it counts as assuranc
   const dl = await s.get(`${firmBase(A)}/documents/${row.id}/download`);
   assert.equal(dl.status, 200);
   assert.match(dl.text, /%PDF-1\.4/);
+});
+
+test('Documents on file is one flat box: a plain table with dividers, a form under a rule, and a plain line when nothing is filed', async () => {
+  const s = await signIn(consultant);
+  const page = (await s.get(`${firmBase(A)}?tab=documents`)).text;
+  const start = page.indexOf('data-tprm-documents-on-file');
+  const panel = page.slice(start, page.indexOf('</form>', page.indexOf('data-tprm-party-library-upload', start)));
+  assert.ok(start > 0 && panel.length > 0);
+  assert.match(panel, /<h2 class="fh-h2">Documents on file<\/h2>/);
+  assert.match(panel, /data-tprm-party-docs-card>/);
+  assert.equal((panel.match(/<table/g) || []).length, 1);
+  assert.match(panel, /<table class="fh-table sp-docs">/);
+  assert.doesNotMatch(panel, /fx-table|fx-card|fx-empty|fx-h4|fx-sub|fx-bad|fh-pad|sp-flat|btn-|<h3|style=/, 'no box, card, tinted header or pill buttons inside the box');
+  assert.equal((panel.match(/<tr data-tprm-party-library-doc="\d+" data-tprm-party-library-shared="[01]">/g) || []).length, 3);
+  const iso = await docRow(A.id, 'ISO certificate 2026');
+  assert.match(panel, new RegExp(`<a href="${firmBase(A)}/documents/${iso.id}/download">ISO certificate 2026</a><span class="fh-s">cert\\.pdf, filed by pd-consultant@test\\.local</span>`));
+  assert.match(panel, /<td data-label="Expires" class="fh-nowrap fh-late" data-tprm-party-library-expiry="expired">/);
+  assert.match(panel, new RegExp(`<form method="POST" action="${firmBase(A)}/documents/${iso.id}/share" class="fh-inline" data-tprm-party-library-share="${iso.id}">`));
+  assert.match(panel, new RegExp(`<form method="POST" action="${firmBase(A)}/documents/${iso.id}/delete" class="fh-inline" data-tprm-party-library-delete="${iso.id}">[\\s\\S]*?name="_tp_confirm_title"[\\s\\S]*?<button class="sp-linkbtn" type="submit">Delete</button>`));
+  assert.match(panel, /<form method="POST" action="[^"]+\/documents" enctype="multipart\/form-data" class="sp-docform tprm-ev-upload" data-tprm-party-library-upload>/);
+  assert.match(panel, /<div data-tp-file><label class="label" for="pd-file">/);
+
+  const empty = (await s.get(`${firmBase(B)}?tab=documents`)).text;
+  const bStart = empty.indexOf('data-tprm-documents-on-file');
+  const bPanel = empty.slice(bStart, empty.indexOf('data-tprm-party-library-upload', bStart));
+  assert.match(bPanel, /<p class="fh-empty" data-tprm-party-library-empty>No documents filed on this supplier yet\.<\/p>/);
+  assert.doesNotMatch(bPanel, /<table|fx-/);
 });
 
 test('a document needs a kind, a title, sensible dates and a file that passes the upload checks', async () => {
@@ -197,7 +224,7 @@ test('the client sees and downloads only shared documents, never unshared or del
   assert.doesNotMatch((await c.get(`${portalBase(A)}?tab=documents`)).text, /SOC 2 shared/);
   const firmPage = await s.get(`${firmBase(A)}?tab=documents`);
   assert.doesNotMatch(firmPage.text, new RegExp(`data-tprm-party-library-doc="${shared.id}"`));
-  assert.match((await s.get(`${firmBase(A)}?tab=history`)).text, /Document deleted/);
+  assert.match((await s.get(`${firmBase(A)}?tab=history`)).text, /deleted the document &#34;SOC 2 shared&#34;|deleted the document "SOC 2 shared"/);
   assert.equal((await s.get(`${firmBase(A)}/documents/${shared.id}/download`)).status, 404);
   const stale = await s.post(`${firmBase(A)}/documents/${internal.id}/share`, { shared: '1', row_version: '99' });
   assert.match(said(stale), /reload the page/);
@@ -235,7 +262,7 @@ test('a renewed certificate counts as assurance over the older one it replaces',
   const C = await tprmClient('Docs Client C');
   await file(s, C, { kind: 'iso27001_certificate', title: 'ISO old', expires_on: ymd(-10) });
   await file(s, C, { kind: 'iso27001_certificate', title: 'ISO renewed', expires_on: ymd(700) });
-  const page = await s.get(firmBase(C));
+  const page = await s.get(`${firmBase(C)}?tab=documents`);
   const iso = page.text.match(/<div data-tprm-assurance-iso>[\s\S]*?<\/div>/)[0];
   const day = require('../lib/tprm/format').forZone('UTC', { ymdInZone: require('../lib/dates').ymdInZone }).day;
   assert.match(iso, new RegExp(`Valid to ${day(ymd(700))}`));
@@ -247,7 +274,7 @@ test('the certificate that runs longest counts as assurance, whichever was filed
   const E = await tprmClient('Docs Client E');
   await file(s, E, { kind: 'iso27001_certificate', title: 'ISO current', expires_on: ymd(500) });
   await file(s, E, { kind: 'iso27001_certificate', title: 'ISO lapsed, filed late', expires_on: ymd(-40) });
-  const page = await s.get(firmBase(E));
+  const page = await s.get(`${firmBase(E)}?tab=documents`);
   const iso = page.text.match(/<div data-tprm-assurance-iso>[\s\S]*?<\/div>/)[0];
   const day = require('../lib/tprm/format').forZone('UTC', { ymdInZone: require('../lib/dates').ymdInZone }).day;
   assert.match(iso, new RegExp(`Valid to ${day(ymd(500))}`));

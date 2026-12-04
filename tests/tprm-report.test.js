@@ -42,6 +42,7 @@ test.before(async () => {
     },
   });
   firmId = (await db.prepare('SELECT id FROM firms ORDER BY id LIMIT 1').get()).id;
+  await db.prepare("UPDATE firms SET name = 'Report Advisory LLP' WHERE id = ?").run(firmId);
   consultant = await makeUser('rep-consultant@test.local', { role: 'consultant', name: 'Casey Consultant' });
   senior = await makeUser('rep-senior@test.local', { role: 'senior_consultant', name: 'Sam Senior' });
   for (const u of [consultant, senior]) u.session = await signIn(u.email, u.password);
@@ -171,10 +172,9 @@ async function confirmed(c, name, { status = 'in_use' } = {}) {
   assert.equal(started.status, 302);
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ws, tp, a)}/scope`, body)).status, 302);
-  assert.equal((await senior.session.post(`${aBase(ws, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   const ctx = { ws, tp, a, c };
   const res = await consultant.session.post(`${aBase(ws, tp, a)}/details`, {
     client_decision_owner_id: String(c.owner.id), due_date: '', row_version: String((await assessmentRow(a)).row_version),
@@ -198,13 +198,13 @@ async function draft(ctx) {
 }
 
 async function submit(ctx, id, outcome) {
-  const saved = await consultant.session.post(`${rBase(ctx)}/${id}`, { ...draftBody(outcome), intent: 'submit', row_version: String((await recRow(id)).row_version) });
+  const saved = await consultant.session.post(`${rBase(ctx)}/${id}`, { ...draftBody(outcome), row_version: String((await recRow(id)).row_version) });
   assert.equal(saved.status, 302);
-  assert.equal((await recRow(id)).status, 'in_review', toast(saved));
+  assert.equal((await recRow(id)).status, 'draft', toast(saved));
 }
 
 async function issue(ctx, id) {
-  const res = await senior.session.post(`${rBase(ctx)}/${id}/issue`, { row_version: String((await recRow(id)).row_version) });
+  const res = await consultant.session.post(`${rBase(ctx)}/${id}/issue`, { row_version: String((await recRow(id)).row_version) });
   assert.equal(res.status, 302);
   assert.equal((await recRow(id)).status, 'issued', toast(res));
 }
@@ -216,7 +216,7 @@ async function decide(session, ws, rid, body) {
 
 let full;
 
-test('a report only for the issued version: drafts and in-review versions are not found', async () => {
+test('a report only for the issued version: drafts are not found', async () => {
   const ctx = await confirmed(main, 'Acme Hosting <Ltd> & "Co"');
   full = ctx;
   const released = await upload(ctx, 'soc2-summary.txt', 'RELEASED-FILE-CONTENT', 'SECRET-EVIDENCE-DESCRIPTION internal');
@@ -230,11 +230,7 @@ test('a report only for the issued version: drafts and in-review versions are no
   const rid = await draft(ctx);
   assert.equal((await consultant.session.get(firmReport(ctx, rid))).status, 404, 'a draft has no report');
   await submit(ctx, rid, 'approve_with_conditions');
-  const changes = await senior.session.post(`${rBase(ctx)}/${rid}/request-changes`, {
-    comment: 'SECRET-REVIEW-COMMENT tighten the rationale', row_version: String((await recRow(rid)).row_version) });
-  assert.equal(changes.status, 302);
-  await submit(ctx, rid, 'approve_with_conditions');
-  assert.equal((await consultant.session.get(firmReport(ctx, rid))).status, 404, 'in review has no report');
+  assert.equal((await consultant.session.get(firmReport(ctx, rid))).status, 404, 'a saved draft has no report');
   const ownerSession = await sessionFor(main.owner);
   assert.equal((await ownerSession.get(portalReport(ctx.ws, rid))).status, 404, 'nor in the portal');
   assert.equal((await reportEvents(ctx)).length, 0, 'a refused download writes nothing');
@@ -293,7 +289,7 @@ test('report contents: the sections a client reads, and nothing internal', async
   assert.match(html, /data-report-finding-description><p>SECRET-FINDING-DESCRIPTION internal analysis<\/p>/);
   assert.match(html, /data-report-document="unreleased-secret\.txt" data-report-released=""/);
   assert.match(html, /data-report-signoff="prepared"><dt>Prepared by<\/dt><dd><div [^>]*data-report-signoff-name>Casey Consultant<\/div><div [^>]*data-report-signoff-role>Consultant<\/div><div [^>]*data-report-signoff-date>\d{1,2} [A-Z][a-z]{2} \d{4}</);
-  assert.match(html, /data-report-signoff="issued"><dt>Reviewed and issued by<\/dt><dd><div [^>]*data-report-signoff-name>Sam Senior<\/div><div [^>]*data-report-signoff-role>Senior consultant</);
+  assert.match(html, /data-report-signoff="issued"><dt>Issued by<\/dt><dd><div [^>]*data-report-signoff-name>Casey Consultant<\/div><div [^>]*data-report-signoff-role>Consultant</);
   const stored = await db.prepare('SELECT stored_path FROM tp_evidence WHERE assessment_id=?').all(ctx.a);
   for (const needle of ['SECRET-REVIEW-COMMENT', 'SECRET-EVIDENCE-DESCRIPTION',
     'RELEASED-FILE-CONTENT', 'UNRELEASED-CONTENT', ...stored.map(s => s.stored_path)]) {
@@ -343,6 +339,52 @@ test('client access: the client downloads its own report; the decision appears o
   ev = (await reportEvents(ctx)).at(-1);
   assert.equal(ev.actor_user_id, main.owner.id);
   assert.deepEqual(await events.verifyChains(db, ctx.ws), []);
+});
+
+test('the recommendation report link in a client email points at the portal report, which asks the client to sign in; copies show it as plain words', async () => {
+  const ctx = full;
+  const messages = require('../lib/tprm/messages');
+  const rules = require('../lib/tprm/email-rules');
+  const send = require('../lib/tprm/own-email-send');
+  const own = require('../lib/tprm/own-emails');
+  const base = require('../lib/email').appBaseUrl();
+  const path = portalReport(ctx.ws, ctx.rid);
+  const b = await messages.base(db, ctx.ws, ctx.a);
+  assert.equal((await send.clientLinks(db, b)).report, `${base}${path}`, 'own emails get the issued report for client recipients');
+  assert.equal(own.LINKS.report.group, 'client');
+  const errors = [];
+  const text = 'The report: [open the PDF]({link:report}).';
+  const w = rules.cleanWording('client_decision_needed', { new_block: { text } }, rules.wordingIn('client_decision_needed', null, null), errors);
+  assert.deepEqual(errors, [], 'a client email may carry the report link');
+  const bad = [];
+  rules.cleanWording('vendor_reminder_7', { new_block: { text } }, rules.wordingIn('vendor_reminder_7', null, null), bad);
+  assert.match(bad.join(' '), /must start with https:\/\/ or http:\/\//, 'an email to the supplier may not');
+  const item = await rules.load(db, firmId, 'client_decision_needed');
+  const owner = await db.prepare('SELECT id, name, email, email_notify, tprm_email_notify FROM users WHERE id = ?').get(main.owner.id);
+  const r = await messages.deliver(db, b, { kind: 'client_decision_needed', key: `report-link-test:${Date.now()}`, role: 'client', to: owner, manual: true,
+    data: { url: `${base}${portal(ctx.ws)}/recommendations/${ctx.rid}` }, item: { ...item, cfg: { ...item.cfg, wording: w, copies: { ...item.cfg.copies, addresses: ['report-copy@client.example'] } } } });
+  assert.ok(r && r.ok, JSON.stringify(r));
+  const sent = await db.prepare(`SELECT body_html, body_text FROM email_outbox WHERE workspace_id = ? AND related_type = 'tprm:client_decision_needed' AND to_email = ? ORDER BY id DESC LIMIT 1`).get(ctx.ws, owner.email);
+  assert.ok(sent.body_html.includes(`href="${base}${path}"`), 'the email links to the portal report');
+  const copy = await db.prepare(`SELECT body_html FROM email_outbox WHERE workspace_id = ? AND related_type = 'tprm:client_decision_needed:copy' ORDER BY id DESC LIMIT 1`).get(ctx.ws);
+  assert.ok(copy && !copy.body_html.includes('report.pdf') && /open the PDF/.test(copy.body_html), 'a copy keeps the words without the link');
+  const anon = makeClient(env.app);
+  const res = await anon.get(path, { headers: { accept: 'text/html' } });
+  assert.equal(res.status, 302);
+  assert.equal(res.location, `/login?next=${encodeURIComponent(path)}`, 'signing in brings them back to the report');
+  await anon.close();
+  const ownerSession = await sessionFor(main.owner);
+  const pdf = await ownerSession.get(path);
+  assert.equal(pdf.status, 200);
+  assert.equal(pdf.headers['content-type'], 'application/pdf');
+  const visitor = makeClient(env.app);
+  const form = await visitor.get(`/login?next=${encodeURIComponent(path)}`);
+  assert.match(form.text, new RegExp(`name="next" value="${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`));
+  const csrf = (form.text.match(/name="_csrf"\s+value="([a-f0-9]+)"/) || [])[1];
+  const signed = await visitor.post('/login', { email: main.owner.email, password: main.owner.password, _csrf: csrf, next: path }, { csrf: false });
+  const login = signed.location;
+  await visitor.close();
+  assert.equal(login, path, 'after signing in the client lands on the report');
 });
 
 test('isolation: another client, another firm, wrong ids, a client user on the firm route and a firm user on the portal route all get nothing', async () => {
@@ -561,7 +603,8 @@ test('layout 2: findings in detail with why they matter, the condition that addr
   assert.deepEqual(content.findingDetails.map(f => [f.n, f.title, f.conditions]), [[1, 'Backups never restored', [1]], [2, 'Old TLS on the status page', []]]);
   assert.deepEqual(content.documents.map(d => [d.name, d.from, d.released, d.findings]), [['restore-log.txt', 'firm', false, [1]]]);
   assert.equal(content.signoff.preparedBy, 'Casey Consultant');
-  assert.equal(content.signoff.issuedBy, 'Sam Senior');
+  assert.equal(content.signoff.issuedBy, 'Casey Consultant');
+  assert.equal(content.signoff.samePerson, true);
   assert.equal(content.questionnaireFacts, null);
 
   assert.equal((await consultant.session.get(firmReport(ctx, rid))).status, 200);
@@ -654,9 +697,9 @@ test('layout 1: a report issued with the first layout keeps its old layout and r
   await db.prepare("UPDATE tp_services SET description='Hosting, described after issue' WHERE third_party_id=?").run(ctx.tp);
   assert.equal((await consultant.session.get(firmReport(ctx, rid))).status, 200);
   const html = lastHtml();
-  assert.match(html, /data-report-fact="version">Version 1, issued \d{1,2} [A-Z][a-z]{2} \d{4} by Sam Senior</);
+  assert.match(html, /data-report-fact="version">Version 1, issued \d{1,2} [A-Z][a-z]{2} \d{4} by Casey Consultant</);
   assert.match(html, /<h2>Key findings<\/h2>/);
-  assert.match(html, /<h2>Evidence shared with the client<\/h2>/);
+  assert.match(html, /<h2>Documents shared with the client<\/h2>/);
   assert.match(html, /Status as of /);
   assert.match(html, /Hosting, described after issue/);
   assert.doesNotMatch(html, /data-report-signoffs|data-report-what-we-did/);
@@ -702,6 +745,7 @@ test('layout 2 rendering: what we did, results by area, contract, rulebooks, del
   assert.match(html, /data-report-limits>This assessment is based on Lumen Cloud&#39;s answers to the questionnaire and the documents listed above\./);
   assert.match(html, /data-report-signoff="prepared">(?:(?!<\/dd>)[^])*20 Nov 2026/);
   assert.match(html, /data-report-signoff="issued">(?:(?!<\/dd>)[^])*22 Nov 2026/);
+  assert.match(html, /data-report-signoff="issued"><dt>Reviewed and issued by<\/dt>/, 'a version issued by a second person keeps its label');
   const nr = report.renderHtml({ ...data, questionnaireFacts: { ...data.questionnaireFacts, notReturned: true, submittedAt: null, clarificationsAsked: 0 },
     results: [], contract: null, rulebooks: [] }, { displayName: 'Northwind', addressLines: [], contactLine: '' });
   assert.match(nr, /questionnaire of 76 questions on 2 Nov 2026\. Lumen Cloud did not return it\.<\/p>/);

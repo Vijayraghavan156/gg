@@ -61,7 +61,7 @@
             <input class="input" id="q<%= i %>-text" name="<%= field %>[text]" value="<%= q.text %>" maxlength="<%= limits.text %>" required>
             <label class="label tpu-mt-8" for="q<%= i %>-kind">Kind</label>
             <select class="input" id="q<%= i %>-kind" name="<%= field %>[kind]">
-              <option value="criticality" <%= q.kind === 'criticality' ? 'selected' : '' %>>Criticality: its answers set the tier</option>
+              <option value="criticality" <%= q.kind === 'criticality' ? 'selected' : '' %>>Criticality: its answers set the criticality</option>
               <option value="service_description" <%= q.kind === 'service_description' ? 'selected' : '' %>>Service description: answers are always Low</option>
             </select>
             <div class="label tpu-mt-8">Answers</div>
@@ -71,7 +71,7 @@
                   <input type="hidden" name="<%= af %>[id]" value="<%= a.id %>">
                   <input class="input" name="<%= af %>[label]" value="<%= a.label %>" maxlength="<%= limits.label %>" aria-label="Question <%= i + 1 %> answer <%= j + 1 %>" required>
                   <% if (q.kind === 'criticality') { %>
-                    <select class="input" name="<%= af %>[tier]" aria-label="Tier for answer <%= j + 1 %> of question <%= i + 1 %>">
+                    <select class="input" name="<%= af %>[tier]" aria-label="Criticality for answer <%= j + 1 %> of question <%= i + 1 %>">
                       <% tiers.forEach(t => { %><option value="<%= t %>" <%= a.tier === t ? 'selected' : '' %>><%= t %></option><% }) %>
                     </select>
                   <% } else { %>

@@ -173,10 +173,9 @@ async function confirmed(c, name, { status = 'in_use', owner = true } = {}) {
   assert.equal(started.status, 302);
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ws, tp, a)}/scope`, body)).status, 302);
-  assert.equal((await senior.session.post(`${aBase(ws, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   assert.equal((await assessmentRow(a)).status, 'tier_confirmed');
   const ctx = { ws, tp, a, c };
   if (owner) await nameOwner(ctx, c.owner.id);
@@ -200,10 +199,10 @@ async function issued(ctx, outcome, { rid = null, extra = {}, issueExtra = {} } 
     id = Number(rows[rows.length - 1].id);
   }
   const saved = await consultant.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${id}`, {
-    ...draftBody(outcome, extra), intent: 'submit', row_version: String((await recRow(id)).row_version) });
+    ...draftBody(outcome, extra), row_version: String((await recRow(id)).row_version) });
   assert.equal(saved.status, 302);
-  assert.equal((await recRow(id)).status, 'in_review', `submitted (${toast(saved)})`);
-  const res = await senior.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${id}/issue`, { row_version: String((await recRow(id)).row_version), ...issueExtra });
+  assert.equal((await recRow(id)).status, 'draft', `saved (${toast(saved)})`);
+  const res = await consultant.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${id}/issue`, { row_version: String((await recRow(id)).row_version), ...issueExtra });
   assert.equal(res.status, 302);
   assert.equal((await recRow(id)).status, 'issued', `issued (${toast(res)})`);
   return id;
@@ -465,7 +464,7 @@ test('a decision leaves comments open on open findings for both sides; a closed 
   await allSteps(consultant.session, aBase(ctx.ws, ctx.tp, ctx.a));
   assert.match(toast(await consultant.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/findings/${open}/client-reply`, { body: 'Yes, if documented.' })), /Reply sent to the client/);
   assert.match(toast(await consultant.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/findings/${closed}/client-reply`, { body: 'No' })), /This finding is closed/);
-  assert.match(toast(await consultant.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/issues/${iid}/reply`, { body: 'Chasing the supplier.' })), /Reply sent/);
+  assert.match(toast(await consultant.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/issues/${iid}/reply`, { body: 'Chasing the supplier.', audience: 'all' })), /Reply sent/);
   const firmPage = (await consultant.session.get(`${aBase(ctx.ws, ctx.tp, ctx.a)}?step=evidence`)).text;
   assert.match(firmPage, /data-tprm-finding-reply/);
   assert.match(firmPage, /data-tprm-issue-reply/);
@@ -564,7 +563,7 @@ test('a client account gets client error pages and client help; firm users keep 
   assert.doesNotMatch(js, /button\.href = '#'/, 'Contact team never points nowhere');
 });
 
-test('firm searches ignore accents too: the command search, the register and the pipeline', async () => {
+test('firm searches ignore accents too: the command search, the register and Needs you', async () => {
   const c = await tprmClient('Fix Firm Search Client');
   const ctx = await confirmed(c, 'Crédit Agricole Hébergement');
   const s = consultant.session;
@@ -572,9 +571,10 @@ test('firm searches ignore accents too: the command search, the register and the
     const found = JSON.parse((await s.get(`/api/search?${new URLSearchParams({ q })}`)).text).filter(r => r.type === 'Third party').map(r => r.href);
     assert.ok(found.includes(`/tprm/clients/${c.id}/third-parties/${ctx.tp}`), `command search: ${q}`);
     assert.match((await s.get(`/tprm/clients/${c.id}?q=${encodeURIComponent(q)}`)).text, new RegExp(`data-tprm-row="${ctx.tp}"`), `register: ${q}`);
-    assert.match((await s.get(`/tprm?q=${encodeURIComponent(q)}`)).text, new RegExp(`data-tprm-pipeline-row="${ctx.a}"`), `pipeline: ${q}`);
+    assert.match((await s.get(`/tprm?q=${encodeURIComponent(q)}`)).text, new RegExp(`data-tprm-work-party="${ctx.tp}"`), `needs you: ${q}`);
   }
   assert.doesNotMatch((await s.get(`/tprm/clients/${c.id}?q=${encodeURIComponent('zz-nothing')}`)).text, new RegExp(`data-tprm-row="${ctx.tp}"`));
+  assert.doesNotMatch((await s.get(`/tprm?q=${encodeURIComponent('zz-nothing')}`)).text, new RegExp(`data-tprm-work-party="${ctx.tp}"`), 'needs you: no match');
   assert.doesNotMatch((await s.get(`/tprm/clients/${c.id}?q=${encodeURIComponent('cr_dit')}`)).text, new RegExp(`data-tprm-row="${ctx.tp}"`), 'an underscore is not a wildcard');
   assert.doesNotMatch(fs.readFileSync(path.join(ROOT, 'lib', 'tprm', 'text-fold.js'), 'utf8'), /[^\x00-\x7f]/, 'the accent range is written with escapes, not raw combining characters');
 });
@@ -588,14 +588,14 @@ test('search ignores accents and case; the Added card does not stretch', async (
   }
 });
 
-test('the client activity credits the issued recommendation to the reviewer who issued it, not its author', async () => {
+test('the client activity credits the issued recommendation to the person who issued it', async () => {
   const c = await tprmClient('Fix Issuer Client');
   const ctx = await confirmed(c, 'Issuer Co');
   const rid = await issued(ctx, 'approve');
   const row = await db.prepare('SELECT author_id, reviewer_id FROM tp_recommendations WHERE id = ?').get(rid);
   assert.equal(Number(row.author_id), Number(consultant.id));
-  assert.equal(Number(row.reviewer_id), Number(senior.id));
+  assert.equal(Number(row.reviewer_id), Number(consultant.id), 'the lead issues it alone');
   const party = await require('../lib/tprm/client-view').thirdParty(db, await wsRow(ctx.ws), ctx.tp);
   const line = party.activity.find(a => /issued/.test(a.text));
-  assert.equal(line.who, senior.email);
+  assert.equal(line.who, consultant.email);
 });

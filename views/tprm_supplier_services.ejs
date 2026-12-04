@@ -1,0 +1,52 @@
+<%
+  const csrf = typeof csrfToken !== 'undefined' ? csrfToken : '';
+  const tpHref = '/tprm/clients/' + tpClient.id + '/third-parties/' + thirdParty.id;
+  const t = thirdParty;
+  const dash = x => (x == null || x === '') ? '-' : x;
+  const initials = v => String(v || '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
+%>
+<div class="panel" data-tprm-services>
+  <div class="panel-head"><h2>Services</h2><span class="meta"><%= services.length %></span></div>
+  <% if (!services.length) { %>
+    <div class="panel-pad meta" data-tprm-services-empty>No services recorded yet. An assessment scopes the third party's services, so add what it provides to this client below.</div>
+  <% } else { %>
+    <div class="table-scroll"><table class="t">
+      <thead><tr><th>Service</th><th>Hosting</th><th>Contract</th><th>Notice</th><th>Sole source</th><% if (canManage) { %><th></th><% } %></tr></thead>
+      <tbody>
+      <% services.forEach(s => { %>
+        <tr data-tprm-service="<%= s.id %>">
+          <td><strong><%= s.description %></strong><% if (s.material) { %> <span class="meta text-xs">Material</span><% } %><% if (s.data_access) { %><div class="meta text-xs">Data: <%= s.data_access %></div><% } %></td>
+          <td><%= dash(s.hosting_countries) %></td>
+          <td><%= s.contract_start || s.contract_end ? dash(tpf.day(s.contract_start)) + ' to ' + dash(tpf.day(s.contract_end)) : '-' %></td>
+          <td class="tprm-nowrap"><%= s.notice_period_days == null ? '-' : s.notice_period_days + ' days' %></td>
+          <td><%= s.sole_source ? 'Yes' : 'No' %></td>
+          <% if (canManage) { %><td class="tprm-nowrap">
+            <a class="btn btn-ghost btn-xs" href="<%= tpHref %>/services/<%= s.id %>/edit">Edit</a>
+            <form method="POST" action="<%= tpHref %>/services/<%= s.id %>/remove" class="tpu-inline">
+              <input type="hidden" name="_csrf" value="<%= csrf %>"><%- include('partials/tprm_confirm_fields', { title: 'Remove this service?', body: 'The service is removed from this third party. The removal is recorded in the history.', action: 'Remove service' }) %>
+              <input type="hidden" name="row_version" value="<%= s.row_version %>">
+              <button class="btn btn-ghost btn-xs" type="submit">Remove</button>
+            </form></td><% } %>
+        </tr>
+      <% }) %>
+      </tbody>
+    </table></div>
+  <% } %>
+  <% if (canManage) { %>
+    <details class="panel-pad tprm-divide" <%= serviceErrors.length ? 'open' : '' %> data-tprm-add-service>
+      <summary class="tprm-summary"><%= services.length ? 'Add another service' : 'Add a service' %></summary>
+      <div class="meta text-xs tprm-mt" data-tprm-add-service-help><%= services.length ? 'Add each further service this third party provides to this client. Edit or remove a service in the list above.' : 'Record the service it provides to this client. Add each further service here too.' %></div>
+      <form method="POST" action="<%= tpHref %>/services" class="tprm-form-grid tprm-form-2">
+        <input type="hidden" name="_csrf" value="<%= csrf %>">
+        <% if (serviceErrors.length) { %>
+          <div class="callout tprm-callout-error tprm-full" role="alert" data-tprm-form-errors>
+            <div class="callout-title">The service was not added</div>
+            <ul class="tprm-list"><% serviceErrors.forEach(e => { %><li><%= e %></li><% }) %></ul>
+          </div>
+        <% } %>
+        <%- include('tprm_service_fields', { v: serviceValues }) %>
+        <div class="tprm-full tprm-actions"><button class="btn btn-secondary" type="submit">Add service</button></div>
+      </form>
+    </details>
+  <% } %>
+</div>

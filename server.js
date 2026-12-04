@@ -427,6 +427,9 @@ const logoUpload = {
 const xlsxUpload = {
   single: field => inspectedUpload(rawCsvUpload.single(field), new Set(['xlsx']))
 };
+const tabularUpload = {
+  single: field => inspectedUpload(rawCsvUpload.single(field), new Set(['csv', 'xlsx']))
+};
 
 async function resolveUploadPath(storedPath, firmId, workspaceId) {
   if (!storedPath) return null;
@@ -468,12 +471,27 @@ async function getActiveFirmId(req) {
   return fallback ? fallback.firm_id : null;
 }
 
+const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+function idleTimeoutMs() {
+  const raw = Number(process.env.SESSION_IDLE_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_IDLE_TIMEOUT_MS;
+}
+
 async function currentUser(req) {
   if (req.session && req.session.userId) {
+    const now = Date.now();
+    if (!req.session.remember && req.session.lastActivityAt && (now - Number(req.session.lastActivityAt)) > idleTimeoutMs()) {
+      delete req.session.userId;
+      delete req.session.authEpoch;
+      delete req.session.lastActivityAt;
+      req.sessionTimedOut = true;
+      return null;
+    }
     const u = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.session.userId);
     if (!u || !u.active) {
       delete req.session.userId;
       delete req.session.authEpoch;
+      delete req.session.lastActivityAt;
       return null;
     }
     const epoch = Number(u.auth_epoch || 0);
@@ -481,8 +499,10 @@ async function currentUser(req) {
     if (claimed !== epoch) {
       delete req.session.userId;
       delete req.session.authEpoch;
+      delete req.session.lastActivityAt;
       return null;
     }
+    req.session.lastActivityAt = now;
     return u;
   }
   return null;
@@ -530,7 +550,7 @@ async function requireAuth(req, res, next) {
     const wantsHtml = (req.accepts(['html', 'json']) === 'html');
     if (wantsHtml && req.method === 'GET') {
       const nxt = encodeURIComponent(req.originalUrl || '/dashboard');
-      return res.redirect(`/login?next=${nxt}`);
+      return res.redirect(`/login?next=${nxt}${req.sessionTimedOut ? '&timed_out=1' : ''}`);
     }
     return res.status(401).json({ error: 'auth_required' });
   }
@@ -762,10 +782,20 @@ app.use(async (req, res, next) => {
   res.locals.firmZone = null;
   try {
     const firmId = await getActiveFirmId(req);
-    res.locals.activeFirm = firmId ? await db.prepare('SELECT id, name, timezone FROM firms WHERE id=?').get(firmId) : null;
+    const rawFirm = firmId ? await db.prepare('SELECT id, name, timezone FROM firms WHERE id=?').get(firmId) : null;
+    if (rawFirm) {
+      const displayName = await tprmShell.firmDisplayName(rawFirm.id).catch(() => '');
+      res.locals.activeFirm = { ...rawFirm, displayName };
+    } else {
+      res.locals.activeFirm = null;
+    }
     const u = req.user || (await currentUser(req));
     if (u && res.locals.activeFirm) res.locals.firmZone = workspaceTimeZone(null, res.locals.activeFirm);
-    res.locals.allFirms = await listUserFirms(u);
+    const rawFirms = await listUserFirms(u);
+    res.locals.allFirms = await Promise.all(rawFirms.map(async f => ({
+      ...f,
+      displayName: await tprmShell.firmDisplayName(f.id).catch(() => ''),
+    })));
   } catch (_) {
     res.locals.activeFirm = null;
     res.locals.allFirms = [];
@@ -806,8 +836,9 @@ app.use((req, res, next) => {
   next();
 });
 
+const tprmShell = require('./lib/tprm/shell').bind({ db, getWorkspace, listWorkspaces, permissionsFor });
 const authRoutes = require('./routes/auth');
-authRoutes.register(app, { db, requireAuth, logAction, revokeUserSessions });
+authRoutes.register(app, { db, requireAuth, logAction, revokeUserSessions, tprmShell });
 
 require('./routes/tenants').register(app, {
   db, bcrypt,
@@ -834,7 +865,6 @@ require('./routes/auditor').register(app, {
 async function tprmEnabledIds(workspaces) {
   return require('./lib/tprm/settings').enabledAmong(db, workspaces.map(w => w.id));
 }
-const tprmShell = require('./lib/tprm/shell').bind({ db, getWorkspace, listWorkspaces, permissionsFor });
 require('./routes/dashboard').register(app, { db, requireAuth, logAction, isFirmUser, isFirmOwner,
   getActiveFirmId, listWorkspaces, workspaceProgress, computeClientStage, tprmEnabledIds, tprmShell });
 
@@ -844,7 +874,7 @@ require('./routes/glossary').register(app, { db, requireAuth, isFirmUser, listWo
 
 require('./routes/workspaces').register(app, { db, requireAuth, requireWorkspace, requirePermission,
   logAction, isFirmUser, computeReadiness, workspaceProgress, computeNextStep,
-  computeRoadmap, computeClientStage, computeNeedsAttention, resolveUploadPath });
+  computeRoadmap, computeClientStage, computeNeedsAttention, resolveUploadPath, tprmShell });
 
 require('./routes/form-drafts').register(app, { db, requireAuth, requireWorkspace });
 const controlsRoutes = require('./routes/controls');
@@ -897,8 +927,8 @@ require('./routes/third-party-risk').register(app, { db, requireAuth, requireWor
 require('./routes/tprm-vendor').registerFirm(app, { db, requireAuth, getWorkspace, permissionsFor, listWorkspaces });
 require('./routes/tprm-rulebooks').register(app, { db, requireAuth, getWorkspace, permissionsFor, listWorkspaces, logAction });
 require('./routes/tprm-relationships').register(app, { db, requireAuth, getWorkspace, permissionsFor, listWorkspaces });
-require('./routes/tprm-register').register(app, { db, requireAuth, getWorkspace, permissionsFor, listWorkspaces, logAction, csvUpload, logoUpload });
-require('./routes/tprm-settings').register(app, { db, requireAuth, logAction, xlsxUpload });
+require('./routes/tprm-register').register(app, { db, requireAuth, getWorkspace, permissionsFor, listWorkspaces, logAction, csvUpload, tabularUpload, logoUpload });
+require('./routes/tprm-settings').register(app, { db, requireAuth, logAction, xlsxUpload, upload, resolveUploadPath });
 require('./routes/tprm-q-templates').register(app, { db, requireAuth, logAction, xlsxUpload });
 require('./routes/tprm-conditions').register(app, { db, requireAuth, requireWorkspace, getWorkspace, permissionsFor, listWorkspaces, upload, resolveUploadPath, logAction });
 for (const r of ['tprm-reassessment', 'tprm-contract-review']) require(`./routes/${r}`).register(app, { db, requireAuth, getWorkspace, permissionsFor, listWorkspaces, logAction });
@@ -911,6 +941,7 @@ require('./lib/tprm/ai-review').configure({ resolveUploadPath });
 jobs.registerJob('tprmAiReviews', async () => `${await require('./lib/tprm/ai-review').processQueue(db)} AI review(s) run`);
 jobs.registerJob('tprmReminders', async () => `${await require('./lib/tprm/messages').reminders(db)} TPRM reminder(s) sent`);
 jobs.registerJob('tprmAutoReassess', async () => `${await require('./lib/tprm/auto-reassess').run(db, { permissionsFor })} reassessment(s) started automatically`);
+jobs.registerJob('tprmDueExits', async () => `${await require('./lib/tprm/register').completeDueExits(db)} planned exit(s) completed`);
 
 require('./routes/performance').register(app, { db, requireAuth, requireWorkspace, requirePermission, logAction, upload });
 

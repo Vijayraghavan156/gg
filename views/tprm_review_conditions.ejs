@@ -2,11 +2,11 @@
    const L = locals.lq || { rows: l => l || [], th: (k, t) => '<th>' + t + '</th>', row: () => '' };
    const txt = r => [r.third_party_name, r.client_name, r.description, r.pending_by_name].filter(Boolean).join(' '); %>
 <div class="panel tpu-mt-14" data-tprm-review-proofs>
-  <div class="panel-head"><h2>Proof to verify</h2><span class="meta"><%= pq.length %></span></div>
+  <div class="panel-head"><h2>Evidence to verify</h2><span class="meta"><%= pq.length %></span></div>
   <% if (!pq.length) { %>
     <div class="empty-state" data-tprm-review-proofs-empty>
-      <div class="text-lg tpu-label-strong">No proof is waiting for you</div>
-      <div class="meta">Proof submitted for a condition appears here until someone verifies it or asks for changes. Proof you uploaded yourself is not listed: someone else verifies it.</div>
+      <div class="text-lg tpu-label-strong">No evidence is waiting for you</div>
+      <div class="meta">Evidence submitted for a condition appears here until someone verifies it or asks for changes. Evidence you uploaded yourself is not listed: someone else verifies it.</div>
     </div>
   <% } else { %>
     <div class="table-scroll"><table class="t" data-tp-list>

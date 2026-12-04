@@ -66,58 +66,50 @@ const teamOf = async (ws, tp) => require('../lib/tprm/team').forThirdParty(db, w
 const openOf = async (ws, tp) => db.prepare(`SELECT id, lead_consultant_id, reviewer_id FROM tp_assessments
   WHERE workspace_id = ? AND third_party_id = ? AND status NOT IN ('completed', 'cancelled')`).get(ws, tp);
 
-test('a manager names the owner and reviewer; the page shows them and history records the change', async () => {
+test('a manager names the owner; the page shows them and history records the change; there is no reviewer to name', async () => {
   const c = await clientWithThirdParty('Harbour Couriers');
   const m = await sessionFor(manager);
   const before = await m.get(c.base);
   assert.equal(before.status, 200);
-  assert.match(before.text, /data-tprm-team-owner[\s\S]*?No owner named/);
+  assert.match(before.text, /data-tprm-team-owner><dt>Default review lead<\/dt><dd>None set<span class="fh-s">New reviews are led by whoever starts them</);
+  assert.doesNotMatch(before.text, /No review lead named|Current review lead/);
+  assert.doesNotMatch(before.text, /data-tprm-team-reviewer|team_reviewer_id|confirms the (tier|criticality) and checks the recommendation/);
+  assert.match(before.text, /The review lead sets the criticality and issues the recommendation\./);
   const res = await m.post(`${c.base}/team`, { team_owner_id: String(owner.id), team_reviewer_id: String(reviewer.id) });
   assert.equal(res.status, 302);
   const team = await teamOf(c.ws, c.tp);
-  assert.deepEqual([team.owner.id, team.reviewer.id], [owner.id, reviewer.id]);
+  assert.deepEqual(team, { owner: { id: owner.id, name: 'Omar Owner', active: true } });
+  const stored = await db.prepare('SELECT team_owner_id, team_reviewer_id FROM tp_third_parties WHERE id = ?').get(c.tp);
+  assert.deepEqual([Number(stored.team_owner_id), stored.team_reviewer_id], [owner.id, null], 'a posted reviewer is ignored');
   const page = await m.get(c.base);
-  assert.match(page.text, /data-tprm-team-owner[\s\S]*?Omar Owner/);
-  assert.match(page.text, /data-tprm-team-reviewer[\s\S]*?Rhea Reviewer/);
+  assert.match(page.text, /data-tprm-team-owner><dt>Default review lead<\/dt><dd>Omar Owner<span class="fh-s">New reviews of this third party start with this review lead</);
   const ev = await db.prepare(`SELECT after_state FROM tp_events WHERE workspace_id = ? AND third_party_id = ? AND action = 'third_party.team_changed'`).get(c.ws, c.tp);
-  assert.deepEqual(ev.after_state, { team_owner_id: owner.id, team_reviewer_id: reviewer.id });
+  assert.deepEqual(ev.after_state, { team_owner_id: owner.id });
+  const history = require('../lib/tprm/history');
+  const line = e => history.sentenceOf({ action: 'third_party.team_changed', actor_name: 'Mona Manager', after_state: e }, { tier: t => t }).text;
+  assert.equal(line({ team_owner_id: owner.id }), 'Mona Manager changed the owner at the firm');
+  assert.equal(line({ team_owner_id: owner.id, team_reviewer_id: reviewer.id }), 'Mona Manager changed the owner or reviewer at the firm', 'an earlier change still reads');
 });
 
-test('the owner and reviewer must be two people who work on the client', async () => {
+test('the owner must be someone who works on the client', async () => {
   const c = await clientWithThirdParty('Pinecrest Analytics');
   const m = await sessionFor(manager);
-  const same = await m.post(`${c.base}/team`, { team_owner_id: String(owner.id), team_reviewer_id: String(owner.id) });
-  assert.equal(same.status, 400);
-  assert.match(same.text, /two different people/);
   const stranger = await m.post(`${c.base}/team`, { team_owner_id: String(outsider.id) });
   assert.equal(stranger.status, 400);
   assert.match(stranger.text, /people at your firm who work on this client/);
-  const cannotReview = await m.post(`${c.base}/team`, { team_owner_id: String(reviewer.id), team_reviewer_id: String(owner.id) });
-  assert.equal(cannotReview.status, 400);
-  assert.match(cannotReview.text, /may confirm tiers and issue recommendations/);
-  const page = await m.get(c.base);
-  const reviewerSelect = (page.text.match(/<select class="select" id="team_reviewer_id"[\s\S]*?<\/select>/) || [''])[0];
-  assert.match(reviewerSelect, /Rhea Reviewer/);
-  assert.doesNotMatch(reviewerSelect, /Omar Owner/, 'a consultant who cannot review is not offered as reviewer');
   const team = await teamOf(c.ws, c.tp);
   assert.equal(team.owner, null);
 });
 
-test('a new review starts with the owner as lead and the reviewer named; changes follow the open review', async () => {
+test('a new review starts with the owner as lead and names no reviewer', async () => {
   const c = await clientWithThirdParty('Lattice Payroll');
   const m = await sessionFor(manager);
-  assert.equal((await m.post(`${c.base}/team`, { team_owner_id: String(owner.id), team_reviewer_id: String(reviewer.id) })).status, 302);
+  await db.prepare('UPDATE tp_third_parties SET team_reviewer_id = ? WHERE id = ?').run(reviewer.id, c.tp);
+  assert.equal((await m.post(`${c.base}/team`, { team_owner_id: String(owner.id) })).status, 302);
   const started = await m.post(`${c.base}/assessments`, {});
   assert.equal(started.status, 302);
   let open = await openOf(c.ws, c.tp);
-  assert.deepEqual([Number(open.lead_consultant_id), Number(open.reviewer_id)], [owner.id, reviewer.id]);
-
-  assert.equal((await m.post(`${c.base}/team`, { team_owner_id: String(owner.id), team_reviewer_id: '' })).status, 302);
-  open = await openOf(c.ws, c.tp);
-  assert.equal(open.reviewer_id, null);
-  assert.equal((await m.post(`${c.base}/team`, { team_owner_id: String(owner.id), team_reviewer_id: String(reviewer.id) })).status, 302);
-  open = await openOf(c.ws, c.tp);
-  assert.equal(Number(open.reviewer_id), reviewer.id);
+  assert.deepEqual([Number(open.lead_consultant_id), open.reviewer_id], [owner.id, null], 'an old reviewer on the third party is not used');
 
   assert.equal((await m.post(`/tprm/clients/${c.ws}/third-parties/bulk-lead`, { ids: String(c.tp), lead: String(reviewer.id) })).status, 302);
   open = await openOf(c.ws, c.tp);
@@ -132,30 +124,29 @@ test('without a team, the person who starts the review leads it', async () => {
   assert.deepEqual([Number(open.lead_consultant_id), open.reviewer_id], [manager.id, null]);
 });
 
-test('"waiting for me": a tier waits for the named reviewer only while that person can act; otherwise for any reviewer', async () => {
+test('"waiting for me": a review waits for its lead, never for a second person', async () => {
   const other = await makeUser(`team-senior-${Date.now()}@test.local`, 'senior_consultant', 'Sita Senior');
   const c = await clientWithThirdParty('Orchard Couriers');
   await db.prepare('INSERT INTO workspace_members (workspace_id,user_id,role) VALUES (?,?,?)').run(c.ws, other.id, other.firm_role);
   const m = await sessionFor(manager);
   assert.equal((await m.post(`${c.base}/services`, { description: 'Parcel delivery' })).status, 302);
-  assert.equal((await m.post(`${c.base}/team`, { team_owner_id: String(owner.id), team_reviewer_id: String(reviewer.id) })).status, 302);
+  assert.equal((await m.post(`${c.base}/team`, { team_owner_id: String(owner.id) })).status, 302);
   const o = await sessionFor(owner);
   const started = await o.post(`${c.base}/assessments`, {});
   const a = Number((String(started.location).match(/assessments\/(\d+)/) || [])[1]);
+  const waitingFor = async user => new RegExp(`data-tprm-work-party="${c.tp}"`).test((await (await sessionFor(user)).get(`/tprm?client=${c.ws}`)).text);
+  assert.equal(await waitingFor(owner), true, 'the lead, while scoping');
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(c.ws, c.tp)).map(r => String(r.id));
   const LOW = { data_handled: 'none', service_stops: 'minor', system_access: 'none', regulated: 'no', replaceability: 'easily', delivery_model: 'vendor_hosted', payments_records: 'no', sites_data: 'no' };
-  const body = { services: svc, intent: 'propose', row_version: String((await db.prepare('SELECT row_version FROM tp_assessments WHERE id=?').get(a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await db.prepare('SELECT row_version FROM tp_assessments WHERE id=?').get(a)).row_version) };
   for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
   assert.equal((await o.post(`${c.base}/assessments/${a}/scope`, body)).status, 302);
-  const waitingFor = async user => new RegExp(`data-tprm-pipeline-row="${a}"`).test((await (await sessionFor(user)).get('/tprm?who=me')).text);
-  assert.equal(await waitingFor(reviewer), true, 'the named reviewer');
-  assert.equal(await waitingFor(other), false, 'not another reviewer while the named one can act');
-  await db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(reviewer.id);
-  try {
-    assert.equal(await waitingFor(other), true, 'any reviewer once the named one cannot act');
-  } finally {
-    await db.prepare('UPDATE users SET active = 1 WHERE id = ?').run(reviewer.id);
-  }
+  assert.equal((await db.prepare('SELECT status FROM tp_assessments WHERE id=?').get(a)).status, 'tier_confirmed');
+  for (const user of [reviewer, other]) assert.equal(await waitingFor(user), false, `${user.name} is never a second person`);
+  assert.equal(await waitingFor(owner), true, 'the lead sends the questionnaire next');
+  const home = await (await sessionFor(manager)).get('/tprm');
+  assert.doesNotMatch(home.text, /Second person|second person|value="reviewer"/);
+  assert.match((await (await sessionFor(manager)).get(`/tprm?client=${c.ws}`)).text, new RegExp(`data-tprm-waiting-row="team" data-tprm-waiting-party="${c.tp}"[\\s\\S]*?Send the questionnaire`), 'the manager sees it waiting on the team');
 });
 
 const selectOf = (html, id) => (html.match(new RegExp(`<select[^>]*id="${id}"[\\s\\S]*?</select>`)) || [''])[0];
@@ -180,7 +171,6 @@ test('lead pickers offer everyone who can open the client, keep the current lead
   assert.doesNotMatch(bulk, /Oscar Outsider/, 'a consultant who cannot open the client is not offered');
   const party = await m.get(c.base);
   assert.match(selectOf(party.text, 'team_owner_id'), /Vera Crossview/);
-  assert.match(selectOf(party.text, 'team_reviewer_id'), /Vera Crossview/);
 
   assert.equal((await m.post(`${c.base}/assessments`, {})).status, 302);
   const open = await openOf(c.ws, c.tp);
@@ -209,42 +199,6 @@ test('lead pickers offer everyone who can open the client, keep the current lead
   assert.match(history.text, /set the due date to 15 Jan 2027/);
   assert.match(history.text, /changed the lead from Omar Owner to Vera Crossview/);
   assert.doesNotMatch(history.text, /updated the assessment details/);
-});
-
-test('a proposed tier says who can confirm it, and a solo senior is told plainly that a manager or another senior must', async () => {
-  const c = await clientWithThirdParty('Solo Check Couriers');
-  const m = await sessionFor(manager);
-  assert.equal((await m.post(`${c.base}/services`, { description: 'Courier runs' })).status, 302);
-  const LOW = { data_handled: 'none', service_stops: 'minor', system_access: 'none', regulated: 'no', replaceability: 'easily', delivery_model: 'vendor_hosted', payments_records: 'no', sites_data: 'no' };
-  const proposeAs = async (session, ctx) => {
-    const started = await session.post(`${ctx.base}/assessments`, {});
-    const a = Number((String(started.location).match(/assessments\/(\d+)/) || [])[1]);
-    const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ctx.ws, ctx.tp)).map(r => String(r.id));
-    const body = { services: svc, intent: 'propose', row_version: String((await db.prepare('SELECT row_version FROM tp_assessments WHERE id=?').get(a)).row_version) };
-    for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
-    assert.equal((await session.post(`${ctx.base}/assessments/${a}/scope`, body)).status, 302);
-    return a;
-  };
-  const a = await proposeAs(await sessionFor(owner), c);
-  const page = await (await sessionFor(owner)).get(`${c.base}/assessments/${a}?step=scope`);
-  assert.match(page.text, /data-tprm-waiting>You proposed this tier\. [^<]*Rhea Reviewer[^<]* can confirm it from the review queue\./);
-  assert.match(page.text, /waiting for [^<]*Rhea Reviewer[^<]* to confirm it from the review queue\./);
-
-  const soloFirm = Number((await db.prepare("INSERT INTO firms(name) VALUES ('Solo Senior Firm')").run()).lastInsertRowid);
-  const solo = Number((await db.prepare(`INSERT INTO users (email,password_hash,name,user_type,firm_id,firm_role,active)
-    VALUES (?,?,?,'firm',?,'senior_consultant',1)`).run(`solo-${Date.now()}@test.local`, bcrypt.hashSync(PASSWORD, 4), 'Sole Senior', soloFirm)).lastInsertRowid);
-  const soloUser = { id: solo, email: (await db.prepare('SELECT email FROM users WHERE id=?').get(solo)).email };
-  const ws = Number((await db.prepare(`INSERT INTO workspaces (firm_id,client_name,frameworks,engagement_outcome)
-    VALUES (?,?,'[]','certification_support')`).run(soloFirm, 'Solo Client')).lastInsertRowid);
-  await db.prepare('INSERT INTO tp_client_settings (workspace_id, enabled) VALUES (?, true)').run(ws);
-  const s = await sessionFor(soloUser);
-  const made = await s.post(`/tprm/clients/${ws}/third-parties`, { name: 'Harbour Line', status: 'in_use' });
-  const tp = Number((String(made.location).match(/third-parties\/(\d+)/) || [])[1]);
-  const ctx = { ws, tp, base: `/tprm/clients/${ws}/third-parties/${tp}` };
-  assert.equal((await s.post(`${ctx.base}/services`, { description: 'Freight' })).status, 302);
-  const b = await proposeAs(s, ctx);
-  const soloPage = await s.get(`${ctx.base}/assessments/${b}?step=scope`);
-  assert.match(soloPage.text, /data-tprm-no-confirmer>You proposed this tier, and no one else on this client can confirm it yet\. A manager, or another senior consultant added to this client, must confirm it/);
 });
 
 test('team setup and the activity log show times in the client\'s zone, named, in the same format as third-party risk pages', async () => {

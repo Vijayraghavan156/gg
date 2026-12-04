@@ -88,7 +88,7 @@ async function addThirdParty(ws, name, status = 'in_use') {
 }
 
 async function addSp(ws, tp, body, session = consultant.session) {
-  await session.get(tpBase(ws, tp));
+  await session.get(`${tpBase(ws, tp)}?tab=subprocessors`);
   return await session.post(`${tpBase(ws, tp)}/subprocessors`, body);
 }
 
@@ -96,10 +96,9 @@ async function submittedAnswers(ws, tp) {
   const started = await consultant.session.post(`${tpBase(ws, tp)}/assessments`, {});
   const a = idIn(started.location, /assessments\/(\d+)/);
   const sid = (await db.prepare('SELECT id FROM tp_services WHERE third_party_id=?').get(tp)).id;
-  const body = { services: [String(sid)], intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const body = { services: [String(sid)], intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${tpBase(ws, tp)}/assessments/${a}/scope`, body)).status, 302);
-  assert.equal((await senior.session.post(`${tpBase(ws, tp)}/assessments/${a}/confirm`, { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   assert.equal((await consultant.session.post(`${tpBase(ws, tp)}/assessments/${a}/questionnaire`, { delivery_model: 'vendor_hosted' })).status, 302);
   const q = await db.prepare('SELECT id FROM tp_questionnaires WHERE assessment_id=?').get(a);
   const ids = {};
@@ -121,7 +120,7 @@ async function submittedAnswers(ws, tp) {
 test('subprocessors: added, edited and removed by the firm for any TPRM client; validation, stale rows, CSRF, events', async () => {
   const c = await tprmClient('SP CRUD Client');
   const tp = await addThirdParty(c.id, 'Payments Gateway Ltd');
-  const page = await consultant.session.get(tpBase(c.id, tp));
+  const page = await consultant.session.get(`${tpBase(c.id, tp)}?tab=subprocessors`);
   assert.match(page.text, /data-tprm-subprocessors/, 'shown for an unregulated client too');
   assert.match(page.text, /data-tprm-subprocessor-helper-empty/);
   assert.match(page.text, /No questionnaire submitted by this third party yet/);
@@ -145,7 +144,7 @@ test('subprocessors: added, edited and removed by the firm for any TPRM client; 
   assert.match(toast(stale), /Someone else changed this subprocessor/);
   const same = await consultant.session.post(`${tpBase(c.id, tp)}/subprocessors/${row.id}`, { name: 'AWS', service: 'Hosting and backups', country: 'India', row_version: String(row.row_version + 1) });
   assert.match(toast(same), /No changes to save/);
-  assert.match((await consultant.session.get(tpBase(c.id, tp))).text, /data-tprm-subprocessor="\d+"[\s\S]*?AWS/);
+  assert.match((await consultant.session.get(`${tpBase(c.id, tp)}?tab=subprocessors`)).text, /data-tprm-subprocessor="\d+"[\s\S]*?AWS/);
   assert.ok([403, 404].includes((await c.owner.session.post(`${tpBase(c.id, tp)}/subprocessors`, { name: 'Client add' })).status));
   const removed = await consultant.session.post(`${tpBase(c.id, tp)}/subprocessors/${row.id}/remove`, { row_version: String(row.row_version + 1) });
   assert.match(toast(removed), /Subprocessor removed/);
@@ -160,7 +159,7 @@ test('the helper shows the third party\'s FTP-01 answer first; a row copied from
   const c = await tprmClient('SP Helper Client');
   const tp = await addThirdParty(c.id, 'Helper Vendor Ltd', 'proposed');
   const ids = await submittedAnswers(c.id, tp);
-  const page = await consultant.session.get(tpBase(c.id, tp));
+  const page = await consultant.session.get(`${tpBase(c.id, tp)}?tab=subprocessors`);
   assert.match(page.text, /data-tprm-subprocessor-answer="FTP-01"[\s\S]*Amazon Web Services \(hosting, Mumbai\); Twilio/);
   assert.ok(page.text.indexOf('data-tprm-subprocessor-answer="FTP-01"') < page.text.indexOf('data-tprm-subprocessor-answer="FTP-05"'), 'FTP-01 first');
   assert.doesNotMatch(page.text, /data-tprm-subprocessor-answer="GOV-01"/, 'only the subcontractor questions');
@@ -168,7 +167,7 @@ test('the helper shows the third party\'s FTP-01 answer first; a row copied from
   assert.equal((await addSp(c.id, tp, { name: 'Twilio', service: 'SMS', country: 'USA', answer_id: String(ids['FTP-01']) })).status, 302);
   const [row] = await spRows(tp);
   assert.deepEqual([row.source, Number(row.answer_id)], ['questionnaire', ids['FTP-01']]);
-  assert.match((await consultant.session.get(tpBase(c.id, tp))).text, /From the questionnaire[\s\S]{0,80}\(FTP-01\)/);
+  assert.match((await consultant.session.get(`${tpBase(c.id, tp)}?tab=subprocessors`)).text, /From the questionnaire[\s\S]{0,80}\(FTP-01\)/);
   assert.match(toast(await addSp(c.id, tp, { name: 'X', answer_id: String(ids['GOV-01']) })), /latest submitted questionnaire/);
   const tp2 = await addThirdParty(c.id, 'Other Helper Vendor');
   assert.match(toast(await addSp(c.id, tp2, { name: 'X', answer_id: String(ids['FTP-01']) })), /latest submitted questionnaire/);

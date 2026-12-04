@@ -1,0 +1,31 @@
+<%
+  const blank = n === '__i__';
+  const pos = blank ? '' : n + 1;
+  const prefix = b.otherwise ? (b.when ? 'Otherwise, show only if' : 'Otherwise') : (b.when ? 'Show only if' : '');
+  const full = b.otherwise ? (b.when ? 'Otherwise, show only if ' + b.whenLabel : 'Otherwise') : (b.when ? 'Show only if ' + b.whenLabel : '');
+  const label = blank ? 'New paragraph' : 'Paragraph ' + pos;
+%>
+<div class="em-block<%= b.when || b.otherwise ? ' em-block--if' : '' %><%= b.type === 'auto' ? ' em-block--auto' : '' %>" data-tprm-email-block="<%= n %>">
+  <div class="em-block-head">
+    <span class="fh-s em-block-cap" data-tprm-email-cap><%= canEdit ? prefix : full %></span>
+    <% if (canEdit) { %>
+    <span class="em-block-ctl">
+      <select class="fh-input em-if" name="block[b<%= n %>][when]" aria-label="Show only if" data-tprm-email-when>
+        <option value="">Always<%= b.otherwise ? ', when nothing above shows' : '' %></option>
+        <% conds.forEach(c => { %><option value="<%= c.key %>" <%= String(b.when) === String(c.key) ? 'selected' : '' %>><%= c.label %></option><% }) %>
+      </select>
+      <label class="em-small"><input type="checkbox" name="block[b<%= n %>][otherwise]" value="1" <%= b.otherwise ? 'checked' : '' %> data-tprm-email-otherwise> Otherwise</label>
+      <label class="em-small">Position <input class="fh-input em-num em-num--s" type="number" min="0" max="999" name="block[b<%= n %>][order]" value="<%= pos %>" data-tprm-email-order></label>
+      <label class="em-small em-remove"><input type="checkbox" name="block[b<%= n %>][remove]" value="1"> Remove</label>
+    </span>
+    <% } %>
+  </div>
+  <input type="hidden" name="block[b<%= n %>][type]" value="<%= b.type %>" data-tprm-email-type>
+  <% if (b.type === 'auto') { %>
+    <input type="hidden" name="block[b<%= n %>][auto]" value="<%= b.auto %>" data-tprm-email-auto>
+    <p class="em-autotext" data-tprm-email-autotext>Self-filling list: <%= b.autoLabel %></p>
+  <% } else { %>
+    <div class="fh-input em-rich<%= b.type === 'quote' ? ' em-rich--quote' : '' %>" data-tprm-email-rich role="textbox" aria-multiline="true" aria-label="<%= label %><%= b.type === 'quote' ? ', shown as a quote' : '' %>" hidden><%- b.editorHtml || '<p><br></p>' %></div>
+    <textarea class="fh-input em-src<%= b.type === 'quote' ? ' em-src--quote' : '' %>" name="block[b<%= n %>][text]" rows="<%= Math.min(6, Math.max(2, Math.ceil(b.text.length / 90))) %>" maxlength="2000" aria-label="<%= label %><%= b.type === 'quote' ? ', shown as a quote' : '' %>" <%= canEdit ? '' : 'disabled' %> data-tprm-email-src><%= b.text %></textarea>
+  <% } %>
+</div>

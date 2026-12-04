@@ -136,8 +136,9 @@ test('the firm export holds the rows the register filters show, with the agreed 
   assert.match(res.headers['content-type'], /^text\/csv; charset=utf-8/);
   assert.match(res.headers['content-disposition'], /attachment; filename="third-parties-Export-Client-A-\d{4}-\d{2}-\d{2}\.csv"/);
   const rows = parse(res.text);
-  assert.deepEqual(rows[0], ['Name', 'Status', 'Tier', 'Tier source', 'Next review date', 'Due', 'Open assessment stage', 'Open findings',
-    'Owner', 'Services', 'Annual spend']);
+  assert.deepEqual(rows[0], ['Name', 'Status', 'Criticality', 'Criticality from', 'Next review date', 'Due', 'Where it stands', 'Open findings',
+    'Owner', 'Services']);
+  assert.doesNotMatch(res.text, /Tier|Annual spend|GBP|Proposed/, 'the firm words, and no spend');
   const names = rows.slice(1).map(r => r[0]);
   assert.equal(names.length, 3, 'exited suppliers are hidden by default, as on the page');
   assert.ok(!names.includes('Ended Vendor'));
@@ -147,13 +148,13 @@ test('the firm export holds the rows the register filters show, with the agreed 
   const payroll = rows.find(r => r[0] === 'Payroll Partner');
   assert.equal(payroll[1], 'In use');
   assert.equal(payroll[2], 'High');
-  assert.equal(payroll[3], 'Assessed');
+  assert.equal(payroll[3], 'Assessment');
   assert.equal(payroll[4], '2027-01-10');
   assert.match(payroll[5], /^Due /);
-  assert.equal(payroll[6], 'None open');
+  assert.match(payroll[6], /^Not started: /);
   assert.equal(payroll[7], '0');
   assert.equal(payroll[9], 'Payroll processing; Pension admin');
-  assert.equal(payroll[10], 'GBP 1500');
+  assert.equal(payroll.length, 10);
 
   const high = parse((await s.get(`${firmCsv(A.id)}?tier=high`)).text);
   assert.deepEqual(high.slice(1).map(r => r[0]), ['Payroll Partner']);

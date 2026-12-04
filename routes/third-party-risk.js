@@ -1,6 +1,6 @@
 'use strict';
 
-const { takeFlash } = require('../lib/flash');
+const { takeFlash, withFlash } = require('../lib/flash');
 const fs = require('fs');
 const { withToast, auditCtx } = require('../lib/http-helpers');
 const access = require('../lib/tprm/access');
@@ -49,6 +49,12 @@ function register(app, deps) {
         zone = { timezone: null, firm_id: req.user.firm_id, firm_timezone: (await db.prepare('SELECT timezone FROM firms WHERE id = ?').get(req.user.firm_id) || {}).timezone };
       }
       res.locals.tpf = format.forZone(format.zoneOf(zone || {}, null), { ymdInZone });
+      res.locals.isTprmPage = /^\/tprm(?:[/?#]|$)/.test(req.originalUrl)
+        || /^\/workspaces\/\d+\/client-portal\/third-party-risk(?:[/?#]|$)/.test(req.originalUrl);
+      if (req.session && req.session.tpNoSigBanner) {
+        delete req.session.tpNoSigBanner;
+        res.locals.tpNoSignatureNotice = true;
+      }
       if (wsMatch && zone && req.user && access.isFirmUser(req.user) && Number(zone.firm_id) === Number(req.user.firm_id)) {
         res.locals.tpHelpClientTpOnly = !(await require('../lib/tprm/settings').hasIsoProgramme(db, Number(wsMatch[1])));
       }
@@ -107,7 +113,29 @@ function register(app, deps) {
     } catch (err) { return next(err); }
   });
 
-  app.use(['/tprm/review', '/tprm/due', '/tprm/conditions', '/tprm/settings/rulebooks'], (req, res, next) => {
+  const confirmFirst = (path, wordsFor) => app.post(path, (req, res, next) => (req.body && req.body._tp_confirmed === '1' ? next('route') : next()),
+    requireAuth, async (req, res, next) => {
+      try {
+        const loaded = await access.loadFirmWorkspace(lookup, req.user, req.params.wsId, { permission: 'tp.manage' });
+        if (!loaded) return next();
+        const words = await wordsFor({ user: req.user, perms: loaded.perms, ws: loaded.ws }, req);
+        if (!words) return next();
+        if (!req.body || typeof req.body !== 'object') req.body = {};
+        req.body._tp_confirm_title = words.title;
+        req.body._tp_confirm_body = words.body;
+        req.body._tp_confirm_action = words.action;
+        req.body._tp_confirm_tone = 'problem';
+        return next();
+      } catch (err) {
+        if (err instanceof TprmError) return next();
+        return next(err);
+      }
+    });
+  confirmFirst('/tprm/clients/:wsId/third-parties/:tpId/merge', (actor, req) => tpRegister.mergeConfirmation(db, actor, req.params.tpId, req.body && req.body.target_id));
+  confirmFirst('/tprm/clients/:wsId/third-parties/:tpId/delete', (actor, req) => tpRegister.deleteConfirmation(db, actor, req.params.tpId));
+  confirmFirst('/tprm/clients/:wsId/third-parties/:tpId/end-exit', (actor, req) => tpRegister.exitConfirmation(db, actor, req.params.tpId));
+
+  app.use(['/tprm/review', '/tprm/due', '/tprm/settings/rulebooks'], (req, res, next) => {
     if (req.method === 'GET') res.locals.lq = require('../lib/tprm/list-query').from(req.query, req.baseUrl + req.path.replace(/\/$/, ''));
     next();
   });
@@ -116,6 +144,10 @@ function register(app, deps) {
     if (req.method !== 'POST' || !req.body || typeof req.body !== 'object') return next();
     if (typeof req.body._tp_confirm_title !== 'string') { delete req.body._tp_confirmed; return next(); }
     const b = req.body;
+    if (/-preview$/.test(req.path)) {
+      for (const k of Object.keys(b)) if (k.startsWith('_tp_confirm')) delete b[k];
+      return next();
+    }
     const text = (v, max) => String(v == null ? '' : v).slice(0, max);
     const confirm = {
       title: text(b._tp_confirm_title, 200), body: text(b._tp_confirm_body, 600), action: text(b._tp_confirm_action, 80) || 'Confirm',
@@ -148,25 +180,134 @@ function register(app, deps) {
       });
     }
     const clients = await access.listFirmClients(lookup, req.user);
-    const pipelineView = await require('../lib/tprm/pipeline').pipeline(lookup, req.user, { query: req.query || {} });
     res.render('tprm_home', {
-      hub: await require('../lib/tprm/firm-home').build(lookup, req.user, pipelineView, clients.enabled),
+      home: await require('../lib/tprm/firm-home').build(lookup, req.user, req.query || {}),
       user: req.user,
       active: 'tprm-portfolio',
       clients: clients.enabled,
       availableClients: access.firmCan(req.user, SWITCH_PERMISSION) ? clients.available : [],
-      canViewCriticality: access.firmCan(req.user, 'tp.view'),
-      reviewCount: access.firmCan(req.user, 'tp.review')
-        ? (await require('../lib/tprm/assessments').reviewQueue(lookup, req.user)).length
-          + (await require('../lib/tprm/recommendations').reviewQueue(lookup, req.user)).length
-          + (await require('../lib/tprm/decisions').informationRequestQueue(lookup, req.user)).length
-          + (await require('../lib/tprm/questionnaire-review').reviewQueue(lookup, req.user)).length
-        : access.firmCan(req.user, 'tp.manage')
-          ? (await require('../lib/tprm/questionnaire-review').reviewQueue(lookup, req.user)).length : null,
-      canAiSettings: access.firmCan(req.user, 'tp.settings'),
-      pipelineView,
-      waitingLabels: require('../lib/tprm/pipeline').WAITING_LABELS,
+      canSettings: access.firmCan(req.user, 'tp.view'),
     });
+  });
+
+  const linksAsked = req => {
+    const firmHome = require('../lib/tprm/firm-home');
+    const clientId = /^\d{1,12}$/.test(String(req.body.client || '')) ? Number(req.body.client) : null;
+    const pageBack = String(req.body.back || '');
+    const back = /^\/tprm\/clients\/\d{1,12}\/third-parties\/\d{1,12}(\/assessments\/\d{1,12})?(\?[A-Za-z0-9_=&%.+-]*)?$/.test(pageBack) ? pageBack : firmHome.homeUrl({ clientId }, {});
+    const raw = req.body.one ? [req.body.one] : Array.isArray(req.body.links) ? req.body.links : req.body.links ? [req.body.links] : [];
+    const picked = [...new Set(raw.map(String).filter(v => /^\d{1,12}:\d{1,12}$/.test(v)))].slice(0, 50).map(v => v.split(':').map(Number));
+    return { firmHome, clientId, back, extend: req.body.intent === 'extend', picked };
+  };
+
+  app.post('/tprm/links-preview', requireAuth, async (req, res, next) => {
+    try {
+      if (!access.isFirmUser(req.user) || !access.firmCan(req.user, 'tp.view')) return res.status(403).render('error', { user: req.user, message: 'Third-party risk is available to consulting-team accounts.' });
+      const { firmHome, clientId, back, extend, picked } = linksAsked(req);
+      if (!picked.length) return res.redirect(withFlash(req, back, 'Tick at least one supplier first.', 'error'));
+      const ready = [];
+      const why = [];
+      const quiet = [];
+      for (const [wsId, linkId] of picked) {
+        const loaded = await access.loadFirmWorkspace(lookup, req.user, wsId);
+        const target = loaded ? await firmHome.linkTarget(db, wsId, linkId) : null;
+        if (!target || !(await scope.canSee(db, req.user, wsId, target.third_party_id))) { why.push('one that was not found'); continue; }
+        if (!access.can(req.user, loaded.perms, 'tp.manage')) { why.push(`${target.third_party_name}: your role does not allow this`); continue; }
+        const actor = { user: req.user, perms: loaded.perms, ws: loaded.ws };
+        const name = target.third_party_name;
+        if (extend) {
+          try {
+            const r = await require('../lib/tprm/questionnaires').previewExtend(db, actor, linkId);
+            const until = format.forZone(format.zoneOf(loaded.ws)).day(r.expiresAt);
+            const item = { key: `${wsId}:${linkId}`, actor, name, until, preview: r.preview };
+            if (r.preview) ready.push(item);
+            else quiet.push({ ...item, reason: require('../lib/tprm/hand-email').noEmailReason(r.skipped) });
+          } catch (err) {
+            if (!(err instanceof TprmError)) throw err;
+            why.push(`${name}: ${err.message.replace(/\.$/, '')}`);
+          }
+          continue;
+        }
+        const r = await require('../lib/tprm/messages').manualReminder(db, { workspaceId: wsId, assessmentId: Number(target.assessment_id),
+          questionnaireId: target.q_kind === 'extra' ? Number(target.questionnaire_id) : null, actorId: req.user.id, actorName: req.user.name, preview: true });
+        if (r.preview) ready.push({ key: `${wsId}:${linkId}`, actor, name, preview: r.preview });
+        else why.push(`${name}: ${r.recipientEmail ? String(r.reason).split(r.recipientEmail).join(r.recipient || 'the recipient') : r.reason}`);
+      }
+      const all = [...ready, ...quiet];
+      if (!all.length) {
+        return res.redirect(withFlash(req, back, extend ? `0 links extended by ${require('../lib/tprm/questionnaires').EXTEND_DAYS} days. Not extended: ${why.join('; ')}` : `0 reminders sent. Not sent: ${why.join('; ')}`, 'error'));
+      }
+      const handEmail = require('../lib/tprm/hand-email');
+      const days = require('../lib/tprm/questionnaires').EXTEND_DAYS;
+      const n = all.length;
+      const fields = { intent: extend ? 'extend' : 'remind', links: all.map(x => x.key), back: String(req.body.back || '') };
+      if (clientId) fields.client = String(clientId);
+      const notSent = extend
+        ? [...(ready.length ? quiet.map(x => `${x.name}: extended to ${x.until}, but ${x.reason}`) : []), ...why.map(w => `Not extended: ${w}`)]
+        : why;
+      return res.render('tprm_hand_email_preview', {
+        user: req.user,
+        ...(await handEmail.viewModel(db, (ready[0] || all[0]).actor, {
+          preview: ready.length ? ready[0].preview : null, kind: extend ? 'vendor_link_extended' : 'vendor_reminder_7',
+          noEmail: [...new Set(quiet.map(x => x.reason))].join('; ') || null,
+          thirdParty: null, backHref: back,
+          note: extend ? (n === 1 ? `Going ahead extends the link for ${all[0].name} by ${days} days, to ${all[0].until}.`
+            : `Going ahead extends ${n} links by ${days} days: ${all.map(x => `${x.name} to ${x.until}`).join('; ')}.`) : null,
+          sendLabel: extend
+            ? (ready.length ? (n === 1 ? 'Extend link and send email' : `Extend ${n} links and send ${ready.length === 1 ? 'the email' : 'emails'}`) : (n === 1 ? 'Extend link' : `Extend ${n} links`))
+            : (n === 1 ? 'Send reminder now' : `Send ${n} reminders now`),
+          sendAction: '/tprm/links', fields,
+          recipients: ready.map(x => ({ thirdPartyName: x.name, to: handEmail.recipientLine(x.preview.to) })),
+          notSent, notSentLabel: extend ? 'Left out' : null,
+        })),
+      });
+    } catch (err) { return next(err); }
+  });
+
+  app.post('/tprm/links', requireAuth, async (req, res, next) => {
+    try {
+      if (!access.isFirmUser(req.user) || !access.firmCan(req.user, 'tp.view')) return res.status(403).render('error', { user: req.user, message: 'Third-party risk is available to consulting-team accounts.' });
+      const { firmHome, back, extend, picked } = linksAsked(req);
+      if (!picked.length) return res.redirect(withFlash(req, back, 'Tick at least one supplier first.', 'error'));
+      const done = [];
+      const why = [];
+      const counts = new Map();
+      for (const [wsId, linkId] of picked) {
+        const loaded = await access.loadFirmWorkspace(lookup, req.user, wsId);
+        const target = loaded ? await firmHome.linkTarget(db, wsId, linkId) : null;
+        if (!target || !(await scope.canSee(db, req.user, wsId, target.third_party_id))) { why.push('one that was not found'); continue; }
+        if (!access.can(req.user, loaded.perms, 'tp.manage')) { why.push(`${target.third_party_name}: your role does not allow this`); continue; }
+        const actor = { user: req.user, perms: loaded.perms, ws: loaded.ws };
+        if (extend) {
+          try {
+            const r = await require('../lib/tprm/questionnaires').extendLink(db, actor, linkId);
+            const until = format.forZone(format.zoneOf(loaded.ws)).day(r.expiresAt);
+            done.push(`${target.third_party_name} to ${until}`);
+            await logAction(req.user.id, wsId, 'tprm_questionnaire_link_extended', 'tp_vendor_request', linkId,
+              { assessment_id: Number(target.assessment_id), days: require('../lib/tprm/questionnaires').EXTEND_DAYS, before: new Date(r.before).toISOString(), after: new Date(r.expiresAt).toISOString() }, auditCtx(req));
+          } catch (err) {
+            if (!(err instanceof TprmError)) throw err;
+            why.push(`${target.third_party_name}: ${err.message.replace(/\.$/, '')}`);
+          }
+          continue;
+        }
+        const r = await require('../lib/tprm/messages').manualReminder(db, { workspaceId: wsId, assessmentId: Number(target.assessment_id),
+          questionnaireId: target.q_kind === 'extra' ? Number(target.questionnaire_id) : null, actorId: req.user.id, actorName: req.user.name });
+        if (r.sent) {
+          done.push(`${target.third_party_name} to ${r.recipient || 'the supplier'}`);
+          counts.set(wsId, (counts.get(wsId) || 0) + 1);
+        } else {
+          why.push(`${target.third_party_name}: ${r.recipientEmail ? String(r.reason).split(r.recipientEmail).join(r.recipient || 'the recipient') : r.reason}`);
+        }
+      }
+      for (const [wsId, sent] of counts) {
+        await logAction(req.user.id, wsId, 'tprm_bulk_reminders_sent', 'workspace', wsId, { sent, asked: picked.length, source: 'tprm_home' }, auditCtx(req));
+      }
+      const n = done.length;
+      if (!extend && n > 0) await require('../lib/tprm/signatures').maybeFlagMissing(db, req);
+      const head = extend ? `${n} link${n === 1 ? '' : 's'} extended by ${require('../lib/tprm/questionnaires').EXTEND_DAYS} days` : `${n} reminder${n === 1 ? '' : 's'} sent`;
+      return res.redirect(withFlash(req, back, head + (n ? `: ${done.join('; ')}` : '') + (why.length ? `. Not ${extend ? 'extended' : 'sent'}: ${why.join('; ')}` : ''), n ? undefined : 'error'));
+    } catch (err) { return next(err); }
   });
 
   app.post('/tprm/clients/:wsId/enable', requireAuth, async (req, res) => {
@@ -178,8 +319,8 @@ function register(app, deps) {
       await logAction(req.user.id, loaded.ws.id, 'tprm_service_enabled', 'workspace', loaded.ws.id,
         { service: 'third_party_risk', enabled: true, source: 'tprm_area' }, auditCtx(req));
     }
-    res.redirect(withToast(`/tprm/clients/${loaded.ws.id}`, changed
-      ? 'Third-party risk switched on for this client. Next, tick the rulebooks it is regulated under: Tick rulebooks, below its name.'
+    res.redirect(withToast(changed ? `/tprm/clients/${loaded.ws.id}/settings#rulebooks` : `/tprm/clients/${loaded.ws.id}`, changed
+      ? 'Third-party risk switched on for this client. Next, tick the rulebooks it is regulated under, below.'
       : 'Third-party risk switched on for this client'));
   });
 
@@ -203,35 +344,68 @@ function register(app, deps) {
     res.redirect(withToast('/tprm', 'Third-party risk switched off for this client'));
   });
 
-  app.get('/tprm/clients/:wsId', requireAuth, async (req, res) => {
-    const loaded = await access.loadFirmWorkspace(lookup, req.user, req.params.wsId);
-    if (!loaded) return notFound(req, res);
-    const actor = { user: req.user, perms: loaded.perms, ws: loaded.ws };
-    const regApprovals = await require('../lib/tprm/decisions').approvals(db, loaded.ws);
-    const regStages = await require('../lib/tprm/pipeline').stagesForClient(db, loaded.ws.id);
-    const regVisible = await scope.visibleIds(db, req.user, [loaded.ws.id]);
-    res.render('tprm_client_home', {
-      regTiles: await require('../lib/tprm/register-hub').tiles(db, loaded.ws, { approvals: regApprovals, stages: regStages, visible: regVisible }),
-      user: req.user,
-      active: 'tprm-portfolio',
-      tpClient: {
-        id: loaded.ws.id,
-        name: loaded.ws.brand_display_name || loaded.ws.client_name,
-        sector: loaded.ws.sector || null,
-      },
-      tp: tpPlacement,
-      registerList: await tpRegister.listThirdParties(db, actor, req.query),
-      approvals: regApprovals,
-      stages: regStages,
-      clientRulebooks: await require('../lib/tprm/rulebooks').currentForClient(db, loaded.ws.id),
-      clientRequestsOpen: await require('../lib/tprm/client-requests').visibleTo(db, req.user, await require('../lib/tprm/client-requests').list(db, loaded.ws.id, { open: true })),
-      regExtras: await require('../lib/tprm/register-hub').extras(db, loaded.ws.id),
-      leads: access.can(req.user, loaded.perms, 'tp.manage') ? await require('../lib/tprm/assessments').leadCandidates(db, loaded.ws) : [],
-      wsLead: loaded.ws.lead_consultant_id ? ((await db.prepare('SELECT name FROM users WHERE id = ?').get(loaded.ws.lead_consultant_id)) || {}).name || null : null,
-      canManage: access.can(req.user, loaded.perms, 'tp.manage'),
-      canSettings: access.can(req.user, loaded.perms, 'tp.settings'),
-    });
+  const clientPage = require('../lib/tprm/client-page');
+  const clientTab = (view, build) => async (req, res, next) => {
+    try {
+      const loaded = await access.loadFirmWorkspace(lookup, req.user, req.params.wsId);
+      if (!loaded) return notFound(req, res);
+      const actor = { user: req.user, perms: loaded.perms, ws: loaded.ws };
+      const page = await build(req, actor);
+      if (page && page.redirect) return res.redirect(page.redirect);
+      return res.render(view, {
+        user: req.user, active: 'tprm-portfolio',
+        tpClient: { id: loaded.ws.id, name: loaded.ws.brand_display_name || loaded.ws.client_name, sector: loaded.ws.sector || null },
+        clientHead: await clientPage.head(lookup, actor, page.base),
+        canManage: access.can(req.user, loaded.perms, 'tp.manage'),
+        canSettings: access.can(req.user, loaded.perms, 'tp.settings'),
+        ...page,
+      });
+    } catch (err) { return next(err); }
+  };
+
+  app.get('/tprm/clients/:wsId', requireAuth, clientTab('tprm_client_home', async (req, actor) => {
+    if (String(req.query.view) === 'due' || ['due', 'upcoming', 'not_due'].includes(String(req.query.due))) return { redirect: `/tprm/clients/${actor.ws.id}/reassessments` };
+    const reg = await clientPage.register(lookup, actor, req.query);
+    const canManage = access.can(req.user, actor.perms, 'tp.manage');
+    const requests = require('../lib/tprm/client-requests');
+    return {
+      base: reg.model, reg, tab: 'parties', exportHref: clientPage.exportUrl(actor.ws.id, reg.filters),
+      clientRequestsOpen: await requests.visibleTo(db, req.user, await requests.list(db, actor.ws.id, { open: true })),
+      leads: canManage ? await require('../lib/tprm/assessments').leadCandidates(db, actor.ws) : [],
+    };
+  }));
+
+  app.post('/tprm/clients/:wsId/client-lead', requireAuth, async (req, res, next) => {
+    try {
+      const loaded = await access.loadFirmWorkspace(lookup, req.user, req.params.wsId);
+      if (!loaded) return notFound(req, res);
+      if (!access.can(req.user, loaded.perms, 'tp.manage')) return res.status(403).render('error', { user: req.user, message: 'You cannot change the client lead for this client.' });
+      const raw = String(req.body.lead_consultant_id || '').trim();
+      let leadId = null;
+      let leadName = null;
+      if (raw) {
+        if (!/^\d{1,12}$/.test(raw)) return res.redirect(withToast(`/tprm/clients/${loaded.ws.id}`, 'Choose a valid consultant for the client lead.', 'error'));
+        const candidates = await require('../lib/tprm/assessments').leadCandidates(db, loaded.ws);
+        const match = candidates.find(c => Number(c.id) === Number(raw));
+        if (!match) return res.redirect(withToast(`/tprm/clients/${loaded.ws.id}`, 'That person cannot be set as the client lead for this client.', 'error'));
+        leadId = Number(match.id);
+        leadName = match.name;
+      }
+      await clientPage.setClientLead(db, loaded.ws.id, leadId);
+      await logAction(req.user.id, loaded.ws.id, 'tprm_client_lead_updated', 'workspace', loaded.ws.id, { lead_consultant_id: leadId, lead_name: leadName }, auditCtx(req));
+      return res.redirect(withToast(`/tprm/clients/${loaded.ws.id}`, leadName ? `Client lead set to ${leadName}` : 'Client lead cleared'));
+    } catch (err) { return next(err); }
   });
+
+  app.get('/tprm/clients/:wsId/reassessments', requireAuth, clientTab('tprm_client_reassessments', async (req, actor) => {
+    const re = await clientPage.reassessments(lookup, actor);
+    return { base: re.model, re, tab: 'reassessments' };
+  }));
+
+  app.get('/tprm/clients/:wsId/reports', requireAuth, clientTab('tprm_client_reports', async (req, actor) => {
+    const rp = await clientPage.reports(lookup, actor);
+    return { base: rp.model, rp, tab: 'reports' };
+  }));
 
   const registerExport = require('../lib/tprm/register-export');
   const sendCsv = (res, name, table) => {
@@ -247,7 +421,7 @@ function register(app, deps) {
       const loaded = await access.loadFirmWorkspace(lookup, req.user, req.params.wsId);
       if (!loaded) return notFound(req, res);
       const actor = { user: req.user, perms: loaded.perms, ws: loaded.ws };
-      const table = await registerExport.firmRegister(db, actor, req.query || {});
+      const table = await registerExport.firmRegister(db, actor, req.query || {}, lookup);
       await logAction(req.user.id, loaded.ws.id, 'tprm_register_exported', 'workspace', loaded.ws.id, { rows: table.rows.length }, auditCtx(req));
       return sendCsv(res, registerExport.fileName('third-parties', loaded.ws.brand_display_name || loaded.ws.client_name, table.today), table);
     } catch (err) { return next(err); }
@@ -460,6 +634,24 @@ function register(app, deps) {
       conditionSummary: clientPortal.conditionsSummary(party.liveConditions, party.today, cfilter) });
   }
 
+  app.get(`${PORTAL}/third-parties/:tid/history.csv`, requireAuth, requireWorkspace, async (req, res, next) => {
+    try {
+      if (!portalReady(req, res)) return notFound(req, res);
+      const ref = await clientView.thirdPartyRef(db, req.workspace, req.params.tid);
+      if (!ref) return portalNotFound(req, res);
+      const historyLib = require('../lib/tprm/history');
+      const rows = await historyLib.clientHistory(db, req.workspace, ref.id, { limit: 2000 });
+      const fmt = format.forZone(format.zoneOf(req.workspace), { ymdInZone });
+      await logAction(req.user.id, req.workspace.id, 'tprm_client_history_exported', 'tp_third_party', ref.id, { rows: rows.length }, auditCtx(req));
+      const slug = String(ref.name || 'third-party').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'third-party';
+      res.set('Content-Type', 'text/csv; charset=utf-8');
+      res.set('Content-Disposition', `attachment; filename="${slug}-history-${fmt.today}.csv"`);
+      res.set('Cache-Control', 'no-store');
+      res.set('X-Content-Type-Options', 'nosniff');
+      return res.send(historyLib.clientHistoryCsv(rows, fmt));
+    } catch (err) { return next(err); }
+  });
+
   app.get(`${PORTAL}/third-parties/:tid`, requireAuth, requireWorkspace, async (req, res, next) => {
     try {
       if (!portalReady(req, res)) return notFound(req, res);
@@ -664,6 +856,7 @@ function register(app, deps) {
     try {
       const result = await decisions.recordDecision(db, actor, req.params.rid, req.body);
       await require('../lib/tprm/messages').clientDecided(db, { workspaceId: req.workspace.id, assessmentId: Number(result.decision.assessment_id), decisionId: result.decision.id });
+      await require('../lib/tprm/own-email-send').onEvent(db, 'client_decided', { workspaceId: req.workspace.id, assessmentId: Number(result.decision.assessment_id), itemId: result.decision.id });
       await logAction(req.user.id, req.workspace.id, 'tprm_client_decision_recorded', 'tp_recommendation', Number(req.params.rid),
         { outcome: result.decision.outcome, diverges: result.decision.diverges }, auditCtx(req));
       const message = result.decision.outcome === decisions.MORE_INFORMATION

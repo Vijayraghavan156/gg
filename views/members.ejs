@@ -1,4 +1,5 @@
 <%- include('partials/header', { title: 'Members', user, ws, active: 'members' }) %>
+<% const cf = typeof clientForm !== 'undefined' && clientForm ? clientForm : {}; const mayAdd = typeof canAdd !== 'undefined' && canAdd; const mayRemove = typeof canRemove !== 'undefined' && canRemove; const cfRole = cf.role || 'isms_manager'; %>
 
 <div class="page-head">
   <div>
@@ -21,9 +22,9 @@
           <td><span class="tag <%= m.user_type === 'firm' ? 'tag-info' : 'tag-success' %>"><%= m.user_type %></span></td>
           <td><span class="tag tag-neutral"><%= rbac.ROLE_LABELS[rbac.normalizeRole(m.role)] || m.role.replace(/_/g, ' ') %></span></td>
           <td style="text-align:right">
-            <form method="POST" action="/workspaces/<%= ws.id %>/members/<%= m.id %>/remove" onsubmit="return appConfirmForm(event, 'Remove?')">
+            <% if (mayRemove) { %><form method="POST" action="/workspaces/<%= ws.id %>/members/<%= m.id %>/remove" onsubmit="return appConfirmForm(event, 'Remove?')">
               <button class="btn btn-ghost btn-xs text-danger">Remove</button>
-            </form>
+            </form><% } %>
           </td>
         </tr>
       <% }) %>
@@ -31,7 +32,7 @@
   </table>
 </div>
 
-<% if (user.user_type === 'firm') { %>
+<% if (mayAdd && user.user_type === 'firm') { %>
 <div class="panel" style="margin-bottom:16px">
   <div class="panel-head"><h2>Add firm consultant</h2></div>
   <form method="POST" action="/workspaces/<%= ws.id %>/members/firm" class="panel-pad" style="display:flex;gap:8px;">
@@ -48,21 +49,24 @@
 </div>
 <% } %>
 
-<div class="panel">
+<% if (mayAdd) { %>
+<div class="panel" id="add-client-user">
   <div class="panel-head"><h2>Invite a client user</h2><span class="meta">Creates an account scoped to this client</span></div>
-  <form method="POST" action="/workspaces/<%= ws.id %>/members/client" class="panel-pad grid-2">
-    <div><label class="label">Name</label><input class="input" name="name" required></div>
-    <div><label class="label">Email</label><input class="input" name="email" type="email" required></div>
-    <div><label class="label">Initial password</label><input class="input" name="password" type="password" minlength="8" required></div>
-    <div><label class="label">Role</label>
-      <select class="select" name="role">
-        <option value="client_owner">Client owner (executive sponsor)</option>
-        <option value="isms_manager" selected>ISMS manager (day-to-day operator)</option>
-        <option value="contributor">Contributor (scoped SME)</option>
+  <form method="POST" action="/workspaces/<%= ws.id %>/members/client#add-client-user" class="panel-pad grid-2" data-members-client-form>
+    <% if (cf.error) { %><p class="col-full text-danger" role="alert" id="client-user-error" data-members-client-error><%= cf.error %></p><% } %>
+    <div><label class="label" for="client-user-name">Name</label><input class="input" id="client-user-name" name="name" value="<%= cf.name || '' %>" required></div>
+    <div><label class="label" for="client-user-email">Email</label><input class="input" id="client-user-email" name="email" type="email" value="<%= cf.email || '' %>" required></div>
+    <div><label class="label" for="client-user-password">Initial password</label><input class="input" id="client-user-password" name="password" type="password" minlength="12" required<%- cf.error ? ' aria-invalid="true" aria-describedby="client-user-error" autofocus' : '' %>></div>
+    <div><label class="label" for="client-user-role">Role</label>
+      <select class="select" id="client-user-role" name="role">
+        <option value="client_owner"<%= cfRole === 'client_owner' ? ' selected' : '' %>>Client owner (executive sponsor)</option>
+        <option value="isms_manager"<%= cfRole === 'isms_manager' ? ' selected' : '' %>>ISMS manager (day-to-day operator)</option>
+        <option value="contributor"<%= cfRole === 'contributor' ? ' selected' : '' %>>Contributor (scoped SME)</option>
       </select>
     </div>
     <div class="col-full"><button class="btn btn-primary">Invite</button></div>
   </form>
 </div>
+<% } %>
 
 <%- include('partials/footer') %>

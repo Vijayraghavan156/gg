@@ -5,13 +5,15 @@ const crypto = require('crypto');
 const bcrypt = require('bcrypt');
 const rbac = require('../lib/rbac');
 const frameworks = require('../lib/frameworks');
+const passwordPolicy = require('../lib/password-policy');
+const authSecurity = require('../lib/auth-security');
 const { auditCtx, withToast, escapeHtml, withoutAddresses } = require('../lib/http-helpers');
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const hashToken = (raw) => crypto.createHash('sha256').update(raw).digest('hex');
 
 function register(app, deps) {
-  const { db, requireAuth, logAction } = deps;
+  const { db, requireAuth, logAction, tprmShell } = deps;
 
   const SESSION_DEFAULT_MAX_AGE  = 1000 * 60 * 60 * 8;
   const SESSION_REMEMBER_MAX_AGE = 1000 * 60 * 60 * 24 * 30;
@@ -130,11 +132,56 @@ function register(app, deps) {
 
   const localPath = value => (typeof value === 'string' && /^\/(?![\/\\])/.test(value) ? value : '');
 
+  function maskEmailAddress(email) {
+    const s = String(email || '');
+    const at = s.indexOf('@');
+    if (at <= 1) return s;
+    return `${s[0]}***${s.slice(at)}`;
+  }
+
+  async function clientRequiresMfa(user) {
+    if (!user || user.user_type !== 'client') return false;
+    return tprmShell ? await tprmShell.clientRequiresMfa(user) : false;
+  }
+
+  async function issueLoginCode(user) {
+    return await authSecurity.issueLoginCode(db, user, {
+      hashToken,
+      emailLib: require('../lib/email'),
+      enforceLimit: true,
+    });
+  }
+
+  async function notifyAccountLocked(user, reason, req) {
+    if (!user || !user.active || !user.email) return;
+    try {
+      const firmId = await authSecurity.firmIdForUser(db, user);
+      await require('../lib/email').sendAccountLockedEmail({
+        toEmail: user.email,
+        toName: user.name,
+        reason,
+        firmId,
+      });
+    } catch (_) {}
+    try {
+      await logAction(user.id, null, 'account_locked', 'user', user.id, { reason }, { ...auditCtx(req), touchActivity: false });
+    } catch (_) {}
+  }
+
   app.get('/login', (req, res) => {
     if (req.session && req.session.userId) return res.redirect(localPath(req.query.next) || '/dashboard');
+    const notice = req.query.signed_out_all
+      ? 'You have been signed out on all devices.'
+      : req.query.timed_out
+        ? 'Your session timed out after inactivity. Sign in again.'
+        : req.query.signed_out
+          ? 'You have been signed out.'
+          : req.query.reset_ok === 'locked'
+            ? 'Password updated. Sign-in is locked for a few minutes after too many wrong codes. Try again in up to 15 minutes.'
+            : (req.query.reset_ok ? 'Password updated. Sign in to continue.' : null);
     res.render('auth/login', {
       error: null,
-      notice: req.query.signed_out ? 'You have been signed out.' : (req.query.reset_ok ? 'Password updated. Sign in to continue.' : null),
+      notice,
       next_url: localPath(req.query.next),
       prefillEmail: '',
       csrfToken: res.locals.csrfToken
@@ -162,29 +209,150 @@ function register(app, deps) {
       return renderFail('Too many failed attempts. Wait 15 minutes and try again, or reset your password.');
     }
 
-    const user = await db.prepare(`SELECT id, email, password_hash, active, auth_epoch FROM users WHERE email = ?`).get(email);
+    const user = await authSecurity.getLoginUserByEmail(db, email);
     const hashToCheck = (user && user.password_hash && user.password_hash !== '!noauth')
       ? user.password_hash
-      : '$2b$12$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvalid.'; // nosemgrep: generic.secrets.security.detected-bcrypt-hash.detected-bcrypt-hash
+      : '$2b$12$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvalid.';
     const ok = bcrypt.compareSync(password, hashToCheck);
 
     if (!user || !user.active || user.password_hash === '!noauth' || !ok) {
-      await recordBadLogin(email);
+      const failures = await recordBadLogin(email);
       await recordFailedLogin(user && user.id, !user ? 'unknown_account'
         : !user.active ? 'inactive_account'
           : user.password_hash === '!noauth' ? 'password_sign_in_disabled' : 'wrong_password');
+      const remaining = LOGIN_BAD_LIMIT - failures;
+      if (remaining <= 0) {
+        if (failures === LOGIN_BAD_LIMIT) await notifyAccountLocked(user, 'password', req);
+        return renderFail('Email or password is incorrect. This account is now temporarily locked for 15 minutes.');
+      }
+      if (remaining <= 3) {
+        return renderFail(`Email or password is incorrect. ${remaining} ${remaining === 1 ? 'attempt' : 'attempts'} left before temporary lockout.`);
+      }
       return renderFail('Email or password is incorrect.');
     }
 
     await clearBadLogin(email);
+    if (await clientRequiresMfa(user)) {
+      const issued = await issueLoginCode(user);
+      if (!issued.ok && issued.reason === 'rate_limited' && issued.liveCodeId) {
+        return req.session.regenerate(async err => {
+          if (err) return renderFail('Could not start a session. Please try again.');
+          req.session.pendingMfa = { userId: user.id, email: user.email, remember, nextUrl, codeId: issued.liveCodeId, issuedAt: Date.now() };
+          req.session.cookie.maxAge = authSecurity.MFA_CODE_TTL_MS;
+          return res.redirect('/login/verify?recent=1');
+        });
+      }
+      if (!issued.ok) {
+        return res.status(429).render('auth/login', {
+          error: issued.message, notice: null, next_url: nextUrl === '/dashboard' ? '' : nextUrl,
+          prefillEmail: email, csrfToken: res.locals.csrfToken,
+        });
+      }
+      return req.session.regenerate(async err => {
+        if (err) return renderFail('Could not start a session. Please try again.');
+        req.session.pendingMfa = { userId: user.id, email: user.email, remember, nextUrl, codeId: issued.id, issuedAt: Date.now() };
+        req.session.cookie.maxAge = authSecurity.MFA_CODE_TTL_MS;
+        await logAction(user.id, null, 'login_code_sent', 'user', user.id, { remember }, auditCtx(req));
+        return res.redirect('/login/verify');
+      });
+    }
+
     req.session.regenerate(async err => {
       if (err) return renderFail('Could not start a session. Please try again.');
       req.session.cookie.maxAge = remember ? SESSION_REMEMBER_MAX_AGE : SESSION_DEFAULT_MAX_AGE;
-      try { await db.prepare(`UPDATE users SET last_active_at = utc_now_text() WHERE id = ?`).run(user.id); } catch (_) {}
+      await authSecurity.touchUserLastActive(db, user.id);
       req.session.userId = user.id;
       req.session.authEpoch = Number(user.auth_epoch || 0);
+      req.session.remember = remember;
+      req.session.lastActivityAt = Date.now();
       await logAction(user.id, null, 'login_succeeded', 'user', user.id, { remember }, auditCtx(req));
       res.redirect(nextUrl);
+    });
+  });
+
+  app.get('/login/verify', (req, res) => {
+    const pending = req.session && req.session.pendingMfa;
+    if (!pending || !pending.userId) return res.redirect('/login');
+    res.set('Cache-Control', 'no-store');
+    const notice = req.query.resent
+      ? 'A new 6-digit code has been emailed to you.'
+      : req.query.reset_ok
+        ? 'Password updated. Enter the 6-digit code we emailed to finish signing in.'
+        : req.query.recent
+          ? 'We emailed you a sign-in code a few minutes ago. Enter the most recent code from that email.'
+          : req.query.invited
+            ? 'Your account is ready. Enter the 6-digit code we emailed to finish signing in.'
+            : null;
+    return res.render('auth/verify_code', {
+      maskedEmail: maskEmailAddress(pending.email),
+      error: null,
+      notice,
+      csrfToken: res.locals.csrfToken,
+    });
+  });
+
+  app.post('/login/verify', async (req, res) => {
+    const pending = req.session && req.session.pendingMfa;
+    if (!pending || !pending.userId) return res.redirect('/login');
+    const rawCode = String((req.body && req.body.code) || '').replace(/\s+/g, '');
+    const renderCodeFail = (msg, status = 401) => res.status(status).render('auth/verify_code', {
+      maskedEmail: maskEmailAddress(pending.email),
+      error: msg,
+      notice: null,
+      csrfToken: res.locals.csrfToken,
+    });
+    if (!/^\d{6}$/.test(rawCode)) return renderCodeFail('Enter the 6-digit code from your email.');
+    const result = await authSecurity.verifyLoginCode(db, pending.userId, rawCode, { hashToken });
+    if (!result.ok) {
+      if (result.justLocked) {
+        const lockedUser = await authSecurity.getActiveUser(db, pending.userId);
+        await notifyAccountLocked(lockedUser, 'mfa_code', req);
+      }
+      if (result.reason === 'inactive') return res.redirect('/login');
+      return renderCodeFail(result.message, result.reason === 'locked' ? 429 : 401);
+    }
+    const user = result.user;
+    const remember = !!pending.remember;
+    const nextUrl = localPath(pending.nextUrl) || '/dashboard';
+    return req.session.regenerate(async err => {
+      if (err) return res.redirect('/login');
+      req.session.cookie.maxAge = remember ? SESSION_REMEMBER_MAX_AGE : SESSION_DEFAULT_MAX_AGE;
+      await authSecurity.touchUserLastActive(db, user.id);
+      req.session.userId = user.id;
+      req.session.authEpoch = Number(user.auth_epoch || 0);
+      req.session.remember = remember;
+      req.session.lastActivityAt = Date.now();
+      await logAction(user.id, null, 'login_succeeded', 'user', user.id, { remember, mfa: 'email_code' }, auditCtx(req));
+      return res.redirect(nextUrl);
+    });
+  });
+
+  app.post('/login/verify/resend', async (req, res) => {
+    const pending = req.session && req.session.pendingMfa;
+    if (!pending || !pending.userId) return res.redirect('/login');
+    const user = await authSecurity.getActiveUser(db, pending.userId);
+    if (!user) return res.redirect('/login');
+    const issued = await issueLoginCode(user);
+    if (!issued.ok) {
+      return res.status(429).render('auth/verify_code', {
+        maskedEmail: maskEmailAddress(pending.email),
+        error: issued.message,
+        notice: null,
+        csrfToken: res.locals.csrfToken,
+      });
+    }
+    pending.codeId = issued.id;
+    pending.issuedAt = Date.now();
+    return res.redirect('/login/verify?resent=1');
+  });
+
+  app.post('/account/sign-out-everywhere', requireAuth, async (req, res) => {
+    const userId = req.user.id;
+    await deps.revokeUserSessions(userId);
+    await logAction(userId, null, 'sign_out_everywhere', 'user', userId, null, auditCtx(req));
+    req.session.destroy(() => {
+      res.clearCookie('compliance_sphere.sid');
+      res.redirect('/login?signed_out_all=1');
     });
   });
 
@@ -322,7 +490,7 @@ function register(app, deps) {
       replaced_pending: pendingCount, expires_at: expiresAt,
     }, auditCtx(req));
 
-    const firmRow = await db.prepare(`SELECT name FROM firms WHERE id = ?`).get(req.user.firm_id);
+    const firmName = tprmShell ? await tprmShell.firmDisplayName(req.user.firm_id) : '';
     const roleLabel = userType === 'firm'
       ? (rbac.ROLE_LABELS[firmRole] || 'Consultant')
       : (rbac.ROLE_LABELS[workspaceRole] || workspaceRole);
@@ -332,7 +500,7 @@ function register(app, deps) {
       const emailLib = require('../lib/email');
       const r = await emailLib.sendInviteEmail({
         toEmail: email, toName: name, inviterName: req.user.name,
-        firmName: firmRow && firmRow.name, role: roleLabel,
+        firmName: firmName || null, role: roleLabel,
         token: raw, expiresAt, firmId: req.user.firm_id
       });
       if (!r.ok) sendError = r.error || 'Email delivery failed';
@@ -358,7 +526,8 @@ function register(app, deps) {
     const firmRole = rbac.FIRM_ROLES.includes(b.firm_role) ? b.firm_role : 'consultant';
 
     if (!email || !name) return res.redirect('/admin/users?error=' + encodeURIComponent('Name and email are required.'));
-    if (password.length < 8) return res.redirect('/admin/users?error=' + encodeURIComponent('Temp password must be at least 8 characters.'));
+    const pwErr = passwordPolicy.validatePassword(password, { email, name });
+    if (pwErr) return res.redirect('/admin/users?error=' + encodeURIComponent(pwErr));
     if (await db.prepare(`SELECT id FROM users WHERE email = ?`).get(email)) {
       return res.redirect('/admin/users?error=' + encodeURIComponent('A user with that email already exists.'));
     }
@@ -367,7 +536,7 @@ function register(app, deps) {
                            VALUES (?, ?, ?, 'firm', ?, ?)`)
       .run(email, hash, name, req.user.firm_id, firmRole)).lastInsertRowid;
     try { await logAction(req.user.id, null, 'create_consultant', 'user', id, { email, role: firmRole }); } catch (_) {}
-    res.redirect(withFlash(req, '/admin/users', `Created ${name}. Share the temp password with them - they should change it on first sign-in.`));
+    res.redirect(withFlash(req, '/admin/users', `Created ${name}. Share the temp password with them. They can set their own password with Forgot password on the sign-in page.`));
   });
 
   app.post('/admin/users/:id/deactivate', requireAuth, async (req, res) => {
@@ -511,7 +680,13 @@ function register(app, deps) {
     if (row.accepted_at || row.revoked_at) return null;
     if (new Date(row.expires_at) < new Date()) return null;
     if (await db.prepare(`SELECT id FROM users WHERE email = ?`).get(row.email)) return null;
+    row.firm_name = (tprmShell && row.firm_id ? await tprmShell.firmDisplayName(row.firm_id) : '') || '';
     return row;
+  }
+
+  async function signedInForInvite(req) {
+    if (!req.session || !req.session.userId) return null;
+    return await authSecurity.getActiveUser(db, req.session.userId);
   }
 
   app.get('/invite/:token', async (req, res) => {
@@ -522,9 +697,20 @@ function register(app, deps) {
         notice: null, next_url: '', prefillEmail: '', csrfToken: res.locals.csrfToken
       });
     }
+    const signedInUser = await signedInForInvite(req);
     res.render('auth/accept_invite', {
-      token: req.params.token, invitation: inv, error: null,
+      token: req.params.token, invitation: inv, signedInUser, error: null,
       csrfToken: res.locals.csrfToken
+    });
+  });
+
+  app.post('/invite/:token/sign-out', async (req, res) => {
+    const token = String(req.params.token || '');
+    const userId = req.session && req.session.userId;
+    if (userId) await logAction(userId, null, 'logout', 'user', userId, { reason: 'invite_switch' }, auditCtx(req));
+    req.session.destroy(() => {
+      res.clearCookie('compliance_sphere.sid');
+      res.redirect(`/invite/${encodeURIComponent(token)}`);
     });
   });
 
@@ -536,15 +722,24 @@ function register(app, deps) {
         notice: null, next_url: '', prefillEmail: '', csrfToken: res.locals.csrfToken
       });
     }
+    const signedInUser = await signedInForInvite(req);
+    if (signedInUser) {
+      return res.status(409).render('auth/accept_invite', {
+        token: req.params.token, invitation: inv, signedInUser,
+        error: 'You are already signed in as another user. Sign out before accepting this invitation.',
+        csrfToken: res.locals.csrfToken,
+      });
+    }
     const b = req.body || {};
     const name = (b.name || inv.name || '').trim();
     const pw  = String(b.password  || '');
     const pw2 = String(b.password2 || '');
     const renderFail = (msg) => res.status(400).render('auth/accept_invite', {
-      token: req.params.token, invitation: inv, error: msg, csrfToken: res.locals.csrfToken
+      token: req.params.token, invitation: inv, signedInUser: null, error: msg, csrfToken: res.locals.csrfToken
     });
     if (!name) return renderFail('Your name is required.');
-    if (pw.length < 8) return renderFail('Password must be at least 8 characters.');
+    const pwErr = passwordPolicy.validatePassword(pw, { email: inv.email, name });
+    if (pwErr) return renderFail(pwErr);
     if (pw !== pw2)    return renderFail('Passwords do not match.');
 
     const hash = bcrypt.hashSync(pw, 12);
@@ -571,12 +766,32 @@ function register(app, deps) {
       workspace_role: inv.workspace_role || null, invited_by: inv.invited_by,
     }, auditCtx(req));
 
+    const invitedNext = inv.workspace_id ? `/workspaces/${inv.workspace_id}/client-portal` : '/dashboard';
+    const invitedUser = await authSecurity.getResetUser(db, newUserId);
+    if (invitedUser && await clientRequiresMfa(invitedUser)) {
+      const issued = await authSecurity.issueLoginCode(db, invitedUser, {
+        hashToken,
+        emailLib: require('../lib/email'),
+        enforceLimit: false,
+      });
+      if (!issued.ok) return res.redirect('/login?invited=1');
+      return req.session.regenerate(async (err) => {
+        if (err) return res.redirect('/login?invited=1');
+        req.session.pendingMfa = { userId: invitedUser.id, email: invitedUser.email, remember: false, nextUrl: invitedNext, codeId: issued.id, issuedAt: Date.now() };
+        req.session.cookie.maxAge = authSecurity.MFA_CODE_TTL_MS;
+        await logAction(invitedUser.id, null, 'login_code_sent', 'user', invitedUser.id, { remember: false, after_invite: true }, auditCtx(req));
+        return res.redirect('/login/verify?invited=1');
+      });
+    }
+
     req.session.regenerate(async err => {
       if (err) return res.redirect('/login?invited=1');
       req.session.userId = newUserId;
       req.session.authEpoch = Number(
         (await db.prepare('SELECT auth_epoch FROM users WHERE id = ?').get(newUserId))?.auth_epoch || 0);
       req.session.cookie.maxAge = SESSION_DEFAULT_MAX_AGE;
+      req.session.remember = false;
+      req.session.lastActivityAt = Date.now();
       const nextUrl = inv.workspace_id ? `/workspaces/${inv.workspace_id}/client-portal` : '/dashboard';
       res.redirect(nextUrl);
     });
@@ -666,7 +881,8 @@ function register(app, deps) {
     const renderFail = (msg) => res.status(400).render('auth/reset', {
       token: req.params.token, error: msg, csrfToken: res.locals.csrfToken
     });
-    if (pw.length < 8) return renderFail('Password must be at least 8 characters.');
+    const pwErr = passwordPolicy.validatePassword(pw, { email: row.email, name: row.name });
+    if (pwErr) return renderFail(pwErr);
     if (pw !== pw2)    return renderFail('Passwords do not match.');
 
     const hash = bcrypt.hashSync(pw, 12);
@@ -682,11 +898,30 @@ function register(app, deps) {
     await logAction(row.user_id, null, 'password_reset_completed', 'user', row.user_id,
       { email: row.email, sessions_revoked: true }, auditCtx(req));
 
+    const resetUser = await authSecurity.getResetUser(db, row.user_id);
+    if (resetUser && await clientRequiresMfa(resetUser)) {
+      const issued = await authSecurity.issueLoginCode(db, resetUser, {
+        hashToken,
+        emailLib: require('../lib/email'),
+        enforceLimit: false,
+      });
+      if (!issued.ok) return res.redirect('/login?reset_ok=locked');
+      return req.session.regenerate(async (err) => {
+        if (err) return res.redirect('/login?reset_ok=1');
+        req.session.pendingMfa = { userId: resetUser.id, email: resetUser.email, remember: false, nextUrl: '/dashboard', codeId: issued.id, issuedAt: Date.now() };
+        req.session.cookie.maxAge = authSecurity.MFA_CODE_TTL_MS;
+        await logAction(resetUser.id, null, 'login_code_sent', 'user', resetUser.id, { remember: false, after_reset: true }, auditCtx(req));
+        return res.redirect('/login/verify?reset_ok=1');
+      });
+    }
+
     req.session.regenerate((err) => {
       if (err) return res.redirect('/login?reset_ok=1');
       req.session.userId = row.user_id;
       req.session.authEpoch = newEpoch;
       req.session.cookie.maxAge = SESSION_DEFAULT_MAX_AGE;
+      req.session.remember = false;
+      req.session.lastActivityAt = Date.now();
       res.redirect('/dashboard');
     });
   });

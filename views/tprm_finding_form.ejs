@@ -70,7 +70,7 @@
         <% evidenceList.forEach(e => { %>
           <label class="tpu-row tpu-my-4">
             <input type="checkbox" name="evidence" value="<%= e.id %>" <%= linked.has(String(e.id)) ? 'checked' : '' %>>
-            <span><%= e.original_name %></span><% if (e.source === 'vendor') { %> <span class="meta text-xs">from the third party</span><% } %><% if (e.released_to_client) { %> <span class="meta text-xs">released</span><% } %>
+            <span><%= e.original_name %></span><% if (e.source === 'vendor') { %> <span class="meta text-xs">from the third party</span><% } %><% if (e.released_to_client) { %> <span class="meta text-xs">shared with the client</span><% } %>
           </label>
         <% }) %>
       <% } %>

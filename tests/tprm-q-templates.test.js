@@ -96,10 +96,9 @@ async function tierConfirmed(name) {
   const a = idIn(started.location, /assessments\/(\d+)/);
   const row = async () => db.prepare('SELECT row_version FROM tp_assessments WHERE id=?').get(a);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await row()).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await row()).row_version) };
   for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ws, tp, a)}/scope`, body)).status, 302);
-  assert.equal((await senior.session.post(`${aBase(ws, tp, a)}/confirm`, { row_version: String((await row()).row_version) })).status, 302);
   return { ws, tp, a };
 }
 

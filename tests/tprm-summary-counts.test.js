@@ -112,10 +112,9 @@ async function confirmed(ws, name) {
   assert.equal(started.status, 302);
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
   assert.equal((await s.post(`${aBase(ws, tp, a)}/scope`, body)).status, 302);
-  assert.equal((await (await sessionFor(senior)).post(`${aBase(ws, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   return { ws, tp, a };
 }
 
@@ -152,14 +151,15 @@ test('the supplier overview counts filed documents, what the client sees of them
   ]) assert.equal((await fileDoc(c.id, tp, f)).status, 302);
   await shareDoc(c.id, tp, 'ISO certificate');
 
-  const page = await (await sessionFor(consultant)).get(firmTp(c.id, tp));
+  const page = await (await sessionFor(consultant)).get(`${firmTp(c.id, tp)}?tab=documents`);
   assert.equal(page.status, 200);
-  const card = section(page.text, 'data-tprm-party-docs-card');
-  assert.match(card, /4 held, 1 shared with the client/);
-  assert.match(card, /<div class="fx-big">2 <span class="fx-of">expire in 12 months/);
-  assert.match(card, new RegExp(`Cyber cover ${day(ymd(34))}, Master agreement ${day(ymd(120))}`));
+  const at = page.text.indexOf('data-tprm-party-docs-card');
+  assert.ok(at >= 0, 'data-tprm-party-docs-card is on the page');
+  const card = page.text.slice(at, page.text.indexOf('</p>', at));
+  assert.match(card, /4 filed, 1 shared with the client/);
+  assert.match(card, new RegExp(`2 expire in the next 12 months: Cyber cover ${day(ymd(34))}, Master agreement ${day(ymd(120))}\\.`));
   assert.match(card, /1 already expired/);
-  assert.doesNotMatch(card, /Nothing expiring/);
+  assert.doesNotMatch(card, /Nothing expires/);
 
   const portal = await (await sessionFor(c.owner)).get(portalTp(c.id, tp));
   assert.equal(portal.status, 200);
@@ -183,22 +183,6 @@ test('the client Assurance box includes a certificate filed and shared with the 
   assert.match(box, new RegExp(`Valid to ${day(ymd(500))} <span class="cv-muted cv-small">from a shared document</span>`));
 });
 
-test('the register counts a filed document that expires within 90 days', async () => {
-  const c = await tprmClient('Summary Register Client');
-  const tp = await addThirdParty(c.id, 'Register Docs Co');
-  assert.equal((await fileDoc(c.id, tp, { kind: 'insurance_certificate', title: 'Cover note', expires_on: ymd(30) })).status, 302);
-  assert.equal((await fileDoc(c.id, tp, { kind: 'contract', title: 'Long contract', expires_on: ymd(400) })).status, 302);
-  const register = await (await sessionFor(consultant)).get(`/tprm/clients/${c.id}`);
-  assert.equal(register.status, 200);
-  assert.match(register.text, /<b>1<\/b><span>Third parties with a document expiring<\/span>/, (register.text.match(/.{0,200}document expiring/) || [''])[0]);
-  const gone = await addThirdParty(c.id, 'Exited Docs Co');
-  assert.equal((await fileDoc(c.id, gone, { kind: 'insurance_certificate', title: 'Old cover', expires_on: ymd(20) })).status, 302);
-  assert.equal((await fileDoc(c.id, gone, { kind: 'contract', title: 'Old contract', expires_on: ymd(25) })).status, 302);
-  await db.prepare("UPDATE tp_third_parties SET status = 'exited' WHERE id = ?").run(gone);
-  const later = await (await sessionFor(consultant)).get(`/tprm/clients/${c.id}`);
-  assert.match(later.text, /<b>1<\/b><span>Third parties with a document expiring<\/span>/, 'an exited supplier is left out, and two documents of one supplier count once');
-});
-
 test('the certificate that runs longest counts as assurance even when the questionnaire gave an older one', () => {
   const { mergeAssurance } = require('../lib/tprm/firm-party');
   const report = { kind: 'iso27001', expires_on: ymd(-40), period_end: null, check_status: 'accepted' };
@@ -215,18 +199,18 @@ test('the certificate that runs longest counts as assurance even when the questi
   assert.equal(merged.period_end, ymd(60));
 });
 
-test('Due for reassessment leaves out a supplier already being assessed', async () => {
+test('Needs starting leaves out a supplier already being assessed', async () => {
   const c = await tprmClient('Summary Due Client');
   const waiting = await addThirdParty(c.id, 'Waiting Due Co');
   const assessing = await addThirdParty(c.id, 'Assessing Due Co');
   await db.prepare(`UPDATE tp_third_parties SET last_assessment_date='2024-01-10', next_due_date='2025-01-10' WHERE id IN (?, ?)`).run(waiting, assessing);
   const started = await (await sessionFor(consultant)).post(`${firmTp(c.id, assessing)}/assessments`, {});
   assert.equal(started.status, 302);
-  const due = await (await sessionFor(consultant)).get(`/tprm/clients/${c.id}?view=due`);
+  const due = await (await sessionFor(consultant)).get(`/tprm/clients/${c.id}/reassessments`);
   assert.equal(due.status, 200);
-  assert.match(due.text, new RegExp(`data-tprm-row="${waiting}"`));
-  assert.doesNotMatch(due.text, new RegExp(`data-tprm-row="${assessing}"`));
-  assert.match(due.text, /Due for reassessment \(1\)/);
+  assert.match(due.text, new RegExp(`data-tprm-reassess-row="${waiting}" data-tprm-reassess-group="needs"`));
+  assert.match(due.text, new RegExp(`data-tprm-reassess-row="${assessing}" data-tprm-reassess-group="being"`));
+  assert.match(due.text, /data-tprm-reassess-needs="1"/);
 });
 
 test('firm home counts a client reassessment request apart from requests to add a supplier', async () => {
@@ -238,14 +222,13 @@ test('firm home counts a client reassessment request apart from requests to add 
   const asked = await owner.post(`${portalTp(c.id, tp)}/reassessment-requests`, { reason: 'They had an incident' });
   assert.equal(asked.status, 302, said(asked));
   assert.match(said(asked), /asked to reassess Request Reassess Co/);
-  const home = await client.get('/tprm');
+  const home = await client.get(`/tprm?client=${c.id}`);
   assert.equal(home.status, 200);
-  const you = section(home.text, 'data-tprm-hub-tile="you"');
-  assert.match(you, /Client requests to add<b>0<\/b>/);
-  assert.match(you, /Client requests to reassess<b>1<\/b>/);
+  const needs = section(home.text, 'data-tprm-my-work');
+  assert.match(needs, new RegExp(`data-tprm-work-item="request" data-tprm-work-party="${tp}"[\\s\\S]*?Start the reassessment the client asked for`));
+  assert.doesNotMatch(needs, /Add the third party the client asked for/);
   const card = section(home.text, `data-tprm-client-row="${c.id}"`);
-  assert.match(card, /data-tprm-client-requests="add">Requests to add<b>0<\/b>/);
-  assert.match(card, /data-tprm-client-requests="reassess">Requests to reassess<b>1<\/b>/);
+  assert.match(card, /<b>1<\/b> on you/);
 });
 
 test('the client page words a supplier assessed before the tool, never assessed, or exited honestly', async () => {
@@ -317,9 +300,9 @@ test('the agreed fix on the client issue thread reads as one sentence with its d
   assert.equal(draft.status, 302, said(draft));
   const rid = Number((await db.prepare(`SELECT id FROM tp_recommendations WHERE assessment_id=? ORDER BY id DESC LIMIT 1`).get(ctx.a)).id);
   const saved = await s.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/recommendations/${rid}`, { outcome: 'approve', residual_rating: 'medium', rationale: 'Adequate.',
-    valid_until: '2099-12-31', intent: 'submit', row_version: String((await recRow(rid)).row_version) });
+    valid_until: '2099-12-31', row_version: String((await recRow(rid)).row_version) });
   assert.equal(saved.status, 302, said(saved));
-  const issuedRes = await (await sessionFor(senior)).post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/recommendations/${rid}/issue`, { row_version: String((await recRow(rid)).row_version) });
+  const issuedRes = await s.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/recommendations/${rid}/issue`, { row_version: String((await recRow(rid)).row_version) });
   assert.equal(issuedRes.status, 302, said(issuedRes));
   assert.equal((await recRow(rid)).status, 'issued');
   await db.prepare(`INSERT INTO tp_issues (workspace_id, assessment_id, finding_id, title, body, status, agreed_fix, agreed_date, agreed_at, shared_by)
@@ -328,4 +311,24 @@ test('the agreed fix on the client issue thread reads as one sentence with its d
   assert.equal(page.status, 200);
   assert.match(page.text, /Fix agreed with the supplier:<\/b> Pilot on 10 terminals in December \(by 31 Jan 2027\)<\/p>/);
   assert.doesNotMatch(page.text, /December\., by/);
+});
+
+test('firm client page and client portal report matching in-use, exiting and not-in-use-yet counts', async () => {
+  const c = await tprmClient('Exiting Count Parity Client');
+  await addThirdParty(c.id, 'Parity Active Co', 'in_use');
+  const exitTp = await addThirdParty(c.id, 'Parity Exiting Co', 'in_use');
+  await addThirdParty(c.id, 'Parity Proposed Co', 'proposed');
+  await db.prepare(`UPDATE tp_third_parties SET status = 'exiting', exit_date = '2027-03-31', exit_reason = 'Planned exit' WHERE workspace_id = ? AND id = ?`).run(c.id, exitTp);
+
+  const firmPage = await (await sessionFor(consultant)).get(`/tprm/clients/${c.id}`);
+  assert.equal(firmPage.status, 200);
+  assert.match(firmPage.text, /3 third parties: 1 in use, 1 exiting, 1 not in use yet\./);
+
+  const clientHome = await (await sessionFor(c.owner)).get(`/workspaces/${c.id}/client-portal/third-party-risk`);
+  assert.equal(clientHome.status, 200);
+  assert.match(clientHome.text, /3 third parties · <span data-tprm-cv-in-use="1">1 in use<\/span> · <span data-tprm-cv-exiting="1">1 exiting<\/span> · 1 not in use yet/);
+
+  const clientParties = await (await sessionFor(c.owner)).get(`/workspaces/${c.id}/client-portal/third-party-risk/third-parties`);
+  assert.equal(clientParties.status, 200);
+  assert.match(clientParties.text, /3 third parties · <span data-tprm-cv-in-use="1">1 in use<\/span> · <span data-tprm-cv-exiting="1">1 exiting<\/span> · 1 not in use yet/);
 });

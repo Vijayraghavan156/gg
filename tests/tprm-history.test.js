@@ -8,7 +8,8 @@ const MODULES = ['questionnaires', 'vendor-answers', 'assurance-reports', 'evide
   'ai-review', 'contract-review', 'exit-plans', 'party-documents'];
 const CLIENT_REQUEST_ACTIONS = ['client_request.accepted', 'client_request.reassessment_requested'];
 const ASSESSMENT_ACTIONS = ['assessment.started', 'assessment.scope_saved', 'assessment.tier_proposed', 'assessment.tier_returned',
-  'assessment.tier_confirmed', 'assessment.cancelled', 'assessment.details_updated', 'recommendation.report_generated'];
+  'assessment.tier_confirmed', 'assessment.tier_set', 'assessment.tier_returned_to_lead', 'assessment.cancelled', 'assessment.details_updated',
+  'recommendation.report_generated'];
 
 function allActions() {
   const actions = new Set([...ASSESSMENT_ACTIONS, ...CLIENT_REQUEST_ACTIONS]);
@@ -72,9 +73,34 @@ test('self-approval, self-issue and the client decision keep their own words', (
     ev('client_decision.recorded', { outcome: 'approve', outcome_label: 'Approved', version: 1 }, { actor_name: 'Anita Rao' }),
   ], { tierLabel: t => ({ high: 'High' })[t] });
   assert.deepEqual(out.list.map(e => [e.text, e.extra]), [
-    ['Kabir confirmed tier High', { selfApproved: 'Self-approved by Kabir: Small engagement' }],
+    ['Kabir confirmed the criticality: High', { selfApproved: 'Self-approved by Kabir: Small engagement' }],
     ['Kabir issued recommendation version 1', { selfIssued: 'Self-issued by Kabir: Only consultant' }],
     ['Anita Rao recorded the client\'s decision: Approved (version 1)', { decision: 'Approved (version 1)' }],
+  ]);
+});
+
+test('second-person steps recorded before still read, and so does the move of waiting work back to its lead', () => {
+  const out = history.entries([
+    ev('assessment.tier_proposed', { final_tier: 'high' }),
+    ev('assessment.tier_returned', { comment: 'Check the data handled' }, { actor_name: 'Priya' }),
+    ev('assessment.tier_confirmed', { final_tier: 'high' }, { actor_name: 'Priya' }),
+    ev('assessment.tier_returned_to_lead', { final_tier: 'high', status: 'scoping' }, { actor_name: null }),
+    ev('assessment.tier_set', { final_tier: 'high' }),
+    ev('recommendation.submitted', { version: 1 }),
+    ev('recommendation.changes_requested', { version: 1, comment: 'Name the clause' }, { actor_name: 'Priya' }),
+    ev('recommendation.recalled', { version: 1 }),
+    ev('recommendation.returned_to_draft', { version: 1, status: 'draft' }, { actor_name: null }),
+  ], { tierLabel: t => ({ high: 'High' })[t] });
+  assert.deepEqual(out.list.map(e => e.text), [
+    'Kabir proposed the criticality: High',
+    'Priya sent the scope back: Check the data handled',
+    'Priya confirmed the criticality: High',
+    'The proposed criticality High went back to the lead to confirm',
+    'Kabir confirmed the criticality: High',
+    'Kabir sent recommendation version 1 for review',
+    'Priya asked for changes to recommendation version 1: Name the clause',
+    'Kabir recalled recommendation version 1 to draft',
+    'Recommendation version 1 went back to draft with its author',
   ]);
 });
 
@@ -88,10 +114,8 @@ test('client requests and supplier documents read as plain sentences, and the su
   assert.equal(say('party_document.shared', { title: 'ISO certificate' }), 'Priya shared the document "ISO certificate" with the client');
   assert.equal(say('party_document.unshared', { title: 'ISO certificate' }), 'Priya stopped sharing the document "ISO certificate" with the client');
   assert.equal(say('party_document.deleted', null, { title: 'Old policy' }), 'Priya deleted the document "Old policy"');
-  const view = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'views', 'tprm_third_party.ejs'), 'utf8');
-  const labels = view.slice(view.indexOf('const actionLabels = {'), view.indexOf('};', view.indexOf('const actionLabels = {')));
   for (const action of [...CLIENT_REQUEST_ACTIONS, ...Object.keys(require('../lib/tprm/party-documents').ACTION_LABELS)]) {
-    assert.match(labels, new RegExp(`'${action.replace('.', '\\.')}':`), `${action} has a label`);
+    assert.ok(history.SENTENCES[action], `${action} has a sentence on the supplier page`);
   }
 });
 
@@ -141,12 +165,12 @@ function partyChainActions() {
 }
 
 test('the supplier page has a plain label for every event recorded on a third party', () => {
-  const view = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'views', 'tprm_third_party.ejs'), 'utf8');
-  const start = view.indexOf('const actionLabels = {');
-  const labels = Function(`return ${view.slice(start + 'const actionLabels = '.length, view.indexOf('};', start) + 1)}`)();
   const actions = partyChainActions();
   assert.ok(actions.includes('vendor_person.added') && actions.includes('third_party.client_details_changed') && actions.includes('third_party.due_date_corrected'));
-  assert.deepEqual(actions.filter(a => !labels[a]), []);
-  for (const a of actions) assert.doesNotMatch(labels[a], /[a-z]_[a-z]|\.[a-z]/, `${a}: ${labels[a]}`);
+  assert.deepEqual(actions.filter(a => !history.SENTENCES[a]), []);
+  for (const a of actions) {
+    const text = history.entries([ev(a, {})]).list[0].text;
+    assert.doesNotMatch(text, /[a-z]_[a-z]|\.[a-z]/, `${a}: ${text}`);
+  }
 });
 

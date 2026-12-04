@@ -1,0 +1,72 @@
+<%
+  const sc = P.scoping;
+  const svc = P.servicesInScope;
+  const showServices = P.part === 'services' || serviceErrors.length > 0;
+  const designationText = { keep_client_designation: "Kept the client's designation (Critical)", use_scored_tier: 'Used the scored criticality' };
+%>
+<div class="rg-split">
+  <div>
+    <% if (a && (a.status === 'scoping' || (errors && errors.length))) { %>
+      <div class="sp-legacy"><%- include('tprm_assessment_scope') %></div>
+    <% } else if (sc) { %>
+      <div class="fh-box" data-tprm-scoping-how>
+        <div class="fh-box-head"><h2 class="fh-h2">How the criticality was set</h2><p class="fh-cap" data-tprm-confirmed-note><%= sc.sentence %></p></div>
+        <table class="fh-table sp-qa">
+          <thead><tr><th scope="col">Question</th><th scope="col">Answer</th><th scope="col"><span class="sr-only">Effect</span></th></tr></thead>
+          <tbody>
+            <% sc.criticality.forEach(r => { %>
+              <tr class="<%= r.deciding ? 'sp-deciding' : '' %>" data-tprm-scoping-row="<%= r.id %>"<%- r.deciding ? ' data-tprm-deciding' : '' %>>
+                <td><%= r.text %></td>
+                <td data-label="Answer"><% if (r.deciding) { %><b><%= r.answer %></b><% } else { %><%= r.answer %><% } %></td>
+                <td><% if (r.deciding) { %><%- sq(String(r.tier || '').toLowerCase()) %>This answer set the criticality<% } %></td>
+              </tr>
+            <% }) %>
+            <% sc.context.forEach(r => { %>
+              <tr data-tprm-scoping-row="<%= r.id %>"><td><%= r.text %> <span class="fh-s">About the service; it does not change the criticality</span></td><td data-label="Answer"><%= r.answer %></td><td></td></tr>
+            <% }) %>
+          </tbody>
+        </table>
+        <p class="fh-note fh-muted">The scoping is fixed once the criticality is confirmed. To change it, start a new review.</p>
+      </div>
+    <% } else { %>
+      <div class="fh-box"><div class="fh-box-head"><h2 class="fh-h2">How the criticality was set</h2></div>
+        <p class="fh-empty" data-tprm-scoping-empty><%= a ? 'This review was cancelled before the criticality was confirmed.' : 'No review has started. The scoping questions come with the first review: their answers set the criticality.' %></p></div>
+    <% } %>
+
+    <details class="fh-box sp-more" id="services"<%= showServices ? ' open' : '' %> data-tprm-services-section>
+      <summary class="fh-box-head"><h2 class="fh-h2">Services <span class="rg-tab-n"><%= services.length %></span></h2><p class="fh-cap">What <%= t.name %> provides to <%= tpClient.name %>; a review covers at least one</p></summary>
+      <div class="fh-pad sp-stack"><%- include('tprm_supplier_services') %></div>
+    </details>
+  </div>
+
+  <div>
+    <div class="fh-box rg-side" data-tprm-scoping-tier>
+      <div class="fh-box-head"><h2 class="fh-h2">Criticality</h2>
+        <dl class="rg-kv sp-kv">
+          <div><dt>Criticality</dt><dd data-tprm-final-tier><%- sq(P.about.tier) %><%= P.about.tier === 'none' ? 'Not set' : tp.TIER_LABELS[P.about.tier] %></dd></div>
+          <% if (sc && sc.explanation) { %><div><dt>Why</dt><dd><%= sc.explanation %></dd></div><% } %>
+          <% if (a && a.override_direction && a.override_direction !== 'none') { %><div data-tprm-override-summary><dt>Adjusted</dt><dd><%= a.override_direction === 'raise' ? 'Raised' : 'Lowered' %> from <%= tp.TIER_LABELS[a.scored_tier] || '-' %>: <%= a.override_reason %></dd></div><% } %>
+          <% if (a && a.client_designation_choice) { %><div data-tprm-designation-summary><dt>Client's designation</dt><dd><%= designationText[a.client_designation_choice] %></dd></div><% } %>
+          <% if (sc && sc.proposed && sc.proposed !== sc.confirmed) { %><div><dt>Proposed</dt><dd><%= sc.proposed %></dd></div><% } %>
+          <% if (sc && sc.confirmed) { %><div><dt>Confirmed</dt><dd><%= sc.confirmed %></dd></div><% } %>
+          <% if (a && a.self_approval_reason) { %><div data-tprm-self-approved><dt>Self-approved</dt><dd><%= a.self_approval_reason %></dd></div><% } %>
+          <div><dt>Client's label</dt><dd><%= t.client_label || 'Not given' %></dd></div>
+        </dl>
+      </div>
+    </div>
+    <div class="fh-box rg-side" data-tprm-scoping-services>
+      <div class="fh-box-head"><h2 class="fh-h2"><%= svc.length === 1 ? 'Service in scope' : 'Services in scope' %></h2>
+        <% if (!svc.length) { %><p class="fh-cap">No service recorded yet.</p><% } %>
+        <% svc.forEach(s => { %>
+          <p class="sp-p"><%= s.description %></p>
+          <dl class="rg-kv sp-kv">
+            <div><dt>Hosted in</dt><dd><%= s.hosting_countries || 'Not recorded' %></dd></div>
+            <div><dt>Contract</dt><dd><%= s.contract_start || s.contract_end ? (s.contract_start ? tpf.day(s.contract_start) : '-') + ' to ' + (s.contract_end ? tpf.day(s.contract_end) : '-') : 'Not recorded' %></dd></div>
+            <div><dt>Sole source</dt><dd><%= s.sole_source ? 'Yes' : 'No' %></dd></div>
+          </dl>
+        <% }) %>
+        <a href="<%= P.base %>?tab=scoping&amp;part=services#services" data-tprm-edit-services><%= canManage ? 'Edit services' : 'See services' %></a>
+      </div>
+    </div>
+  </div>
+</div>

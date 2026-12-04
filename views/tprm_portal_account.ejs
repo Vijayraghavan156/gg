@@ -46,6 +46,11 @@
           <input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="email" value="<%= user.email %>">
           To change it, we email you a link that works for one hour. <button class="cv-btn cv-btn-s" type="submit">Email me the link</button>
         </form></dd></div>
+      <div><dt>Sessions</dt><dd>
+        <form method="POST" action="/account/sign-out-everywhere" data-sign-out-everywhere>
+          <input type="hidden" name="_csrf" value="<%= csrf %>">
+          End every active sign-in on all browsers and devices. <button class="cv-btn cv-btn-s" type="submit">Sign out everywhere</button>
+        </form></dd></div>
     </dl>
   </section>
 </div>
@@ -66,7 +71,7 @@
     <dl class="cv-kv"><% team.consultants.forEach(c => { %><div data-tprm-cv-team-consultant="<%= c.id %>"><dt><%= c.is_lead ? 'Lead' : 'Team' %></dt><dd><%= c.name || c.email %><span class="cv-s cv-block"><%= c.is_lead ? 'Engagement lead' : 'Consultant' %><% if (c.email) { %> · <a href="mailto:<%= c.email %>">Email</a><% } %></span></dd></div><% }) %></dl><% } %>
     <h2 class="cv-mt" style="padding-top:8px" data-tprm-cv-activity>Recent activity</h2>
     <% if (!activity.length) { %><p class="cv-muted" data-tprm-cv-activity-empty>Nothing recent.</p><% } %>
-    <dl class="cv-kv cv-mt"><% activity.forEach(a => { %><div data-tprm-cv-activity-item="<%= a.kind %>"><dt><%= day(a.at) %></dt><dd><a href="<%= a.href %>"><%= a.title %></a><% if (a.text) { %><span class="cv-s cv-block"><%= a.text %></span><% } %></dd></div><% }) %></dl>
+    <dl class="cv-kv cv-mt"><% activity.forEach(a => { %><div data-tprm-cv-activity-item="<%= a.kind %>"><dt><%= tpf.dayTime(asDate(a.at), { zone: true }) || day(a.at) %></dt><dd><a href="<%= a.href %>"><%= a.title %></a><% if (a.text) { %><span class="cv-s cv-block"><%= a.text %></span><% } %></dd></div><% }) %></dl>
   </section>
 </div>
 

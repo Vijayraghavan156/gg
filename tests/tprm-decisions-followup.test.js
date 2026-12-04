@@ -181,10 +181,9 @@ async function confirmed(name, { status = 'proposed' } = {}) {
   assert.equal(started.status, 302);
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ws, tp, a)}/scope`, body)).status, 302);
-  assert.equal((await senior.session.post(`${aBase(ws, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   const res = await consultant.session.post(`${aBase(ws, tp, a)}/details`, {
     client_decision_owner_id: String(main.owner.id), due_date: '', row_version: String((await assessmentRow(a)).row_version) });
   assert.equal(res.status, 302);
@@ -208,12 +207,12 @@ async function createDraft(ctx, session = consultant.session) {
 
 async function submit(ctx, rid, outcome = 'approve', { session = consultant.session, extra = {} } = {}) {
   const res = await session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}`, {
-    ...draftBody(outcome, extra), intent: 'submit', row_version: String((await recRow(rid)).row_version) });
+    ...draftBody(outcome, extra), row_version: String((await recRow(rid)).row_version) });
   assert.equal(res.status, 302);
   return res;
 }
 
-async function issue(ctx, rid, session = senior.session) {
+async function issue(ctx, rid, session = consultant.session) {
   return await session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/issue`, { row_version: String((await recRow(rid)).row_version) });
 }
 
@@ -269,7 +268,7 @@ async function assertUnfrozen(ctx, label) {
   return row;
 }
 
-test('item 9: evidence and findings freeze from submission; recall, changes requested and a revised version unfreeze them; release stays allowed', async () => {
+test('item 9: evidence and findings freeze once the recommendation is issued; a revised version unfreezes them; release stays allowed', async () => {
   const ctx = await confirmed('Freeze Co');
   const file = await uploadOne(ctx, 'freeze-a.txt');
   const toRelease = await uploadOne(ctx, 'freeze-b.txt');
@@ -279,8 +278,11 @@ test('item 9: evidence and findings freeze from submission; recall, changes requ
   await assertUnfrozen(ctx, 'draft');
 
   await submit(ctx, rid);
-  assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_in_review');
-  await assertFrozen(ctx, { file, finding, label: 'in review' });
+  assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_draft');
+  await assertUnfrozen(ctx, 'saved draft');
+  assert.equal((await issue(ctx, rid)).status, 302);
+  assert.equal((await recRow(rid)).status, 'issued');
+  await assertFrozen(ctx, { file, finding, label: 'issued' });
   let page = await allSteps(consultant.session, aBase(ctx.ws, ctx.tp, ctx.a));
   assert.match(page.text, /data-tprm-evidence-frozen/);
   assert.match(page.text, /data-tprm-release-form/, 'release is still offered');
@@ -296,20 +298,6 @@ test('item 9: evidence and findings freeze from submission; recall, changes requ
   await assert.rejects(db.prepare(`INSERT INTO tp_evidence (workspace_id, assessment_id, original_name, stored_path, size_bytes, sha256)
     VALUES (?, ?, 'x.txt', ?, 1, ?)`).run(ctx.ws, ctx.a, 'fu-sql-' + crypto.randomBytes(4).toString('hex'), 'a'.repeat(64)), /frozen/);
 
-  r = await consultant.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/recall`, { row_version: String((await recRow(rid)).row_version) });
-  assert.equal(r.status, 302);
-  await assertUnfrozen(ctx, 'recalled');
-  await submit(ctx, rid);
-  await assertFrozen(ctx, { file, finding, label: 'resubmitted' });
-
-  r = await senior.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/request-changes`, { comment: 'Add the SOC 2 report.', row_version: String((await recRow(rid)).row_version) });
-  assert.equal(r.status, 302);
-  await assertUnfrozen(ctx, 'changes requested');
-
-  await submit(ctx, rid);
-  assert.equal((await issue(ctx, rid)).status, 302);
-  assert.equal((await recRow(rid)).status, 'issued');
-  await assertFrozen(ctx, { file, finding, label: 'issued' });
   assert.equal((await decide(ctx.ws, rid, { outcome: 'request_more_information', rationale: 'Pen test report please.' })).status, 302);
   assert.equal((await assessmentRow(ctx.a)).status, 'information_requested');
   await assertFrozen(ctx, { file, finding, label: 'information requested' });
@@ -340,7 +328,7 @@ test('item 9: withdrawing an unissued first version unfreezes; withdrawing a rev
   await uploadOne(ctx, 'withdraw-a.txt');
   const rid = await createDraft(ctx);
   await submit(ctx, rid);
-  assert.equal((await upload(ctx, 'withdraw-frozen.txt')).status, 409);
+  assert.equal((await upload(ctx, 'withdraw-draft.txt')).status, 302, 'a saved draft does not freeze the evidence');
   let res = await consultant.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/withdraw`, { reason: 'Rethink', row_version: String((await recRow(rid)).row_version) });
   assert.equal(res.status, 302);
   assert.equal((await assessmentRow(ctx.a)).status, 'tier_confirmed');
@@ -357,15 +345,14 @@ test('item 9: withdrawing an unissued first version unfreezes; withdrawing a rev
   assert.equal((await upload(ctx, 'withdraw-refrozen.txt')).status, 409, 'frozen again with the issued version');
 });
 
-test('the recall and hand-over forms are CSRF-protected', async () => {
+test('the hand-over form is CSRF-protected', async () => {
   const ctx = await confirmed('Csrf Followup Co');
   const rid = await createDraft(ctx);
   await submit(ctx, rid);
   const rv = String((await recRow(rid)).row_version);
-  assert.equal((await consultant.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/recall`, { row_version: rv }, { csrf: false })).status, 403);
   assert.equal((await client.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/reassign`, { author_id: String(consultant2.id), row_version: rv }, { csrf: false })).status, 403);
   const row = await recRow(rid);
-  assert.deepEqual([row.status, Number(row.author_id)], ['in_review', consultant.id]);
+  assert.deepEqual([row.status, Number(row.author_id)], ['draft', consultant.id]);
 });
 
 test('item 9: a cancelled assessment refuses release too (route, domain, database)', async () => {
@@ -385,7 +372,7 @@ test('item 9: a cancelled assessment refuses release too (route, domain, databas
   assert.equal((await evRow(file.id)).released_to_client, false);
 });
 
-test('item 10: a manager hands a recommendation to another consultant; maker-checker holds', async () => {
+test('item 10: a manager hands a recommendation to another consultant, who then issues it', async () => {
   const ctx = await confirmed('Handover Co');
   const rid = await createDraft(ctx);
   const actorM = { ...(await actorFor(managerUser(), ctx.ws)) };
@@ -418,77 +405,16 @@ test('item 10: a manager hands a recommendation to another consultant; maker-che
   assert.equal(res.status, 403, 'the previous author no longer edits it');
 
   await submit(ctx, rid, 'approve', { session: consultant2.session });
-  res = await senior.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/request-changes`, { comment: 'Tighten the rationale.', row_version: String((await recRow(rid)).row_version) });
-  assert.equal((await recRow(rid)).status, 'changes_requested');
-  res = await client.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/reassign`, { author_id: String(senior.id), row_version: String((await recRow(rid)).row_version) });
-  assert.equal(res.status, 302);
-  let row = await recRow(rid);
-  assert.deepEqual([Number(row.author_id), row.status, row.reviewer_id, row.review_comment], [senior.id, 'draft', null, null]);
-  ev1 = (await chain(ctx.ws, ctx.a)).filter(e => e.action === 'recommendation.reassigned').pop();
-  assert.equal(ev1.after_state.review_reset, true);
-  assert.equal(ev1.before_state.review_comment, 'Tighten the rationale.', 'the reset review is kept in the event');
-  assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_draft');
-  await submit(ctx, rid, 'approve', { session: senior.session });
-  assert.equal((await issue(ctx, rid, senior.session)).status, 403, 'the new author never reviews');
-
-  res = await client.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/reassign`, { author_id: String(consultant.id), row_version: String((await recRow(rid)).row_version) });
-  assert.equal(res.status, 302);
-  row = await recRow(rid);
-  assert.deepEqual([Number(row.author_id), row.status], [consultant.id, 'in_review']);
-  assert.equal((await issue(ctx, rid, senior.session)).status, 302, 'the former author may now review it');
-  assert.equal((await recRow(rid)).status, 'issued');
+  assert.equal((await issue(ctx, rid, consultant.session)).status, 403, 'the previous author no longer issues it');
+  assert.equal((await issue(ctx, rid, consultant2.session)).status, 302, 'the new author issues it alone');
+  const row = await recRow(rid);
+  assert.deepEqual([row.status, Number(row.author_id), Number(row.reviewer_id)], ['issued', consultant2.id, consultant2.id]);
 
   res = await client.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/reassign`, { author_id: String(consultant2.id), row_version: String((await recRow(rid)).row_version) });
   assert.equal(res.status, 409);
   await assert.rejects(rec.reassign(db, actorM, ctx.tp, ctx.a, rid, { author_id: consultant2.id, row_version: (await recRow(rid)).row_version }, { lookup: lookup() }),
     e => e.status === 409);
-  await assert.rejects(db.prepare('UPDATE tp_recommendations SET author_id = ? WHERE id = ?').run(consultant2.id, rid), /author changes only before issue/);
-  const ctx2 = await confirmed('Handover Check Co');
-  const r2 = await createDraft(ctx2);
-  await submit(ctx2, r2);
-  await senior.session.post(`${rBase(ctx2.ws, ctx2.tp, ctx2.a)}/${r2}/request-changes`, { comment: 'More', row_version: String((await recRow(r2)).row_version) });
-  await assert.rejects(db.prepare('UPDATE tp_recommendations SET author_id = ? WHERE id = ?').run(senior.id, r2), /maker_checker/);
-  assert.deepEqual(await events.verifyChains(db, ctx.ws), []);
-});
-
-test('item 11: the author recalls an in-review recommendation to draft before any review action', async () => {
-  const ctx = await confirmed('Recall Co');
-  const rid = await createDraft(ctx);
-  let res = await consultant.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/recall`, { row_version: String((await recRow(rid)).row_version) });
-  assert.equal(res.status, 409, 'a draft is not in review');
-  await submit(ctx, rid);
-  const staleIssue = String((await recRow(rid)).row_version);
-  let queue = await senior.session.get('/tprm/review');
-  assert.match(queue.text, new RegExp(`data-tprm-review-recommendation="${rid}"`));
-  let page = await allSteps(consultant.session, aBase(ctx.ws, ctx.tp, ctx.a));
-  assert.match(page.text, /data-tprm-rec-recall-form/);
-  assert.doesNotMatch((await allSteps(consultant2.session, aBase(ctx.ws, ctx.tp, ctx.a))).text, /data-tprm-rec-recall-form/);
-  res = await consultant2.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/recall`, { row_version: staleIssue });
-  assert.equal(res.status, 403, 'only the author recalls');
-
-  res = await consultant.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/recall`, { row_version: staleIssue });
-  assert.equal(res.status, 302);
-  assert.match(toast(res), /recalled to draft/);
-  const rows = await recsOf(ctx.a);
-  assert.deepEqual(rows.map(r => [Number(r.id), r.version, r.status]), [[rid, 1, 'draft']], 'same row and version, no new one');
-  assert.equal(rows[0].submitted_at, null);
-  assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_draft');
-  const recalled = (await chain(ctx.ws, ctx.a)).find(e => e.action === 'recommendation.recalled');
-  assert.equal(recalled.actor_user_id, consultant.id);
-  assert.equal(recalled.after_state.status, 'draft');
-  queue = await senior.session.get('/tprm/review');
-  assert.doesNotMatch(queue.text, new RegExp(`data-tprm-review-recommendation="${rid}"`), 'the queue no longer lists it');
-  assert.equal((await senior.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/issue`, { row_version: staleIssue })).status, 409,
-    'the reviewer\'s stale issue form is refused');
-  await submit(ctx, rid, 'approve', { extra: { rationale: 'Revised before review.' } });
-  await senior.session.post(`${rBase(ctx.ws, ctx.tp, ctx.a)}/${rid}/request-changes`, { comment: 'One more thing.', row_version: String((await recRow(rid)).row_version) });
-  await assert.rejects(rec.recall(db, await actorFor(consultant, ctx.ws), ctx.tp, ctx.a, rid, { row_version: (await recRow(rid)).row_version }),
-    e => e.status === 409, 'changes requested is not in review');
-  await submit(ctx, rid);
-  assert.equal((await issue(ctx, rid)).status, 302);
-  await assert.rejects(rec.recall(db, await actorFor(consultant, ctx.ws), ctx.tp, ctx.a, rid, { row_version: (await recRow(rid)).row_version }),
-    e => e.status === 409, 'an issued recommendation is not recalled');
-  await assert.rejects(db.prepare(`UPDATE tp_recommendations SET status = 'draft' WHERE id = ?`).run(rid), /immutable/);
+  await assert.rejects(db.prepare('UPDATE tp_recommendations SET author_id = ? WHERE id = ?').run(consultant.id, rid), /author changes only before issue/);
   assert.deepEqual(await events.verifyChains(db, ctx.ws), []);
 });
 
@@ -501,16 +427,15 @@ test('item 12: cancelling withdraws an unissued recommendation, and is refused o
   let row = await recRow(r1);
   assert.deepEqual([row.status, row.withdraw_reason, Number(row.withdrawn_by)], ['withdrawn', 'Assessment cancelled', consultant.id]);
   const actions = (await chain(c1.ws, c1.a)).map(e => e.action);
-  assert.deepEqual(actions.slice(-2), ['recommendation.withdrawn', 'assessment.cancelled']);
+  assert.deepEqual(actions.slice(-3), ['recommendation.withdrawn', 'assessment.cancelled', 'assessment.stage_changed']);
 
-  const c2 = await confirmed('Cancel Review Co');
+  const c2 = await confirmed('Cancel Saved Draft Co');
   const r2 = await createDraft(c2);
   await submit(c2, r2);
   res = await client.post(`${aBase(c2.ws, c2.tp, c2.a)}/cancel`, { reason: 'Duplicate', row_version: String((await assessmentRow(c2.a)).row_version) });
   assert.equal(res.status, 302);
   row = await recRow(r2);
   assert.deepEqual([row.status, row.withdraw_reason, Number(row.withdrawn_by)], ['withdrawn', 'Assessment cancelled', managerId]);
-  assert.doesNotMatch((await senior.session.get('/tprm/review')).text, new RegExp(`data-tprm-review-recommendation="${r2}"`));
 
   const c3 = await confirmed('Cancel Issued Co');
   const r3 = await createDraft(c3);
@@ -567,11 +492,12 @@ test('item 13: "valid until" is required for approve and approve with conditions
   let page = await allSteps(consultant.session, aBase(ctx.ws, ctx.tp, ctx.a));
   assert.match(page.text, /data-tprm-rec-valid-until-hint/);
   assert.match(page.text, /optional for &#34;Do not onboard&#34;|optional for "Do not onboard"/);
-  let res = await submit(ctx, rid, 'approve', { extra: { valid_until: '' } });
+  await submit(ctx, rid, 'approve', { extra: { valid_until: '' } });
+  let res = await issue(ctx, rid);
   assert.match(toast(res), /valid until/, 'approve needs it');
   assert.equal((await recRow(rid)).status, 'draft');
   await submit(ctx, rid, 'reject', { extra: { valid_until: '' } });
-  assert.equal((await recRow(rid)).status, 'in_review');
+  assert.equal((await recRow(rid)).status, 'draft');
   assert.equal((await issue(ctx, rid)).status, 302);
   let row = await recRow(rid);
   assert.deepEqual([row.status, row.valid_until], ['issued', null]);
@@ -598,11 +524,11 @@ test('item 13: "valid until" is required for approve and approve with conditions
   const ctx3 = await confirmed('Db Date Co');
   const r3 = await createDraft(ctx3);
   await db.prepare(`UPDATE tp_recommendations SET outcome = 'approve', residual_rating = 'low', rationale = 'r' WHERE id = ?`).run(r3);
-  await assert.rejects(db.prepare(`UPDATE tp_recommendations SET status = 'in_review', submitted_at = now() WHERE id = ?`).run(r3),
-    /tp_recommendations_complete/);
+  const issueSql = `UPDATE tp_recommendations SET status = 'issued', submitted_at = now(), reviewer_id = author_id, reviewed_at = now(), issued_at = now() WHERE id = ?`;
+  await assert.rejects(db.prepare(issueSql).run(r3), /tp_recommendations_complete/);
   await db.prepare(`UPDATE tp_recommendations SET outcome = 'reject' WHERE id = ?`).run(r3);
-  await db.prepare(`UPDATE tp_recommendations SET status = 'in_review', submitted_at = now() WHERE id = ?`).run(r3);
-  assert.equal((await recRow(r3)).status, 'in_review');
+  await db.prepare(issueSql).run(r3);
+  assert.equal((await recRow(r3)).status, 'issued');
 });
 
 test('items 14 and 15 (unchanged): an expired recommendation cannot be approved; the client asks for more information', async () => {

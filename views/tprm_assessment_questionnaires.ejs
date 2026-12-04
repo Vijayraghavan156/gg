@@ -43,8 +43,9 @@
             <div class="tprm-row-actions">
               <% if (['submitted', 'under_review', 'closed'].includes(it.status) && !it.notReturned) { %><a class="btn btn-secondary btn-xs" href="<%= qlReview(it) %>" data-tprm-questionnaire-review="<%= it.id %>">Review answers</a><% } %>
               <% if (it.canRevoke && it.remindTo) { %>
-                <form method="POST" action="<%= qlActionBase(it) %>/remind" class="tpu-inline" data-tprm-questionnaire-remind="<%= it.id %>">
+                <form method="POST" action="<%= qlActionBase(it) %>/email-preview" class="tpu-inline" data-tprm-questionnaire-remind="<%= it.id %>">
                   <input type="hidden" name="_csrf" value="<%= qlCsrf %>">
+                  <input type="hidden" name="preview_kind" value="vendor_reminder_7">
                   <button class="btn btn-secondary btn-xs" type="submit">Remind</button>
                 </form>
               <% } %>
@@ -61,8 +62,9 @@
                 </details>
               <% } %>
               <% if (it.canLink && !it.activeLink && it.lastLink) { %>
-                <form method="POST" action="<%= qlActionBase(it) %>/links" class="tpu-inline" data-tprm-questionnaire-reopen="<%= it.id %>">
+                <form method="POST" action="<%= qlActionBase(it) %>/email-preview" class="tpu-inline" data-tprm-questionnaire-reopen="<%= it.id %>">
                   <input type="hidden" name="_csrf" value="<%= qlCsrf %>">
+                  <input type="hidden" name="preview_kind" value="vendor_invitation">
                   <input type="hidden" name="row_version" value="<%= it.rowVersion %>">
                   <input type="hidden" name="recipient_name" value="<%= it.lastLink.recipient_name %>">
                   <input type="hidden" name="recipient_email" value="<%= it.lastLink.recipient_email %>">

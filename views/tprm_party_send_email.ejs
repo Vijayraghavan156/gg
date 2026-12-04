@@ -1,0 +1,59 @@
+<%- include('partials/header', { title: 'Send an email · ' + thirdParty.name, user, active }) %>
+<% const csrf = typeof csrfToken !== 'undefined' ? csrfToken : ''; %>
+<div class="fh em" data-tprm-area data-tprm-send-email-page="<%= thirdParty.id %>">
+<nav class="rg-crumbs" aria-label="Breadcrumb"><a href="/tprm">Third-party risk</a><span aria-hidden="true"> / </span><a href="/tprm/clients/<%= tpClient.id %>"><%= tpClient.name %></a><span aria-hidden="true"> / </span><a href="<%= tpHref %>"><%= thirdParty.name %></a><span aria-hidden="true"> / </span><span aria-current="page">Send an email</span></nav>
+<div class="fh-head">
+  <div>
+    <h1 class="fh-title"><%= confirm ? 'Send "' + confirm.name + '"?' : 'Send an email' %></h1>
+    <p class="fh-sub"><%= confirm ? 'Check who gets it and what it says, then send it. It goes once; sending it again the same day is not possible.' : 'Your firm\'s emails that are sent by hand. Pick one to see who would get it before anything is sent.' %></p>
+  </div>
+</div>
+
+<% if (!confirm) { %>
+<section class="em-box" aria-label="Emails sent by hand" data-tprm-send-email-list>
+  <% if (!choices.length) { %>
+  <p class="em-p fh-muted" data-tprm-send-email-none>Your firm has no emails that are sent by hand and turned on. A manager can add one in Settings, Emails.</p>
+  <% } else { %>
+  <ul class="em-send-list">
+    <% choices.forEach(c => { %>
+    <li data-tprm-send-email-choice="<%= c.id %>">
+      <% if (c.blocked) { %><span><%= c.name %></span><span class="fh-s"><%= c.blocked %></span>
+      <% } else { %><a href="<%= sendHref %>?email=<%= c.id %>"><%= c.name %></a><span class="fh-s">To <%= c.who.charAt(0).toLowerCase() + c.who.slice(1) %></span><% } %>
+    </li>
+    <% }) %>
+  </ul>
+  <% } %>
+  <p class="em-inline em-mt"><a class="fh-btn" href="<%= tpHref %>">Back to <%= thirdParty.name %></a></p>
+</section>
+<% } else { %>
+<div class="em-grid">
+  <section class="em-box em-main" aria-labelledby="em-send-who" data-tprm-send-email-confirm="<%= confirm.id %>">
+    <h2 class="fh-h2" id="em-send-who">Who gets it</h2>
+    <% if (confirm.people.length) { %>
+    <ul class="em-send-list"><% confirm.people.forEach(p => { %><li><%= p.name || p.email %><%= p.name ? ' (' + p.email + ')' : '' %><span class="fh-s"><%= p.as %></span></li><% }) %></ul>
+    <% } %>
+    <% (confirm.notes || []).forEach(n => { %><p class="fh-s"><%= n %></p><% }) %>
+    <% if (confirm.blocked) { %>
+    <p class="em-p" data-tprm-send-email-blocked>It cannot be sent: <%= confirm.blocked %>.</p>
+    <% } else if (!confirm.people.length) { %>
+    <p class="em-p" data-tprm-send-email-blocked>Nobody can be reached for <%= thirdParty.name %>, so it cannot be sent.</p>
+    <% } %>
+    <form method="POST" action="<%= sendHref %>/<%= confirm.id %>/send" class="em-inline em-mt">
+      <input type="hidden" name="_csrf" value="<%= csrf %>">
+      <% if (!confirm.blocked && confirm.people.length) { %><button class="fh-btn fh-btn--accent" type="submit" data-tprm-send-email-go>Send it now</button><% } %>
+      <a class="fh-btn" href="<%= sendHref %>">Choose another</a>
+      <a class="fh-btn" href="<%= tpHref %>">Cancel</a>
+    </form>
+    <p class="fh-s">It signs off with your signature, and is recorded in the third party's history.</p>
+  </section>
+  <aside class="em-side">
+    <section class="em-box" aria-labelledby="em-send-prev">
+      <h2 class="fh-h2" id="em-send-prev">What it says</h2>
+      <p class="fh-s em-to">As the first person above gets it. The link in the preview is an example and opens nothing.</p>
+      <% if (!confirm.blocked && confirm.people.length) { %><iframe class="em-frame" title="Preview of <%= confirm.name %>" sandbox src="<%= sendHref %>/<%= confirm.id %>/preview" data-tprm-send-email-frame></iframe><% } %>
+    </section>
+  </aside>
+</div>
+<% } %>
+</div>
+<%- include('partials/footer') %>

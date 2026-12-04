@@ -158,6 +158,7 @@ test('only the TPRM area and the client service switch reach TPRM code or tables
     path.join('routes', 'workspaces.js'), 'server.js']);
   allowedTprmImports.add(path.join('routes', 'tprm-register.js'));
   allowedTprmImports.add(path.join('routes', 'tprm-assessments.js'));
+  allowedTprmImports.add(path.join('routes', 'tprm-supplier-page.js'));
   allowedTprmImports.add(path.join('routes', 'tprm-evidence.js'));
   allowedTprmImports.add(path.join('routes', 'tprm-recommendations.js'));
   allowedTprmImports.add(path.join('routes', 'tprm-questionnaires.js'));

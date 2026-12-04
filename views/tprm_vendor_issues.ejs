@@ -38,7 +38,7 @@
       <div class="vq-card vq-card--start">
         <section class="vq-start">
           <header class="vq-card-head"><p class="vq-section-where">Issues</p><h2 class="vq-section-title">What the reviewer found</h2></header>
-          <p class="vq-start-lead" data-vendor-issues-readers>The reviewer reads your replies here. <%= p.clientName %> sees these issues and your replies once it has the reviewer's recommendation.</p>
+          <p class="vq-start-lead" data-vendor-issues-readers>Your replies here are shared with the reviewer and <%= p.clientName %>. Private notes between <%= p.clientName %> and the reviewer are never shown here.</p>
           <% if (!p.issues.length) { %><p class="vq-start-note" data-vendor-issues-empty>None. If the reviewer finds something you need to fix, it shows here and we email you.</p><% } %>
         </section>
       </div>
@@ -66,7 +66,7 @@
               <ol class="vq-ithread" data-vendor-issue-thread>
                 <% i.messages.forEach(m => { %>
                   <li data-vendor-issue-message="<%= m.mine ? 'third_party' : 'firm' %>">
-                    <p class="vq-ithread-by"><strong><%= m.name %></strong><span><%= fmtWhen(m.at) %></span></p>
+                    <p class="vq-ithread-by"><strong><%= m.name %></strong><span><%= fmtWhen(m.at) %> · Visible to you, the reviewer and <%= p.clientName %></span></p>
                     <% if (m.proposedFix) { %>
                       <p class="vq-ithread-label">Proposed fix</p>
                       <p class="vq-pre" data-vendor-issue-proposed><%= m.proposedFix %></p>

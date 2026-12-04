@@ -61,10 +61,9 @@ async function linked(ws, name) {
   const started = await consultant.session.post(`/tprm/clients/${ws}/third-parties/${tp}/assessments`, {});
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ws, tp, a)}/scope`, body)).status, 302);
-  assert.equal((await senior.session.post(`${aBase(ws, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   const qb = `${aBase(ws, tp, a)}/questionnaire`;
   assert.equal((await consultant.session.post(qb, {})).status, 302);
   const q = await db.prepare('SELECT row_version FROM tp_questionnaires WHERE assessment_id=?').get(a);
@@ -99,6 +98,7 @@ test.before(async () => {
   db = require('../db').db;
   welcome = require('../lib/tprm/welcome');
   firmId = (await db.prepare('SELECT id FROM firms ORDER BY id LIMIT 1').get()).id;
+  await db.prepare("UPDATE firms SET name = 'Welcome Advisory LLP' WHERE id = ?").run(firmId);
   consultant = await makeUser('welcome-consultant@test.local', { name: 'Casey Consultant' });
   senior = await makeUser('welcome-senior@test.local', { role: 'senior_consultant', name: 'Sam Senior' });
   consultant.session = await signIn(consultant);
@@ -246,7 +246,7 @@ test('the settings forms and the supplier fold work without JavaScript', async (
   assert.ok(form, 'a plain POST form');
   assert.match(form, /type="radio" name="welcome_mode" value="default"/);
   assert.match(form, /type="radio" name="welcome_mode" value="own"/);
-  assert.match(form, /<button class="btn btn-primary btn-sm" type="submit" data-tprm-welcome-save>/);
+  assert.match(form, /<button class="fh-btn" type="submit" data-tprm-welcome-save>/);
   assert.match(form, /<div data-tprm-welcome-live hidden><\/div>/, 'the live preview only appears with JavaScript');
   const firm = await client.get(FIRM_PAGE);
   assert.match(firm.text, /<form method="POST" action="\/tprm\/settings\/letterhead\/welcome" class="panel-pad tpu-form" data-tprm-welcome-form>/);

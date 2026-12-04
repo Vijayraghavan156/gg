@@ -150,8 +150,8 @@ test('the consultants see it in the request queue and accepting starts a reasses
   const home = await c.get(`/tprm/clients/${A.id}`);
   assert.match(home.text, new RegExp(`data-tprm-client-request="${rid}"`));
   assert.match(home.text, /Reassess Payments Co/);
-  const firmHome = await c.get('/tprm');
-  assert.match(firmHome.text, /Reassess at the client&#39;s request|Reassess at the client's request/);
+  const firmHome = await c.get(`/tprm?client=${A.id}`);
+  assert.match(firmHome.text, /data-tprm-work-item="request"[\s\S]*?Start the reassessment the client asked for/);
   const page = await c.get(`/tprm/clients/${A.id}/requests/${rid}`);
   assert.equal(page.status, 200);
   assert.match(page.text, /data-tprm-client-request-kind="reassessment"/);

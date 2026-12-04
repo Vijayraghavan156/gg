@@ -118,7 +118,9 @@
 
     <div class="inv-meta">
       <dl>
-        <dt>Firm</dt><dd><%= invitation.firm_name || '-' %></dd>
+        <% if (invitation.firm_name) { %>
+          <dt>Firm</dt><dd><%= invitation.firm_name %></dd>
+        <% } %>
         <dt>Role</dt>
         <dd>
           <%
@@ -142,6 +144,16 @@
       <div class="alert alert-err"><%= error %></div>
     <% } %>
 
+    <% if (typeof signedInUser !== 'undefined' && signedInUser) { %>
+      <div class="alert alert-err" role="alert" data-invite-signed-in-warning>
+        You are currently signed in as <strong><%= signedInUser.name || signedInUser.email %></strong> (<%= signedInUser.email %>).
+        Sign out first before accepting this invitation for <strong><%= invitation.email %></strong>.
+      </div>
+      <form method="POST" action="/invite/<%= token %>/sign-out" class="auth-form" data-invite-sign-out>
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <button type="submit" class="btn-primary">Sign out and continue</button>
+      </form>
+    <% } else { %>
     <form method="POST" action="/invite/<%= token %>" class="auth-form">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>">
       <div class="field">
@@ -155,15 +167,16 @@
       </div>
       <div class="field">
         <label for="password">Password</label>
-        <input type="password" id="password" name="password" required minlength="8" autocomplete="new-password">
-        <span class="hint">Minimum 8 characters.</span>
+        <input type="password" id="password" name="password" required minlength="12" autocomplete="new-password">
+        <span class="hint">At least 12 characters, mixing letters with numbers or punctuation, and not a common password.</span>
       </div>
       <div class="field">
         <label for="password2">Confirm password</label>
-        <input type="password" id="password2" name="password2" required minlength="8" autocomplete="new-password">
+        <input type="password" id="password2" name="password2" required minlength="12" autocomplete="new-password">
       </div>
       <button type="submit" class="btn-primary">Set password and sign in</button>
     </form>
+    <% } %>
   </div>
 </body>
 </html>

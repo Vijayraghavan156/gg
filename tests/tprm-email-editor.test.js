@@ -106,100 +106,38 @@ test('wording saved in the simple form renders exactly as before', () => {
   assert.match(rich.text, /https:\/\/app\.example\/x/);
 });
 
-test('the editor page: one page per supplier or client email; team emails keep the simple form', async () => {
+test('the live preview shows unsaved changes as the email, as plain text, or as a copy; anyone who can see emails can preview', async () => {
   const m = await sessionFor(manager);
-  const page = await m.get(`${BASE}/edit`);
-  assert.equal(page.status, 200);
-  assert.match(page.text, /data-tprm-email-editor-page="vendor_reminder_7"/);
-  const pick = (page.text.match(/<select[^>]*data-tprm-email-field[\s\S]*?<\/select>/) || [''])[0];
-  assert.match(pick, /value="due"/);
-  assert.match(pick, /value="contact"[^>]*>The reviewer to write to/);
-  assert.equal((await m.get('/tprm/settings/emails/consultant_submitted/edit')).status, 404);
-  const list = await m.get('/tprm/settings/emails');
-  assert.match(list.text, /href="\/tprm\/settings\/emails\/vendor_reminder_7\/edit"/);
-  assert.doesNotMatch(list.text, /data-tprm-email-form="vendor_reminder_7"/);
-  assert.match(list.text, /data-tprm-email-form="consultant_submitted"/);
-  const c = await sessionFor(consultant);
-  const ro = await c.get(`${BASE}/edit`);
-  assert.equal(ro.status, 200);
-  assert.doesNotMatch(ro.text, /name="intent" value="save"/);
-  assert.equal((await c.post(`${BASE}/edit`, { intent: 'save', opening: 'x' })).status, 403);
-});
-
-test('save, earlier versions, put back and going back to the standard', async () => {
-  const m = await sessionFor(manager);
-  const first = await m.post(`${BASE}/edit`, { intent: 'save', subject: 'First {client}', headline: '', opening: 'Hello **{name}**.', closing: '' });
-  assert.equal(first.status, 302, toastOf(first));
-  assert.match(toastOf(first), /Email saved/);
-  let shown = await m.get(`${BASE}/preview`);
-  assert.match(shown.text, /Hello <strong>Priya Shah<\/strong>\./);
-  assert.match(String(shown.headers['content-security-policy']), /sandbox/);
-  const row = async () => db.prepare('SELECT subject, opening, format, row_version FROM tp_email_templates WHERE firm_id = ? AND kind = ?').get(firmId, KIND);
-  const second = await m.post(`${BASE}/edit`, { intent: 'save', subject: 'Second', opening: '- one\n- two', closing: '', row_version: String((await row()).row_version) });
-  assert.equal(second.status, 302, toastOf(second));
-  assert.equal((await row()).format, 'rich');
-  const versions = await db.prepare('SELECT id, subject, is_standard FROM tp_email_template_versions WHERE firm_id = ? AND kind = ? ORDER BY id').all(firmId, KIND);
-  assert.deepEqual(versions.map(v => v.subject), ['First {client}', 'Second']);
-  const page = await m.get(`${BASE}/edit`);
-  assert.match(page.text, new RegExp(`data-tprm-email-version="${versions[0].id}"[\\s\\S]*?Put this back`));
-  assert.match((await m.get(`${BASE}/preview?v=${versions[0].id}`)).text, /Hello <strong>/);
-  const back = await m.post(`${BASE}/versions/${versions[0].id}/restore`, { row_version: String((await row()).row_version) });
-  assert.match(toastOf(back), /Earlier version put back/);
-  assert.equal((await row()).subject, 'First {client}');
-  const reset = await m.post(`${BASE}/edit`, { intent: 'reset', row_version: String((await row()).row_version) });
-  assert.match(toastOf(reset), /standard wording/);
-  assert.ok(!(await row()));
-  const last = await db.prepare('SELECT is_standard FROM tp_email_template_versions WHERE firm_id = ? AND kind = ? ORDER BY id DESC LIMIT 1').get(firmId, KIND);
-  assert.equal(last.is_standard, true);
-  const again = await m.post(`${BASE}/versions/${versions[1].id}/restore`, {});
-  assert.match(toastOf(again), /put back/);
-  assert.equal((await row()).subject, 'Second');
-  shown = await m.get(`${BASE}/preview?as=text`);
-  assert.match(shown.text, /^- one$/m);
-});
-
-test('a bad link keeps the wording on the page and says what to fix', async () => {
-  const m = await sessionFor(manager);
-  const res = await m.post(`${BASE}/edit`, { intent: 'save', subject: '', opening: 'Read [this](http://plain.example) {nonsense}', closing: '' });
-  assert.equal(res.status, 400);
-  assert.match(res.text, /data-tprm-email-errors[\s\S]*?must start with https:\/\//);
-  assert.match(res.text, /\{nonsense\} is not something this email can fill in/);
-  assert.match(res.text, /<textarea[^>]*name="opening"[^>]*>Read \[this\]\(http:\/\/plain\.example\) \{nonsense\}<\/textarea>/);
-  const preview = await m.post(`${BASE}/preview`, { opening: '[x](javascript:alert(1))' });
-  assert.equal(preview.status, 200);
-  assert.match(preview.text, /Fix these before the preview can show/);
-  assert.doesNotMatch(preview.text, /href="javascript/);
-});
-
-test('the live preview shows unsaved wording as the email or as plain text', async () => {
-  const m = await sessionFor(manager);
-  const html = await m.post(`${BASE}/preview`, { subject: 'Draft for {client}', opening: 'Write to {contact}.\n\n- Item A', closing: '' });
+  const html = await m.post(`${BASE}/preview`, { 'subject[v0]': 'Draft for {client}', 'new_block[text]': 'Write to {contact}.\n\n- Item A', days: '7', min_open_on: '1', min_open: '8', letterhead: '1', button_on: '1' });
   assert.equal(html.status, 200);
   assert.match(String(html.headers['content-security-policy']), /sandbox/);
   assert.match(html.text, /Write to Kabir Mehta at <a href="mailto:kabir@firm\.example"/);
-  const text = await m.post(`${BASE}/preview`, { subject: 'Draft for {client}', opening: 'See [the guide](https://firm.example/g).\n\n- Item A', closing: '', as: 'text' });
+  const text = await m.post(`${BASE}/preview`, { 'subject[v0]': 'Draft for {client}', 'new_block[text]': 'See [the guide](https://firm.example/g).', days: '7', min_open_on: '1', min_open: '8', letterhead: '1', button_on: '1', as: 'text' });
   assert.match(text.text, /Subject: Draft for Konkan Coastal Bank/);
   assert.match(text.text, /See the guide \(https:\/\/firm\.example\/g\)\./);
-  assert.match(text.text, /^- Item A$/m);
+  const bad = await m.post(`${BASE}/preview`, { 'new_block[text]': '[x](javascript:alert(1))', days: '7' });
+  assert.equal(bad.status, 200);
+  assert.match(bad.text, /Fix these before the preview can show/);
+  assert.doesNotMatch(bad.text, /href="javascript/);
   const c = await sessionFor(consultant);
-  assert.equal((await c.post(`${BASE}/preview`, { opening: 'x' })).status, 200, 'anyone who can see the emails can preview');
+  assert.equal((await c.post(`${BASE}/preview`, { days: '7' })).status, 200, 'anyone who can see the emails can preview');
 });
 
-test('send me a test email: goes only to the manager, with sample details, and keeps the unsaved wording', async () => {
+test('send me a test email: goes only to the manager, with the example details, and keeps the unsaved changes', async () => {
   const m = await sessionFor(manager);
   const before = (await db.prepare('SELECT COUNT(*)::int AS n FROM tp_events').get()).n;
-  const res = await m.post(`${BASE}/edit`, { intent: 'test', subject: 'Test me {client}', opening: 'Unsaved **words** with [a link](https://firm.example/t).', closing: '' });
+  const res = await m.post(`${BASE}/edit`, { intent: 'test', 'subject[v0]': 'Test me {client}', 'new_block[text]': 'Unsaved **words** with [a link](https://firm.example/t).', days: '7', min_open_on: '1', min_open: '8', letterhead: '1', button_on: '1' });
   assert.equal(res.status, 200);
   assert.match(res.text, /data-tprm-email-notice[^>]*>Test email sent to editor-manager@test\.local/);
-  assert.match(res.text, /name="subject" maxlength="200" value="Test me \{client\}"/);
+  assert.match(res.text, /name="subject\[v0\]" value="Test me \{client\}"/);
   const sent = await db.prepare(`SELECT to_email, subject, body_html, body_text FROM email_outbox WHERE related_type = ? ORDER BY id DESC LIMIT 1`).get(`tprm_test:${KIND}`);
   assert.equal(sent.to_email, manager.email);
-  assert.equal(sent.subject, 'Test: Test me Konkan Coastal Bank');
+  assert.match(sent.subject, /^Test: Test me /);
   assert.match(sent.body_html, /Unsaved <strong>words<\/strong>/);
   assert.match(sent.body_text, /a link \(https:\/\/firm\.example\/t\)/);
   assert.equal((await db.prepare('SELECT COUNT(*)::int AS n FROM tp_events').get()).n, before, 'no assessment history is written');
-  const saved = await db.prepare('SELECT subject FROM tp_email_templates WHERE firm_id = ? AND kind = ?').get(firmId, KIND);
-  assert.notEqual(saved && saved.subject, 'Test me {client}', 'a test does not save');
+  const saved = await db.prepare('SELECT config FROM tp_email_templates WHERE firm_id = ? AND kind = ?').get(firmId, KIND);
+  assert.ok(!saved, 'a test does not save');
 });
 
 test('the invitation uses the formatted wording, with {due} and {contact}', async () => {
@@ -224,16 +162,28 @@ test('wording saved before the editor existed becomes the first version, so it c
   await db.prepare(`INSERT INTO tp_email_templates (firm_id, kind, subject, opening, updated_by) VALUES (?, ?, ?, ?, ?)`).run(firmId, kind, 'Old subject', 'Old *plain* words', manager.id);
   const m = await sessionFor(manager);
   const page = await m.get(`/tprm/settings/emails/${kind}/edit`);
-  assert.match(page.text, /<textarea[^>]*name="opening"[^>]*>Old \\\*plain\\\* words<\/textarea>/, 'old asterisks stay literal in the editor');
+  assert.match(page.text, /<textarea[^>]*>Old \\\*plain\\\* words<\/textarea>/, 'old asterisks stay literal in the editor');
+  assert.match(page.text, /name="subject\[v0\]" value="Old subject"/);
   const rv = (await db.prepare('SELECT row_version FROM tp_email_templates WHERE firm_id = ? AND kind = ?').get(firmId, kind)).row_version;
-  assert.equal((await m.post(`/tprm/settings/emails/${kind}/edit`, { intent: 'save', subject: 'New subject', opening: 'New', row_version: String(rv) })).status, 302);
-  const versions = await db.prepare('SELECT id, subject, format FROM tp_email_template_versions WHERE firm_id = ? AND kind = ? ORDER BY id').all(firmId, kind);
-  assert.deepEqual(versions.map(v => [v.subject, v.format]), [['Old subject', 'plain'], ['New subject', 'rich']]);
+  const body = { intent: 'save', row_version: String(rv), 'subject[v0]': 'New subject', letterhead: '1' };
+  for (const [i, x] of require('../lib/tprm/email-standard').standardWording(kind).blocks.entries()) {
+    body[`block[b${i}][type]`] = x.type;
+    if (x.text) body[`block[b${i}][text]`] = x.text;
+    if (x.when) body[`block[b${i}][when]`] = x.when;
+    if (x.otherwise) body[`block[b${i}][otherwise]`] = '1';
+  }
+  body['small[v0]'] = 'You do not need to do anything else.';
+  const res = await m.post(`/tprm/settings/emails/${kind}/edit`, body);
+  assert.equal(res.status, 302, toastOf(res));
+  const versions = await db.prepare('SELECT id, subject, format, config FROM tp_email_template_versions WHERE firm_id = ? AND kind = ? ORDER BY id').all(firmId, kind);
+  assert.deepEqual(versions.map(v => v.subject), ['Old subject', null]);
+  assert.equal(versions[1].config.wording.subject[0].text, 'New subject');
   const back = await m.post(`/tprm/settings/emails/${kind}/versions/${versions[0].id}/restore`, {});
   assert.match(toastOf(back), /put back/);
-  const row = await db.prepare('SELECT subject, opening, format FROM tp_email_templates WHERE firm_id = ? AND kind = ?').get(firmId, kind);
-  assert.deepEqual([row.subject, row.opening, row.format], ['Old subject', 'Old *plain* words', 'plain']);
+  const row = await db.prepare('SELECT subject, opening, format, config FROM tp_email_templates WHERE firm_id = ? AND kind = ?').get(firmId, kind);
+  assert.deepEqual([row.subject, row.opening, row.format, row.config], ['Old subject', 'Old *plain* words', 'plain', null]);
   assert.match((await m.get(`/tprm/settings/emails/${kind}/preview`)).text, /Old \*plain\* words/);
+  await db.prepare('DELETE FROM tp_email_templates WHERE firm_id = ? AND kind = ?').run(firmId, kind);
 });
 
 test('the migration copies wording saved earlier into the versions list', async () => {
@@ -245,4 +195,15 @@ test('the migration copies wording saved earlier into the versions list', async 
   await db.exec(sql.slice(sql.indexOf('INSERT INTO tp_email_template_versions')));
   const rows = await db.prepare('SELECT kind, subject FROM tp_email_template_versions WHERE firm_id = ? AND kind IN (?, ?)').all(firmId, kind, 'consultant_submitted');
   assert.deepEqual(rows.map(r => [r.kind, r.subject]), [[kind, 'Before the editor']], 'once, and not for team emails');
+});
+
+test('migration 189 gives team emails saved earlier a first version too, once', async () => {
+  await db.prepare(`DELETE FROM tp_email_template_versions WHERE firm_id = ? AND kind = 'consultant_client_decided'`).run(firmId);
+  await db.prepare(`INSERT INTO tp_email_templates (firm_id, kind, subject, updated_by) VALUES (?, 'consultant_client_decided', 'Team words', ?)`).run(firmId, manager.id);
+  const sql = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'migrations', '189_tprm_email_rules.sql'), 'utf8');
+  await db.exec(sql);
+  await db.exec(sql);
+  const rows = await db.prepare(`SELECT subject FROM tp_email_template_versions WHERE firm_id = ? AND kind = 'consultant_client_decided'`).all(firmId);
+  assert.deepEqual(rows.map(r => r.subject), ['Team words']);
+  await db.prepare(`DELETE FROM tp_email_templates WHERE firm_id = ? AND kind = 'consultant_client_decided'`).run(firmId);
 });

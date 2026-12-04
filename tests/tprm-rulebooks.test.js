@@ -133,10 +133,9 @@ async function confirmed(ws, name, services) {
   assert.equal(started.status, 302, toast(started));
   const ctx = { ws, tp, a: idIn(started.location, /assessments\/(\d+)/) };
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(ctx.a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(ctx.a)).row_version) };
   for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ctx)}/scope`, body)).status, 302);
-  assert.equal((await senior.session.post(`${aBase(ctx)}/confirm`, { row_version: String((await assessmentRow(ctx.a)).row_version) })).status, 302);
   assert.equal((await assessmentRow(ctx.a)).status, 'tier_confirmed');
   return ctx;
 }
@@ -180,10 +179,11 @@ function request(method, urlPath, { body = null, headers = {} } = {}) {
 const vget = token => request('GET', `/vendor/q/${token}`);
 const aftOf = text => (String(text).replace(/<form[^>]*data-vendor-sign-out[\s\S]*?<\/form>/g, '').match(/name="_aft" value="([^"]+)"/) || [])[1];
 
-function multipart(fields) {
+function multipart(fields, files = []) {
   const boundary = '----tprmrb' + crypto.randomBytes(8).toString('hex');
   const parts = [];
   for (const [k, v] of fields) parts.push(`--${boundary}`, `Content-Disposition: form-data; name="${k}"`, '', String(v));
+  for (const f of files) parts.push(`--${boundary}`, `Content-Disposition: form-data; name="${f.field || 'files'}"; filename="${f.filename}"`, `Content-Type: ${f.type || 'text/plain'}`, '', f.content);
   parts.push(`--${boundary}--`, '');
   return { body: parts.join('\r\n'), headers: { 'content-type': `multipart/form-data; boundary=${boundary}` } };
 }
@@ -718,10 +718,14 @@ test('preparing pins the ticked rulebooks; later ticks and edits change nothing 
   assert.ok(withAi.sections.some(s => s.kind === 'module' && s.title === 'AI Services'), 'AI Services added');
   assert.deepEqual(rbSections(withAi), rbSections(after), 'the regulatory sections stay when AI Services is added');
 
+  const docAft = aftOf((await request('GET', `/vendor/q/${token}?view=documents`)).text);
+  const docForm = multipart([['_aft', docAft], ['desc_1', '']], [{ field: 'doc_file_1', filename: 'evidence-pack.txt', content: 'supporting policy evidence', type: 'text/plain' }]);
+  assert.equal((await request('POST', `/vendor/q/${token}/documents`, { body: docForm.body, headers: docForm.headers })).status, 303);
+  const docId = Number((await db.prepare(`SELECT id FROM tp_evidence WHERE assessment_id=? AND original_name='evidence-pack.txt' ORDER BY id DESC LIMIT 1`).get(ctx.a)).id);
   const answers = {};
   for (const id of idsOf(withAi)) {
     const row = BANK.questions.find(x => x.id === id) || {};
-    answers[id] = completeAnswer(row, id, { ref: `Policy for ${id}`, date: '2026-01-15' });
+    answers[id] = completeAnswer(row, id, { ref: `Policy for ${id}`, date: '2026-01-15', ...(row.evidence_mandatory ? { pick: [docId] } : {}) });
   }
   answers['AIS-01'] = { r: 'yes' };
   answers['RBI-02'] = { r: 'no', d: 'Backups are kept in Singapore.' };
@@ -783,7 +787,7 @@ test('contract checklist: the pinned rulebooks add their clauses; a checklist st
 test('data location: services hosted outside the required country are flagged on the third-party and assessment pages', async () => {
   const ws = await tprmClient('Rulebook Location Client');
   const plain = await addThirdParty(ws, 'Plain Ltd', [{ description: 'Hosting', hosting_countries: 'Singapore' }]);
-  assert.doesNotMatch((await consultant.session.get(`/tprm/clients/${ws}/third-parties/${plain}`)).text, /data-tprm-data-location/);
+  assert.doesNotMatch((await consultant.session.get(`/tprm/clients/${ws}/third-parties/${plain}?tab=data-location`)).text, /data-tprm-data-location/);
   assert.equal((await tick(ws, ['india_baseline', 'rbi_commercial_banks'])).status, 302);
   const services = [
     { description: 'Core hosting', hosting_countries: 'India, Singapore' },
@@ -792,7 +796,7 @@ test('data location: services hosted outside the required country are flagged on
     { description: 'Support desk' },
   ];
   const ctx = await confirmed(ws, 'Located Ltd', services);
-  const tpPage = await consultant.session.get(`/tprm/clients/${ws}/third-parties/${ctx.tp}`);
+  const tpPage = await consultant.session.get(`/tprm/clients/${ws}/third-parties/${ctx.tp}?tab=data-location`);
   assert.equal(tpPage.status, 200);
   assert.match(tpPage.text, /data-tprm-data-location data-tprm-data-location-flags="1"/);
   const core = (await db.prepare(`SELECT id FROM tp_services WHERE third_party_id=? AND description='Core hosting'`).get(ctx.tp)).id;

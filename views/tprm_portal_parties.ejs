@@ -16,7 +16,7 @@
 %>
 <%- include('tprm_client_top', { title: 'Third parties', cvNav: 'parties' }) %>
 <div class="cv-head" data-tprm-portal-home>
-  <div><h1>Third parties</h1><p class="cv-sub"><%= ct.total %> third part<%= ct.total === 1 ? 'y' : 'ies' %> · <span data-tprm-cv-in-use="<%= ct.inUse %>"><%= ct.inUse %> in use</span> · <%= ct.proposed %> not in use yet</p></div>
+  <div><h1>Third parties</h1><p class="cv-sub"><%= ct.total %> third part<%= ct.total === 1 ? 'y' : 'ies' %> · <span data-tprm-cv-in-use="<%= ct.inUse %>"><%= ct.inUse %> in use</span><% if (ct.exiting) { %> · <span data-tprm-cv-exiting="<%= ct.exiting %>"><%= ct.exiting %> exiting</span><% } %> · <%= ct.proposed %> not in use yet</p></div>
   <div class="cv-actions">
     <a class="cv-btn" href="<%= base %>/register.csv<%= qs({ page: 1 }) %>" data-tprm-cv-export>Export to CSV</a>
     <% if (canRequest) { %><a class="cv-btn cv-btn-p" href="<%= base %>/requests/new" data-tprm-cv-new-request>Request a new third party</a><% } %>
@@ -73,9 +73,9 @@
     <tr data-tprm-portal-row="<%= r.id %>" data-tprm-approval="<%= ap.state %>">
       <td><a class="cv-name" href="<%= self %>/<%= r.id %>" data-tprm-cv-party="<%= r.id %>"><%= r.name %></a><% if (r.category) { %><span class="cv-s cv-block"><%= r.category %></span><% } %></td>
       <td style="white-space:nowrap"><%- sq(r.current_tier) %><%= r.current_tier ? C.CRITICALITY_LABELS[r.current_tier] : 'Not set' %><%= r.tier_source === 'provisional_from_client_label' && r.current_tier ? ' (provisional)' : '' %><span class="cv-arrow">→</span><% if (rec && rec.residual_rating) { %><%- sq(rec.residual_rating) %><%= C.CRITICALITY_LABELS[rec.residual_rating] %><% } else { %><span class="cv-s">not yet</span><% } %></td>
-      <td data-tprm-cv-stage="<%= r.stage.key %>" data-tprm-cv-board-stage="<%= r.board || 'exited' %>"><%= r.status === 'exited' ? 'Ended' : (r.status === 'in_use' ? 'In use' : 'Not in use yet') + ' · ' + (r.board === 'firm_review' ? page.labels[r.board] : String(page.labels[r.board] || '').toLowerCase()) %>
+      <td data-tprm-cv-stage="<%= r.stage.key %>" data-tprm-cv-board-stage="<%= r.board || 'exited' %>"><% const boardWords = r.board === 'firm_review' ? page.labels[r.board] : String(page.labels[r.board] || '').toLowerCase(); %><%= r.status === 'exited' ? 'Ended' : r.status === 'exiting' ? r.stage.label + (['scoping', 'supplier', 'firm_review', 'decision'].includes(r.board) ? ' · ' + boardWords : '') : (r.status === 'in_use' ? 'In use' : 'Not in use yet') + ' · ' + boardWords %>
         <% if (ap.pending && ap.pending !== 'in_progress') { %><span class="cv-block"><%- status(ap.pendingLabel, ap.pendingTone, 'data-tprm-pending="' + escapeHtml(ap.pending) + '"') %></span>
-        <% } else if ((r.board === 'decided' || (r.board === 'not_started' && r.status === 'in_use')) && !(ap.conditions && ap.conditions.state === 'overdue')) { %><%- include('partials/tprm_status', { text: ap.label, tone: ap.tone, attrs: 'data-tprm-approval-label', as: 'div' }) %><% } %>
+        <% } else if (r.status !== 'exiting' && (r.board === 'decided' || (r.board === 'not_started' && r.status === 'in_use')) && !(ap.conditions && ap.conditions.state === 'overdue')) { %><%- include('partials/tprm_status', { text: ap.label, tone: ap.tone, attrs: 'data-tprm-approval-label', as: 'div' }) %><% } %>
         <% if (ap.conditions && !ap.pending && ap.conditions.state !== 'met') { %><%- include('partials/tprm_status', { text: ap.conditions.label, tone: ap.conditions.state === 'overdue' ? 'problem' : 'attention', attrs: 'data-tprm-portal-conditions-state="' + escapeHtml(ap.conditions.state) + '"', as: 'div' }) %><% } %>
         <% if (due && ['overdue', 'due_today'].includes(due.key)) { %><%- include('partials/tprm_status', { text: due.label, tone: due.tone, attrs: 'data-tprm-portal-due="' + escapeHtml(due.key) + '"', as: 'div' }) %><% } %>
       </td>

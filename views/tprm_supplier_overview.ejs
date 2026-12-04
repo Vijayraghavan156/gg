@@ -1,0 +1,117 @@
+<%
+  const ac = P.answers.counts;
+  const order = ['satisfactory', 'partially_satisfactory', 'unsatisfactory', 'not_reviewed'];
+  const pct = n => (ac.total ? (n / ac.total * 100).toFixed(2) : 0);
+  const recent = P.history.rows.slice(0, 4);
+  const part = P.part;
+  const showPeople = ['people', 'details'].includes(part);
+%>
+<div class="rg-split">
+  <div>
+    <div class="fh-box" data-tprm-todo>
+      <div class="fh-box-head"><h2 class="fh-h2">What needs doing</h2><p class="fh-cap">In order; each opens the place to do it</p></div>
+      <% if (!P.todo.length) { %><p class="fh-empty" data-tprm-todo-empty><%= t.status === 'exited' ? 'Exited third parties are not assessed.' : 'Nothing is waiting on your team.' %></p><% } else { %>
+      <ol class="sp-todo">
+        <% P.todo.forEach((x, i) => { %>
+          <li data-tprm-todo-item>
+            <span class="sp-todo-n"><%= i + 1 %></span>
+            <div><span class="sp-todo-t"><%= x.text %></span><% if (x.sub) { %><span class="fh-s<%= x.late ? ' fh-late' : '' %>"><%= x.sub %></span><% } %></div>
+            <div class="sp-todo-do">
+              <% if (x.start && canManage && startType) { %>
+                <form method="POST" action="<%= tpHref %>/assessments" class="fh-inline" data-tprm-todo-start>
+                  <input type="hidden" name="_csrf" value="<%= csrf %>">
+                  <button class="fh-btn<%= i === 0 && !(P.action && P.action.kind === 'start') ? ' fh-btn--accent' : '' %>" type="submit">Start the review</button>
+                </form>
+              <% } else if (x.href && x.button) { %><a class="fh-btn" href="<%= x.href %>"><%= x.button %></a><% } %>
+            </div>
+          </li>
+        <% }) %>
+      </ol>
+      <% } %>
+    </div>
+
+    <% if (ac.total) { %>
+    <div class="fh-box" data-tprm-answers-bar>
+      <div class="fh-box-head"><h2 class="fh-h2">Answers so far</h2><p class="fh-cap"><%= ac.total %> answers submitted<%= P.answers.submittedAt ? ' ' + tpf.day(P.answers.submittedAt) : '' %></p></div>
+      <div class="fh-pad sp-pad-top0">
+        <div class="fh-bar sp-bar" role="img" aria-label="<%= order.map(k => P.conclusionWords[k] + ' ' + ac[k]).join(', ') %>">
+          <% order.filter(k => ac[k]).forEach(k => { %><span style="width:<%= pct(ac[k]) %>%;background:<%= P.conclusionColours[k] %>"></span><% }) %>
+        </div>
+        <p class="fh-legend sp-legend"><% order.forEach(k => { %><span><i style="background:<%= P.conclusionColours[k] %>"></i><%= P.conclusionWords[k] %> <%= ac[k] %></span><% }) %></p>
+        <% if (P.answers.ai) { const sm = P.answers.ai; %><p class="fh-cap" data-tprm-ai-line>Brevis checked <%= sm.marked === sm.total ? 'all ' + sm.total : sm.marked + ' of ' + sm.total %> on <%= tpf.day(sm.runAt) %>: <%= sm.checks.answers_question %> answer the question, <%= sm.checks.partly_answers %> partly, <%= sm.checks.does_not_answer %> do not.</p><% } %>
+      </div>
+    </div>
+    <% } %>
+
+    <div class="fh-box" data-tprm-recent>
+      <div class="fh-box-head"><h2 class="fh-h2">Recent activity</h2><p class="fh-cap">Latest <%= recent.length %> of <%= P.history.total %> · <a href="<%= P.base %>?tab=history">see all in History</a></p></div>
+      <% if (!recent.length) { %><p class="fh-empty">Nothing has happened yet.</p><% } else { %>
+      <table class="fh-table sp-feed"><tbody>
+        <% recent.forEach(e => { %><tr><td class="fh-when"><%= tpf.day(e.at).replace(/ \d{4}$/, '') %> <%= tpf.time(e.at, { zone: false }) %></td><td><%= e.text %></td></tr><% }) %>
+      </tbody></table>
+      <% } %>
+    </div>
+
+    <details class="fh-box sp-more" id="people"<%= showPeople ? ' open' : '' %> data-tprm-people-section>
+      <summary class="fh-box-head"><h2 class="fh-h2">People and review details</h2><p class="fh-cap">Your team, the review's lead and decision owner, and the people at <%= t.name %></p></summary>
+      <div class="fh-pad sp-stack">
+        <%- include('tprm_supplier_team') %>
+        <% if (a) { %><div id="details-panel"><%- include('tprm_assessment_details') %></div><% } %>
+        <%- include('tprm_supplier_people') %>
+      </div>
+    </details>
+
+    <% if (t.status === 'in_use') { %>
+    <details class="fh-box sp-more" id="early-reassessment"<%= part === 'early-reassessment' ? ' open' : '' %> data-tprm-early-section>
+      <summary class="fh-box-head"><h2 class="fh-h2">Early reassessment</h2><p class="fh-cap">Record a breach, a change of ownership or of AI provider; it brings the next review forward</p></summary>
+      <div class="fh-pad sp-stack">
+        <%- include('tprm_third_party_trigger', { actionLabels, open: true }) %>
+        <p class="fh-cap" data-tprm-trigger-events-link>Every trigger recorded, with the due date it set: <a href="<%= tpHref %>/triggers">Trigger events</a>.</p>
+      </div>
+    </details>
+    <% } %>
+  </div>
+
+  <div>
+    <div class="fh-box rg-side" data-tprm-about>
+      <div class="fh-box-head"><h2 class="fh-h2">About them</h2>
+        <dl class="rg-kv sp-kv">
+          <% if (P.about.service) { %><div><dt>Service</dt><dd><%= P.about.service %></dd></div><% } %>
+          <div><dt>Status</dt><dd><%= P.about.status %></dd></div>
+          <div><dt>Criticality</dt><dd><%- sq(P.about.tier) %><%= P.about.tier === 'none' ? 'Not set' : tp.TIER_LABELS[P.about.tier] %><%= P.about.tierNote ? ', ' + P.about.tierNote : '' %></dd></div>
+          <% if (P.about.why) { %><div><dt>Why</dt><dd><%= P.about.why %></dd></div><% } %>
+          <div><dt>Last decision</dt><dd data-tprm-approval="<%= approval ? approval.state : 'none' %>"><%= P.about.decision %></dd></div>
+          <% if (approval && approval.label && approval.state !== 'not_yet_assessed' && approval.state !== 'awaiting_approval') { %><div><dt>Approval</dt><dd><%= approval.label %></dd></div><% } %>
+        </dl>
+        <details class="rg-details" data-tprm-facts>
+          <summary class="rg-link">More about them</summary>
+          <dl class="rg-kv sp-kv">
+            <% [['Legal name', t.legal_name], ['Registration number', t.registration_number], ['Category', t.category], ["Client's label", t.client_label], ['Country', t.country], ['Website', t.website],
+                ['Primary contact', [t.primary_contact_name, t.primary_contact_email].filter(Boolean).join(', ')], ['Client designation', t.client_designated_critical ? 'The client designates it as Critical' : 'None'],
+                ['Business unit', t.business_unit], ['Volume', t.service_volume]].forEach(([k, v]) => { %><div><dt><%= k %></dt><dd><%= v || '-' %></dd></div><% }) %>
+            <div data-tprm-client-owner-fact><dt>Owner at the client</dt><dd><%= clientOwner ? clientOwner.name : '-' %></dd></div>
+            <div><dt>Last assessed</dt><dd><%= t.last_assessment_date ? tpf.day(t.last_assessment_date) : '-' %></dd></div>
+          </dl>
+        </details>
+      </div>
+    </div>
+    <div class="fh-box rg-side" data-tprm-people-box>
+      <div class="fh-box-head"><h2 class="fh-h2">People</h2>
+        <dl class="rg-kv sp-kv">
+          <div><dt>Review lead</dt><dd><%= P.people.lead %></dd></div>
+          <div><dt>Client lead</dt><dd><%= P.people.clientLead %></dd></div>
+          <% if (P.people.owner) { %><div><dt>At the client</dt><dd><%= P.people.owner %><%= P.people.owner !== 'Not named yet' ? ', decides' : '' %></dd></div><% } %>
+          <div><dt>At the supplier</dt><dd><%= P.people.supplier %></dd></div>
+        </dl>
+        <a href="<%= P.base %>?tab=overview&amp;part=people#people" data-tprm-change-people>Change people</a>
+      </div>
+    </div>
+    <% if (P.dates.length) { %>
+    <div class="fh-box rg-side" data-tprm-dates>
+      <div class="fh-box-head"><h2 class="fh-h2">Dates</h2>
+        <dl class="rg-kv sp-kv"><% P.dates.forEach(([k, v]) => { %><div><dt><%= k %></dt><dd><%= v %></dd></div><% }) %></dl>
+      </div>
+    </div>
+    <% } %>
+  </div>
+</div>

@@ -41,7 +41,7 @@ test('admin user actions show their message once, on the next page, with no name
   assert.ok(await db.prepare('SELECT 1 FROM user_invitations WHERE email=?').get('invitee.private@example.test'), 'the invitation is still created');
 
   await flashed(await client.post('/admin/users/create', { email: 'al.ready@example.test', name: 'Al Ready', password: 'temporary-pass-1234', firm_role: 'consultant' }),
-    /^Created Al Ready\. Share the temp password/);
+    /^Created Al Ready\. Share the temp password with them\. They can set their own password with Forgot password on the sign-in page\.$/);
   const al = await db.prepare('SELECT id FROM users WHERE email=?').get('al.ready@example.test');
 
   await flashed(await client.post('/admin/users/send-reset', { email: 'al.ready@example.test' }), /^Password-reset link sent to Al Ready\. Expires in 1 hour\.$/);

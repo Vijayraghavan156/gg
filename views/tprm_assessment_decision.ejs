@@ -3,6 +3,8 @@
   const dcsrf = typeof csrfToken !== 'undefined' ? csrfToken : '';
   const dWhen = d => tpf.dayTime(d) || '-';
   const dBase = '/tprm/clients/' + tpClient.id + '/third-parties/' + thirdParty.id + '/assessments/' + assessment.id + '/recommendations';
+  const dShown = typeof shownDecisionIds !== 'undefined' && Array.isArray(shownDecisionIds) ? shownDecisionIds.map(Number) : [];
+  const dListed = dp.decisions.filter(d => !dShown.includes(Number(d.id)));
 %>
 <div id="client-decision" data-tprm-decision-step>
 <% if ((dp.afterFindings || []).length) { %>
@@ -38,7 +40,7 @@
     <div class="panel-head"><h2>Client requested more information</h2><span class="meta">Version <%= q.version %></span></div>
     <div class="panel-pad">
       <div class="meta tpu-mb-6"><%= q.decided_by_name || 'The client decision owner' %> · <%= dWhen(q.decided_at) %></div>
-      <div class="tprm-pre" data-tprm-information-request-text><%= q.rationale %></div>
+      <% if (dShown.includes(Number(q.id))) { %><div class="meta" data-tprm-information-request-shown>Their question is shown under "The client's decision".</div><% } else { %><div class="tprm-pre" data-tprm-information-request-text><%= q.rationale %></div><% } %>
     </div>
     <% if (dp.canStartRevision) { %>
       <form method="POST" action="<%= dBase %>/new-version" class="panel-pad tprm-divide tprm-form-stack" data-tprm-start-revision-form>
@@ -61,12 +63,14 @@
     <% if (dp.approval) { %><%- include('partials/tprm_status', { text: dp.approval.label, tone: dp.approval.tone, attrs: 'data-tprm-approval-state="' + dp.approval.state + '"' }) %><% } %></div>
   <% if (!dp.decisions.length) { %>
     <div class="panel-pad meta" data-tprm-no-decision>
-      <% if (assessment.status === 'recommendation_issued') { %>Waiting for <%= assessment.client_decision_owner_name || 'the client decision owner' %> to decide in the client portal.
+      <% if (assessment.status === 'recommendation_issued') { %>Waiting for <%= assessment.client_decision_owner_name || 'the client decision owner' %> to decide in the client's Supplier assurance portal.
       <% } else { %>The client decision owner decides once a recommendation is issued.
       <details class="tprm-how"><summary>How this works</summary>Firm users never record the client's decision.</details><% } %>
     </div>
+  <% } else if (!dListed.length) { %>
+    <div class="panel-pad meta" data-tprm-decisions-shown-above>The decision and its reasons are shown under "The client's decision"<%= dp.decisions.length > 1 ? ', and earlier ones under "Earlier versions (history)"' : '' %>.</div>
   <% } else { %>
-    <% dp.decisions.forEach(d => { %>
+    <% dListed.forEach(d => { %>
       <div class="panel-pad tprm-divide" data-tprm-client-decision="<%= d.id %>" data-tprm-client-decision-outcome="<%= d.outcome %>">
         <div class="tprm-aw-between-wrap">
           <strong><%= dp.labels[d.outcome] %></strong>
@@ -79,6 +83,18 @@
         <% if (d.replaced_by_version) { %><div class="meta tpu-mt-6" data-tprm-decision-replaced>Replaced by the decision on version <%= d.replaced_by_version %></div><% } %>
       </div>
     <% }) %>
+  <% } %>
+  <% if (dp.canNewVersion && dp.nextStep !== 'new_version') { %>
+    <details class="panel-pad tprm-divide" data-tprm-correct-version-panel>
+      <summary class="tprm-summary">Correct and issue a new version</summary>
+      <form method="POST" action="<%= dBase %>/new-version" class="tprm-form-stack tpu-mt-10" data-tprm-correct-version-form>
+        <input type="hidden" name="_csrf" value="<%= dcsrf %>">
+        <div class="meta text-xs">Starts version <%= dp.live.version + 1 %> as a draft before the client decides. Version <%= dp.live.version %> stays issued until you issue the new version.</div>
+        <label class="label" for="correct-version-reason">Reason for the new version</label>
+        <textarea class="input" id="correct-version-reason" name="reason" rows="2" maxlength="1000" required></textarea>
+        <div class="tprm-actions"><button class="btn btn-secondary" type="submit" data-tprm-correct-version>Start new version</button></div>
+      </form>
+    </details>
   <% } %>
   <% if (dp.canRevise && dp.nextStep !== 'revise') { %>
     <details class="panel-pad tprm-divide" data-tprm-revise-panel>

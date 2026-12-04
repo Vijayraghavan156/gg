@@ -7,7 +7,8 @@
 <% const helpAreas = typeof clientHelp !== 'undefined' && clientHelp ? clientHelp : null;
    const helpTpOnly = typeof tpOnlyClient !== 'undefined' ? tpOnlyClient === true : !!(helpAreas && helpAreas.tpOnly);
    const helpTp = typeof tpPortalEnabled !== 'undefined' ? tpPortalEnabled === true : !!(helpAreas && helpAreas.tp);
-   const firmHelpTpOnly = !clientFooterMode && ((typeof tpOnlyWorkspace !== 'undefined' && tpOnlyWorkspace === true) || (typeof tpHelpClientTpOnly !== 'undefined' && tpHelpClientTpOnly === true)); %>
+   const firmHelpTpOnly = !clientFooterMode && ((typeof tpOnlyWorkspace !== 'undefined' && tpOnlyWorkspace === true) || (typeof tpHelpClientTpOnly !== 'undefined' && tpHelpClientTpOnly === true));
+   const firmHelpTprm = !clientFooterMode && ((typeof isTprmPage !== 'undefined' && isTprmPage === true) || (typeof active !== 'undefined' && String(active || '').startsWith('tprm'))); %>
 <div class="cp-backdrop" id="cpBackdrop" onclick="if(event.target===this)closePalette()" role="dialog" aria-modal="true" aria-labelledby="cpSearchLabel" aria-hidden="true" hidden>
   <div class="cp-modal" tabindex="-1">
     <span class="sr-only" id="cpSearchLabel">Search <%= clientFooterMode ? 'this engagement' : 'Compliance Sphere' %></span>
@@ -29,7 +30,7 @@
   <div class="cp-modal" tabindex="-1">
     <div class="cp-search" style="padding:14px 18px;border-bottom:1px solid var(--border);">
       <svg class="text-tertiary" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-      <span class="text-xl" id="helpModalTitle" style="font-weight: 500;flex:1;"><%= clientFooterMode ? 'Portal help' : 'Keyboard shortcuts' %></span>
+      <span class="text-xl" id="helpModalTitle" style="font-weight: 500;flex:1;"><%= clientFooterMode ? 'Portal help' : (firmHelpTprm ? 'Third-party risk help' : 'Keyboard shortcuts') %></span>
       <button type="button" class="btn btn-ghost btn-xs" onclick="closeHelp()" aria-label="Close help">Close</button>
     </div>
     <div class="help-shortcuts">
@@ -42,6 +43,22 @@
       <div class="help-row" data-help-area="updates"><span><strong>Updates</strong><br><small>Notices from your engagement team.</small></span></div>
       <% } %>
       <% if (helpTp) { %><div class="help-row" data-help-area="third-party-risk"><span><strong>Third-party risk</strong><br><small>Your suppliers, the recommendations to decide on, and the conditions you own.</small></span></div><% } %>
+      <% } else if (firmHelpTprm) { %>
+      <%- include('../tprm_help_content') %>
+      <% if (!firmHelpTpOnly && typeof tpClient !== 'undefined' && tpClient) { %>
+      <div class="text-xs text-tertiary" style="margin:10px 0 6px;font-weight: 500;">Client workspace shortcuts</div>
+      <div class="help-row"><span>Overview</span><span><span class="kbd">g</span> <span class="kbd">o</span></span></div>
+      <div class="help-row"><span>Readiness</span><span><span class="kbd">g</span> <span class="kbd">e</span></span></div>
+      <div class="help-row"><span>Controls</span><span><span class="kbd">g</span> <span class="kbd">c</span></span></div>
+      <div class="help-row"><span>Assets</span><span><span class="kbd">g</span> <span class="kbd">a</span></span></div>
+      <div class="help-row"><span>Risks</span><span><span class="kbd">g</span> <span class="kbd">r</span></span></div>
+      <div class="help-row"><span>SoA</span><span><span class="kbd">g</span> <span class="kbd">s</span></span></div>
+      <div class="help-row"><span>Documents</span><span><span class="kbd">g</span> <span class="kbd">d</span></span></div>
+      <div class="help-row"><span>Internal audits</span><span><span class="kbd">g</span> <span class="kbd">i</span></span></div>
+      <div class="help-row"><span>Management review</span><span><span class="kbd">g</span> <span class="kbd">m</span></span></div>
+      <div class="help-row"><span>Nonconformities</span><span><span class="kbd">g</span> <span class="kbd">n</span></span></div>
+      <div class="help-row"><span>Tasks</span><span><span class="kbd">g</span> <span class="kbd">t</span></span></div>
+      <% } %>
       <% } else { %>
       <div class="help-row"><span>Open command palette</span><span><span class="kbd" id="hk1">⌘K</span></span></div>
       <div class="help-row"><span>Search</span><span><span class="kbd">/</span></span></div>
@@ -50,7 +67,7 @@
       <% if (firmHelpTpOnly) { %>
       <div class="help-row" data-help-area="third-party-risk"><span><strong>Third-party risk</strong><br><small>This client has third-party risk only: its register, the assessments, and the recommendations and conditions sent to the client. The ISO shortcuts do not apply here.</small></span></div>
       <% } else { %>
-      <div class="text-xs text-tertiary" style="margin:10px 0 6px;font-weight: 500;text-transform:uppercase;letter-spacing:0.06em;">Go to (within a client)</div>
+      <div class="text-xs text-tertiary" style="margin:10px 0 6px;font-weight: 500;">Client workspace shortcuts</div>
       <div class="help-row"><span>Overview</span><span><span class="kbd">g</span> <span class="kbd">o</span></span></div>
       <div class="help-row"><span>Readiness</span><span><span class="kbd">g</span> <span class="kbd">e</span></span></div>
       <div class="help-row"><span>Controls</span><span><span class="kbd">g</span> <span class="kbd">c</span></span></div>
@@ -64,6 +81,7 @@
       <div class="help-row"><span>Tasks</span><span><span class="kbd">g</span> <span class="kbd">t</span></span></div>
       <% } %>
       <% } %>
+      <% if (!firmHelpTprm) { %>
       <div class="help-faq" aria-label="Frequently asked questions">
         <div class="text-xs text-tertiary help-faq-label">Frequently asked questions</div>
         <details><summary>How do I find a page quickly?</summary><p>Use Search or press Command K on macOS and Control K on Windows. Search shows only pages available in your engagement.</p></details>
@@ -71,6 +89,7 @@
         <details><summary>Who can see uploaded evidence?</summary><p>Only authorised members of this client workspace and its assigned engagement team can access uploaded evidence.</p></details>
         <details><summary>How do I contact the engagement team?</summary><p><%= clientFooterMode && helpTpOnly ? 'Your consultants are named on each third party\'s page in Third-party risk. You can also comment on the findings in a recommendation they issued.' : clientFooterMode ? 'Your engagement contact is shown on your portal Home, with an email button when an address is set. You can also comment on any request or deliverable.' : 'Use the engagement contact shown on the client portal Home, or comment on a request or deliverable.' %></p></details>
       </div>
+      <% } %>
     </div>
   </div>
 </div>

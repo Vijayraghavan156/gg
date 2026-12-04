@@ -133,7 +133,10 @@ function register(app, deps) {
         href, badge: tprmHome ? 'third-party risk' : w.stage.replace(/_/g, ' ')
       });
     });
-    if (tprmShell) results.push(...await tprmShell.searchThirdParties(req.user, q));
+    if (tprmShell) {
+      results.push(...await tprmShell.searchThirdParties(req.user, q));
+      if (typeof tprmShell.searchPages === 'function') results.push(...tprmShell.searchPages(req.user, q));
+    }
     const wsThirdPartyOnly = !!wsId && (homeUrls.get(wsId) || `/workspaces/${wsId}`) !== `/workspaces/${wsId}`;
 
     if (wsId && !wsThirdPartyOnly) {

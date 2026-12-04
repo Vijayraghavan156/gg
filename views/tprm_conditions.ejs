@@ -1,0 +1,204 @@
+<%- include('partials/header', { title: 'Conditions · Third-party risk', user, active }) %>
+<%
+  const m = cl;
+  const f = m.filters;
+  const csrf = typeof csrfToken !== 'undefined' ? csrfToken : '';
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
+  const sq = colour => '<i class="fh-sq" style="background:' + colour + '"></i>';
+  const ariaSort = key => (m.sort === key ? (m.dir === 'desc' ? 'descending' : 'ascending') : 'none');
+  const arrow = key => (m.sort === key ? (m.dir === 'desc' ? ' ↓' : ' ↑') : '');
+  const th = (key, label) => '<th scope="col" aria-sort="' + ariaSort(key) + '" data-tprm-sort="' + key + '"><a href="' + m.sortHref(key).replace(/&/g, '&amp;') + '">' + label + '<span aria-hidden="true">' + arrow(key) + '</span></a></th>';
+  const cBase = r => '/tprm/clients/' + r.workspace_id + '/third-parties/' + r.third_party_id + '/assessments/' + r.assessment_id;
+  const hidden = r => '<input type="hidden" name="_csrf" value="' + csrf + '"><input type="hidden" name="back" value="' + m.back.replace(/&/g, '&amp;') + '"><input type="hidden" name="row_version" value="' + r.row_version + '">';
+  const st = m.stand;
+  const mo = m.months;
+%>
+<div class="fh cl" data-tprm-area data-tprm-conditions-due data-tprm-conditions-page>
+<div class="fh-head rg-head">
+  <div class="rg-head-main">
+    <nav class="rg-crumbs" aria-label="Breadcrumb"><a href="/tprm">Third-party risk</a><span aria-hidden="true"> / </span><span aria-current="page">Conditions</span></nav>
+    <h1 class="page-title fh-title">Conditions</h1>
+    <p class="fh-sub" data-tprm-conditions-summary><%= m.pickedClient ? m.pickedClient + ': ' : '' %><%= m.summary %></p>
+  </div>
+  <div class="fh-actions">
+    <a class="fh-btn" href="<%= m.csvHref %>" data-tprm-conditions-export>Export to CSV</a>
+  </div>
+</div>
+
+<div class="rg-charts cl-charts">
+  <section class="fh-box fh-pad" aria-labelledby="cl-stand-title" data-tprm-conditions-stand>
+    <h2 class="fh-h2" id="cl-stand-title">Where the <%= st.total %> in force stand</h2>
+    <p class="fh-cap">The same states the client sees in their portal; a waived condition shows to them as met</p>
+    <div class="fh-bar rg-bar" role="img" aria-label="<%= st.parts.map(p => p.label + ' ' + p.n).join(', ') %>">
+      <% st.parts.filter(p => p.n > 0).forEach(p => { %><span style="flex:<%= p.n %>;background:<%= p.colour %>" data-tprm-stand-part="<%= p.key %>"></span><% }) %>
+      <% if (!st.total) { %><span class="fh-bar-empty"></span><% } %>
+    </div>
+    <div class="fh-legend rg-legend">
+      <% st.parts.forEach(p => { %><span data-tprm-stand-count="<%= p.key %>"><i style="background:<%= p.colour %>"></i><%= p.label %> <%= p.n %><%= p.note ? ' (' + p.note + ')' : '' %></span><% }) %>
+    </div>
+    <p class="cl-note" data-tprm-conditions-to-check><% if (st.toCheck) { %><a href="<%= m.url({ status: 'sent', page: 1 }) %>"><%= plural(st.toCheck, 'condition has', 'conditions have') %> evidence waiting for you to check.</a><% } else if (st.others) { %><%= plural(st.others, 'condition has', 'conditions have') %> evidence waiting for someone else to check. When evidence arrives for you it shows here and in Needs you on the home page.<% } else { %>Nothing is waiting for you to check. When evidence arrives it shows here and in Needs you on the home page.<% } %></p>
+  </section>
+  <section class="fh-box fh-pad" aria-labelledby="cl-month-title" data-tprm-conditions-months>
+    <h2 class="fh-h2" id="cl-month-title">Due by month</h2>
+    <p class="fh-cap">Next <%= mo.months.length %> months, conditions in force not met yet<%= mo.overdue ? '; ' + mo.overdue + ' already overdue' : '' %></p>
+    <div class="cl-months" role="img" aria-label="<%= mo.months.map(x => x.label + ' ' + x.n).join(', ') %>">
+      <% mo.months.forEach(x => { %><div class="cl-month" data-tprm-month="<%= x.key %>" data-tprm-month-count="<%= x.n %>">
+        <span class="cl-month-bar"><span style="height:<%= x.n ? Math.max(8, x.pct) : 0 %>%;background:<%= mo.colour %>"></span></span>
+        <span class="cl-month-label"><%= x.label %></span><span class="cl-month-n"><%= x.n || '' %></span>
+      </div><% }) %>
+    </div>
+  </section>
+</div>
+
+<section class="fh-box rg-list" id="conditions-list" aria-label="Conditions" data-tprm-conditions-list>
+  <form method="GET" action="/tprm/conditions" class="rg-filters" role="search" data-tprm-cl-filters>
+    <% if (f.sort) { %><input type="hidden" name="sort" value="<%= f.sort %>"><% if (f.dir === 'desc') { %><input type="hidden" name="dir" value="desc"><% } %><% } %>
+    <label class="sr-only" for="cl-q">Search condition or third party</label>
+    <input class="fh-input fh-search" id="cl-q" type="search" name="q" value="<%= f.q %>" placeholder="Search condition or third party" autocomplete="off" data-tprm-cl-search>
+    <label class="sr-only" for="cl-client">Client</label>
+    <select class="fh-input" id="cl-client" name="client" data-tprm-cl-filter>
+      <option value="">All clients</option>
+      <% m.options.clients.forEach(c => { %><option value="<%= c.id %>"<%= f.client === c.id ? ' selected' : '' %>><%= c.name %></option><% }) %>
+    </select>
+    <label class="sr-only" for="cl-owner">Who does it</label>
+    <select class="fh-input" id="cl-owner" name="owner" data-tprm-cl-filter>
+      <% m.options.owners.forEach(([k, label]) => { %><option value="<%= k %>"<%= f.owner === k ? ' selected' : '' %>><%= label %></option><% }) %>
+    </select>
+    <label class="sr-only" for="cl-status">State</label>
+    <select class="fh-input" id="cl-status" name="status" data-tprm-cl-filter>
+      <% m.options.statuses.forEach(([k, label]) => { %><option value="<%= k %>"<%= f.status === k ? ' selected' : '' %>><%= label %></option><% }) %>
+    </select>
+    <label class="sr-only" for="cl-due">Due</label>
+    <select class="fh-input" id="cl-due" name="due" data-tprm-cl-filter>
+      <% m.options.dues.forEach(([k, label]) => { %><option value="<%= k %>"<%= f.due === k ? ' selected' : '' %>><%= label %></option><% }) %>
+    </select>
+    <label class="sr-only" for="cl-lead">Lead</label>
+    <select class="fh-input" id="cl-lead" name="lead" data-tprm-cl-filter>
+      <option value="">Any lead</option>
+      <% m.options.leads.forEach(p => { %><option value="<%= p.id %>"<%= f.lead === p.id ? ' selected' : '' %>><%= p.name %></option><% }) %>
+      <% if (m.options.noLead) { %><option value="none"<%= f.lead === 'none' ? ' selected' : '' %>>No lead</option><% } %>
+    </select>
+    <label class="cl-check"><input type="checkbox" name="late" value="1"<%= f.late ? ' checked' : '' %> data-tprm-cl-filter> Late only</label>
+    <button class="fh-btn" type="submit" data-tprm-cl-apply>Apply</button>
+    <% if (m.any) { %><a class="rg-clear" href="/tprm/conditions" data-tprm-clear-filters>Clear filters</a><% } %>
+  </form>
+
+  <div class="cl-band" data-tprm-conditions-group="in-force"><b>In force · <%= m.total %></b><% if (f.status) { %> <span class="fh-muted">· <%= m.options.statuses.find(o => o[0] === f.status)[1].toLowerCase() %></span><% } %></div>
+  <% if (!m.rows.length) { %>
+    <div class="rg-empty" data-tprm-conditions-empty>
+      <% if (!m.hasConditions) { %><p>No condition is in force or waiting for a client's decision. Conditions come from recommendations the client decides "with conditions".</p>
+      <% } else if (m.any) { %><p><b class="rg-strong">No condition in force matches these filters.</b> <a href="/tprm/conditions" data-tprm-clear-filters>Clear filters</a></p>
+      <% } else { %><p>Every condition in force is met or waived. <a href="<%= m.url({ status: 'done', page: 1 }) %>">Show them</a></p><% } %>
+    </div>
+  <% } else { %>
+  <div class="fh-scroll">
+  <table class="fh-table cl-table" data-tprm-conditions-table>
+    <caption class="sr-only">Conditions in force, sorted by <%= m.sortedBy %></caption>
+    <thead><tr><%- th('due', 'Due') %><th scope="col">Condition</th><%- th('party', 'Third party') %><%- th('who', 'Who does it') %><%- th('now', 'Now') %><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
+    <tbody>
+    <% m.rows.forEach(r => { const isOpen = m.open && m.open.id === r.id; %>
+      <tr id="condition-row-<%= r.id %>" data-tprm-conditions-row="<%= r.id %>" data-tprm-condition-state="<%= r.key %>"<%- r.late ? ' data-tprm-condition-late' : '' %>>
+        <td class="cl-due" data-label="Due"><% if (r.dueText) { %><span<%- r.late ? ' class="fh-late"' : '' %>><%= r.dueText %></span><% } else { %><span class="fh-muted">No date</span><% } %><% if (r.dueNote && r.dueText) { %><span class="fh-s<%= r.late ? ' fh-late' : '' %>"><%= r.dueNote %></span><% } %></td>
+        <td class="cl-text"><%= r.description %><span class="fh-s"><%= r.linked %></span></td>
+        <td class="cl-party" data-label="Third party"><a href="<%= r.href %>"><%= r.third_party_name %></a><span class="fh-s"><%= r.client_name %> · <%- sq(r.tierColour) %><%= r.tierLabel %></span></td>
+        <td class="cl-who" data-label="Who does it"><%= r.who %><span class="fh-s"><%= r.whoName %></span></td>
+        <td class="cl-now" data-label="Now"><%- sq(r.stateColour) %><%= r.stateLabel %><span class="fh-s"><%= r.now %></span></td>
+        <td class="fh-do cl-do">
+          <% if (r.action.kind === 'open') { %><a class="fh-btn" href="<%= r.href %>" data-tprm-condition-open>Open</a>
+          <% } else { %><a class="fh-btn<%= isOpen ? ' is-on' : '' %>" href="<%= isOpen ? m.back + '#condition-row-' + r.id : m.actUrl(r.id) %>"<%- isOpen ? ' aria-expanded="true"' : ' aria-expanded="false"' %> data-tprm-condition-action="<%= r.action.kind %>"><%= r.action.label %></a><% } %>
+          <% if (r.canWaive && r.action.kind === 'open') { %><a class="cl-waive" href="<%= m.actUrl(r.id) %>" data-tprm-condition-waive-open>Waive</a><% } %>
+          <% if (r.canRemind) { %><form method="POST" action="<%= cBase(r) %>/conditions/<%= r.id %>/remind-preview" class="cl-remind" data-tprm-condition-remind="<%= r.id %>"><input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="back" value="<%= m.back %>"><button type="submit" class="cl-remind-btn" title="Email <%= r.remindTo %> a reminder now">Remind<span class="sr-only"> <%= r.remindTo %></span></button></form><% } %>
+        </td>
+      </tr>
+      <% if (isOpen) { const o = m.open; %>
+      <tr class="cl-act" id="condition-act-<%= r.id %>" data-tprm-condition-panel="<%= r.id %>">
+        <td colspan="6">
+          <div class="cl-act-in">
+          <% if (o.canReview) { %>
+            <div class="cl-act-part" data-tprm-condition-evidence>
+              <h3 class="cl-h3">The evidence</h3>
+              <p class="cl-p"><%= r.now.replace(/ Waiting for you to check\.$/, '') %></p>
+              <% if (o.pending_note) { %><p class="cl-p cl-pre"><%= o.pending_note %></p><% } %>
+              <% if (o.files.length) { %><ul class="rg-files"><% o.files.forEach(x => { %><li><a href="<%= cBase(r) %>/conditions/<%= r.id %>/files/<%= x.id %>/download" data-tprm-proof-file="<%= x.id %>"><%= x.original_name %></a> <span class="fh-muted">(<%= m.fmt.fileSize(Number(x.size_bytes) || 0) %>)</span></li><% }) %></ul><% } else { %><p class="fh-cap">No files, only the note.</p><% } %>
+            </div>
+            <form method="POST" action="<%= cBase(r) %>/conditions/<%= r.id %>/verify" class="cl-act-part cl-form" data-tprm-condition-verify>
+              <%- hidden(r) %>
+              <label class="cl-label" for="cl-accept-<%= r.id %>">Note for your team <span class="fh-muted">(optional)</span></label>
+              <input class="fh-input" id="cl-accept-<%= r.id %>" name="comment" maxlength="<%= m.limits.comment %>">
+              <div><button class="fh-btn fh-btn--accent" type="submit">Accept the evidence</button></div>
+            </form>
+            <form method="POST" action="<%= cBase(r) %>/conditions/<%= r.id %>/request-changes" class="cl-act-part cl-form" data-tprm-condition-request-changes>
+              <%- hidden(r) %>
+              <label class="cl-label" for="cl-changes-<%= r.id %>">What needs to change <span class="fh-muted"><%= r.owner === 'client' ? '(the client sees this)' : r.pending_kind === 'vendor' ? '(the supplier sees this on its evidence link)' : '(your team only)' %></span></label>
+              <input class="fh-input" id="cl-changes-<%= r.id %>" name="comment" maxlength="<%= m.limits.comment %>" required>
+              <div><button class="fh-btn" type="submit">Send back for changes</button></div>
+            </form>
+          <% } %>
+          <% if (o.canLink) { const lc = o.contact || {}; %>
+            <form method="POST" action="<%= cBase(r) %>/conditions-link-preview" class="cl-act-part cl-form cl-form-wide" data-tprm-condition-link-create>
+              <input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="back" value="<%= m.back %>"><input type="hidden" name="row" value="<%= r.id %>">
+              <h3 class="cl-h3">Send the evidence link</h3>
+              <p class="fh-cap">The link opens only the conditions <%= r.third_party_name %> owns that are not met yet, and nothing else.</p>
+              <div class="cl-fields">
+                <div><label class="cl-label" for="cl-ln-<%= r.id %>">Person at the supplier</label><input class="fh-input" id="cl-ln-<%= r.id %>" name="recipient_name" value="<%= lc.name || '' %>" maxlength="200" required></div>
+                <div><label class="cl-label" for="cl-le-<%= r.id %>">Their email</label><input class="fh-input" id="cl-le-<%= r.id %>" type="email" name="recipient_email" value="<%= lc.email || '' %>" maxlength="320" required></div>
+                <div><label class="cl-label" for="cl-ld-<%= r.id %>">Open for (days)</label><input class="fh-input cl-days" id="cl-ld-<%= r.id %>" type="number" name="expires_in_days" min="1" max="90" value="30"></div>
+              </div>
+              <label class="cl-check"><input type="checkbox" name="send_email" value="1" checked> Email the link to them</label>
+              <div><button class="fh-btn fh-btn--accent" type="submit">Send the evidence link</button></div>
+            </form>
+          <% } %>
+          <% if (o.canWaive) { %>
+            <form method="POST" action="<%= cBase(r) %>/conditions/<%= r.id %>/waive" class="cl-act-part cl-form" data-tprm-condition-waive>
+              <%- hidden(r) %>
+              <h3 class="cl-h3">Waive this condition</h3>
+              <label class="cl-label" for="cl-wr-<%= r.id %>">Reason <span class="fh-muted">(your team only)</span></label>
+              <input class="fh-input" id="cl-wr-<%= r.id %>" name="reason" maxlength="<%= m.limits.reason %>" required>
+              <label class="cl-label" for="cl-wu-<%= r.id %>">Waived until <span class="fh-muted">(optional)</span></label>
+              <input class="fh-input cl-date" id="cl-wu-<%= r.id %>" type="date" name="waive_until">
+              <div><button class="fh-btn" type="submit">Waive</button></div>
+            </form>
+          <% } %>
+          </div>
+          <p class="cl-close"><a href="<%= r.href %>">Open on the supplier page</a> · <a href="<%= m.back %>#condition-row-<%= r.id %>" data-tprm-condition-panel-close>Close</a></p>
+        </td>
+      </tr>
+      <% } %>
+    <% }) %>
+    </tbody>
+  </table>
+  </div>
+  <% } %>
+  <div class="rg-foot">
+    <span data-tprm-list-count data-tprm-total="<%= m.total %>"><%= m.total ? 'Showing ' + m.from + ' to ' + m.to + ' of ' + m.total : 'Showing none' %> · <%= m.pageSize %> per page</span>
+    <% if (m.pages > 1) { %><span class="rg-pager" data-tprm-pager>
+      <% if (m.page > 1) { %><a href="<%= m.url({ page: m.page - 1 }) %>" rel="prev" data-tprm-page-prev>Previous</a><% } %>
+      <span>Page <%= m.page %> of <%= m.pages %></span>
+      <% if (m.page < m.pages) { %><a href="<%= m.url({ page: m.page + 1 }) %>" rel="next" data-tprm-page-next>Next</a><% } %>
+    </span><% } %>
+    <span class="fh-muted" data-tprm-sorted-by>Sorted by <%= m.sortedBy %></span>
+  </div>
+
+  <% if (m.waiting.length) { %>
+  <div class="cl-band" data-tprm-conditions-group="waiting"><b>Waiting for the client's decision · <%= m.waitingCount %></b> <span class="fh-muted">· these start only if the client decides "with conditions"</span></div>
+  <div class="fh-scroll">
+  <table class="fh-table cl-table cl-waiting" data-tprm-conditions-waiting>
+    <caption class="sr-only">Conditions waiting for the client's decision</caption>
+    <tbody>
+    <% m.waiting.forEach(r => { %>
+      <tr data-tprm-conditions-waiting-row="<%= r.id %>">
+        <td class="cl-due" data-label="Due"><%= r.dueText || 'No date' %><span class="fh-s">if decided</span></td>
+        <td class="cl-text"><%= r.description %></td>
+        <td class="cl-party" data-label="Third party"><a href="<%= r.href %>"><%= r.third_party_name %></a><span class="fh-s"><%= r.waitingNote %></span></td>
+        <td class="cl-who" data-label="Who does it"><%= r.who %></td>
+        <td class="fh-do"><a href="<%= r.href %>">Open</a></td>
+      </tr>
+    <% }) %>
+    </tbody>
+  </table>
+  </div>
+  <% } %>
+  <p class="fh-note fh-muted cl-foot" data-tprm-conditions-rule>Conditions from withdrawn or replaced recommendations are not listed; they stay on the supplier's History. <%= m.lateRule %><% if (!f.status) { %> Met and waived conditions: <a href="<%= m.url({ status: 'done', page: 1 }) %>" data-tprm-show-done>show them</a>.<% } %></p>
+</section>
+</div>
+<%- include('partials/footer') %>

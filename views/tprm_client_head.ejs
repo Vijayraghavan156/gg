@@ -1,0 +1,42 @@
+<%
+  const ch = clientHead;
+  const base = '/tprm/clients/' + ch.id;
+  const tabs = [
+    { key: 'parties', href: base, label: 'Third parties', count: ch.count, hook: 'parties' },
+    { key: 'reassessments', href: base + '/reassessments', label: 'Reassessments', hook: 'reassessments' },
+    { key: 'reports', href: base + '/reports', label: 'Reports', hook: 'reports' },
+    ch.canManage ? { key: 'import', href: base + '/import', label: 'Import', hook: 'import' } : null,
+    ch.canSettings ? { key: 'settings', href: base + '/settings', label: 'Client settings', hook: 'settings' } : null,
+  ].filter(Boolean);
+  const csv = typeof exportHref !== 'undefined' && exportHref ? exportHref : base + '/register.csv';
+%>
+<div class="fh-head rg-head" data-tprm-client-home="<%= ch.id %>">
+  <div class="rg-head-main">
+    <nav class="rg-crumbs" aria-label="Breadcrumb"><a href="/tprm">Third-party risk</a><span aria-hidden="true"> / </span><span aria-current="page"><%= ch.name %></span></nav>
+    <h1 class="page-title fh-title"><%= ch.name %></h1>
+    <p class="fh-sub" data-tprm-client-summary><%= ch.summary %></p>
+    <% if (ch.canManage && ch.leadCandidates && ch.leadCandidates.length) { %>
+      <details class="rg-details" data-tprm-client-lead-picker>
+        <summary class="rg-link"><%= ch.clientLeadId ? 'Change client lead' : 'Set client lead' %></summary>
+        <form method="POST" action="<%= base %>/client-lead" class="fh-inline" style="margin-top:6px;gap:8px;flex-wrap:wrap;" data-tprm-client-lead-form>
+          <input type="hidden" name="_csrf" value="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
+          <label class="sr-only" for="client-lead-select">Client lead</label>
+          <select class="fh-input" id="client-lead-select" name="lead_consultant_id">
+            <option value="">No client lead (reviews assigned individually)</option>
+            <% ch.leadCandidates.forEach(c => { %><option value="<%= c.id %>"<%= Number(ch.clientLeadId) === Number(c.id) ? ' selected' : '' %>><%= c.name %></option><% }) %>
+          </select>
+          <button class="fh-btn" type="submit" data-tprm-save-client-lead>Save client lead</button>
+        </form>
+        <p class="fh-cap" style="margin-top:4px;">The client lead oversees this client's programme and receives client requests. Each supplier assessment also has its own review lead.</p>
+      </details>
+    <% } %>
+    <% if (locals.tpClientNoIso && !ch.canSettings) { %><p class="fh-cap">Third-party risk is this client's only service. <a href="/workspaces/<%= ch.id %>" data-tprm-client-setup>Client setup page</a></p><% } %>
+  </div>
+  <div class="fh-actions">
+    <a class="fh-btn" href="<%= csv %>" data-tprm-register-export>Export to CSV</a>
+    <% if (ch.canManage) { %><a class="fh-btn fh-btn--accent" href="<%= base %>/third-parties/new" data-tprm-primary data-tprm-add-third-party>Add third party</a><% } %>
+  </div>
+</div>
+<nav class="rg-tabs" aria-label="<%= ch.name %>" data-tprm-tabs>
+  <% tabs.forEach(t => { %><a href="<%= t.href %>" class="rg-tab<%= tab === t.key ? ' is-active' : '' %>"<%- tab === t.key ? ' aria-current="page"' : '' %> data-tprm-tab="<%= t.hook %>"><%= t.label %><% if (typeof t.count === 'number') { %> <span class="rg-tab-n"><%= t.count %></span><% } %></a><% }) %>
+</nav>

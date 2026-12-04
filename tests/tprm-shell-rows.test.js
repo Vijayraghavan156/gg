@@ -54,5 +54,5 @@ test('status counts leave out suppliers under assessment and met conditions', ()
   assert.equal(s.conditionsOverdue, 1);
   assert.equal(s.proofsToCheck, 1);
   assert.equal(s.severity, 'high');
-  assert.deepEqual(s.reasons, ['1 review overdue', '1 condition overdue', '1 condition proof to check']);
+  assert.deepEqual(s.reasons, ['1 review overdue', '1 condition overdue', '1 condition with evidence to check']);
 });

@@ -1,0 +1,125 @@
+<%
+  const rd = typeof recommendation !== 'undefined' ? recommendation : null;
+  const dp = typeof decisionPanel !== 'undefined' ? decisionPanel : null;
+  const R = P.recommendation;
+  const C = P.conditions;
+  const D = P.decision;
+  const working = !!rd && (!!rd.open || rd.canCreate || (a && a.status === 'information_requested'));
+  const currentVersion = R ? R.versions.find(v => v.status === 'issued') || null : null;
+  const earlierVersions = R ? R.versions.filter(v => (!currentVersion || v.id !== currentVersion.id) && v.status === 'withdrawn' && v.issued) : [];
+  const openMore = working || P.step === 'recommendation' || P.step === 'decision' || P.part === 'revise';
+  const canRevise = !!(dp && (dp.canRevise || dp.canNewVersion || dp.canStartRevision));
+  const shownDecisionIds = (D && D.id ? [D.id] : []).concat(working ? [] : earlierVersions.filter(v => v.decision && v.decision.id).map(v => v.decision.id));
+  const conditionsShownVersion = dp && dp.conditions && dp.conditions.version != null ? Number(dp.conditions.version) : null;
+%>
+<% if (!a) { %>
+  <div class="fh-box"><div class="fh-box-head"><h2 class="fh-h2">Recommendation</h2></div><p class="fh-empty" data-tprm-recommendation-none>No review has started, so there is no recommendation.</p></div>
+<% } else { %>
+<% if (working) { %>
+  <div class="sp-legacy" data-tprm-recommendation-work>
+    <% Object.assign(actionLabels, rd.eventLabels || {}); %><%- include('tprm_assessment_recommendation', { conditionsShownVersion }) %>
+    <% if (dp) { Object.assign(actionLabels, decisionEventLabels); %><%- include('tprm_assessment_decision', { shownDecisionIds }) %><% } %>
+    <% if (dp && dp.conditions) { Object.assign(actionLabels, dp.conditions.eventLabels || {}); %><%- include('tprm_assessment_conditions') %><% } %>
+  </div>
+<% } %>
+<div class="rg-split">
+  <div>
+    <% if (!currentVersion && !working) { %>
+      <div class="fh-box"><div class="fh-box-head"><h2 class="fh-h2">Recommendation</h2></div><p class="fh-empty" data-tprm-recommendation-none><%= a.status === 'cancelled' ? 'This review was cancelled; no recommendation was issued.' : 'Not written yet. It comes after the review of the answers is closed.' %></p></div>
+    <% } %>
+    <% if (currentVersion && !working && !openMore) { const v = currentVersion; %>
+      <div class="fh-box" data-tprm-rec-summary="<%= v.version %>" data-tprm-rec-summary-status="<%= v.status %>">
+        <div class="fh-box-head sp-box-head">
+          <div><h2 class="fh-h2">Version <%= v.version %> · <%= v.outcome %></h2>
+            <p class="fh-cap">Written by <%= v.author || 'a team member' %><%= v.issued ? ', issued ' + v.issued : '' %>.<%= v.validUntil ? ' Valid until ' + v.validUntil + '.' : '' %></p></div>
+          <div class="sp-head-do">
+            <a class="fh-btn" href="<%= aHref %>/recommendations/<%= v.id %>/report.pdf" data-tprm-report-download-new>Download the report (PDF)</a>
+            <% if (canRevise && canManage) { %><a class="fh-btn" href="<%= P.base %>?tab=recommendation&amp;part=revise#client-decision" data-tprm-revise-link>Revise</a><% } %>
+          </div>
+        </div>
+        <div class="fh-pad sp-pad-top0">
+          <dl class="rg-kv sp-kv sp-kv-wide">
+            <div><dt>Criticality</dt><dd><%- sq(a.final_tier || 'none') %><%= a.final_tier ? tp.TIER_LABELS[a.final_tier] : 'Not set' %></dd></div>
+            <div><dt>Risk that remains</dt><dd><%- sq(v.residual || 'none') %><%= v.residual ? tp.TIER_LABELS[v.residual] : 'Not given' %></dd></div>
+          </dl>
+          <% if (v.rationale) { %><h3 class="sp-h3">Why</h3><p class="sp-p sp-pre"><%= v.rationale %></p><% } %>
+        </div>
+      </div>
+    <% } %>
+
+    <% if (!working && !openMore) { %>
+      <% if (dp && dp.conditions) { Object.assign(actionLabels, dp.conditions.eventLabels || {}); %>
+        <%- include('tprm_assessment_conditions') %>
+      <% } else if (C) { %>
+      <div class="fh-box" data-tprm-rec-conditions>
+        <div class="fh-box-head"><h2 class="fh-h2">Conditions</h2><p class="fh-cap"><%= C.tracked ? C.met + ' of ' + C.total + ' met' : C.total + ' in version ' + C.version + (C.waiting ? ', followed up once the client decides with conditions' : '') %></p></div>
+        <table class="fh-table sp-conds">
+          <thead><tr><th scope="col">Condition</th><th scope="col">Who</th><th scope="col">Due</th><th scope="col">Linked finding</th><th scope="col">Now</th></tr></thead>
+          <tbody>
+            <% C.rows.forEach(c => { %><tr><td><%= c.description %></td><td data-label="Who"><%= c.who %></td><td data-label="Due" class="fh-nowrap<%= c.late ? ' fh-late' : '' %>"><%= c.due ? tpf.day(c.due) : 'No date' %></td><td data-label="Linked finding" class="fh-muted"><%= c.linked || 'Not linked' %></td><td data-label="Now"><%= c.status %><span class="fh-s"><%= c.evidence %></span></td></tr><% }) %>
+          </tbody>
+        </table>
+      </div>
+      <% } %>
+    <% } %>
+
+    <% if (earlierVersions.length && !working) { %>
+    <details class="fh-box sp-more" data-tprm-rec-history>
+      <summary class="fh-box-head"><h2 class="fh-h2">Earlier versions (history)</h2><p class="fh-cap"><%= earlierVersions.length === 1 ? '1 earlier version' : earlierVersions.length + ' earlier versions' %> replaced by a later version</p></summary>
+      <div class="fh-pad sp-stack">
+        <% earlierVersions.forEach(v => { %>
+          <div class="fh-box" data-tprm-rec-summary="<%= v.version %>" data-tprm-rec-summary-status="withdrawn" data-tprm-rec-earlier-version="<%= v.version %>">
+            <div class="fh-box-head">
+              <h3 class="sp-h3">Version <%= v.version %> · <%= v.outcome %> (earlier version)</h3>
+              <p class="fh-cap">Written by <%= v.author || 'a team member' %><%= v.issued ? ', issued ' + v.issued : '' %>, superseded by a later version.</p>
+            </div>
+            <div class="fh-pad sp-pad-top0">
+              <% if (v.decision) { %>
+                <p class="sp-p" data-tprm-earlier-decision="<%= v.version %>">Decision on version <%= v.version %>: <b><%= v.decision.label %></b> by <%= v.decision.by %> on <%= v.decision.on %>.<% if (v.decision.reasons && v.decision.reasons !== 'None given') { %> <%= v.decision.reasons %><% } %><% if (v.decision.replacedBy) { %> <span data-tprm-earlier-decision-replaced>Replaced by the decision on version <%= v.decision.replacedBy %>.</span><% } %></p>
+              <% } %>
+              <% if (v.rationale) { %><p class="sp-p sp-pre"><%= v.rationale %></p><% } %>
+            </div>
+          </div>
+        <% }) %>
+      </div>
+    </details>
+    <% } %>
+  </div>
+  <div>
+    <div class="fh-box rg-side" data-tprm-client-decision-box>
+      <div class="fh-box-head"><h2 class="fh-h2">The client's decision<% if (P.currentVersionNumber) { %> (version <%= P.currentVersionNumber %>)<% } %></h2>
+        <% if (D) { const dFull = dp ? (dp.decisions || []).find(x => Number(x.id) === Number(D.id)) : null; %>
+          <dl class="rg-kv sp-kv" data-tprm-client-decision="<%= D.id %>"<% if (dFull) { %> data-tprm-client-decision-outcome="<%= dFull.outcome %>"<% } %>>
+            <div><dt>Decision</dt><dd><b class="sp-strong"><%= D.label %></b></dd></div>
+            <div><dt>By</dt><dd><%= D.by %></dd></div>
+            <div><dt>On</dt><dd><%= D.on %></dd></div>
+            <div><dt>Reasons</dt><dd><%= D.reasons %><%= D.reasons === 'None given' && !D.diverges ? ' (followed the advice)' : '' %></dd></div>
+          </dl>
+          <% if (dFull && dFull.diverges) { %><div class="tpu-mt-6"><%- include('partials/tprm_status', { text: dFull.accepts_risk ? 'Less cautious than the recommendation (' + dp.labels[dFull.recommended_outcome] + '). Risk accepted until ' + (tpf.day(dFull.risk_acceptance_until) || '-') + '.' : 'Stricter than the recommendation (' + dp.labels[dFull.recommended_outcome] + '). No risk is accepted.', tone: 'attention', attrs: 'data-tprm-decision-diverges' }) %></div><% } %>
+        <% } else { %><p class="fh-cap"><%= a.status === 'recommendation_issued' ? 'Waiting on ' + (a.client_decision_owner_name || 'the client decision owner') + ' (no decision yet on version ' + (P.currentVersionNumber || 1) + ').' : 'No decision yet.' %></p><% } %>
+      </div>
+    </div>
+    <% if (R && R.versions.length) { %>
+    <div class="fh-box rg-side" data-tprm-rec-versions>
+      <div class="fh-box-head"><h2 class="fh-h2">Versions</h2>
+        <dl class="rg-kv sp-kv">
+          <% R.versions.forEach(v => { %><div><dt>v<%= v.version %></dt><dd><%= v.outcome %>, <%= v.status === 'issued' ? 'issued ' + v.issuedShort : v.status === 'draft' ? 'being written' : v.issued ? 'issued ' + v.issuedShort + ', withdrawn' : 'withdrawn' %><% if (v.decision) { %><span class="fh-s" data-tprm-version-decision="<%= v.version %>">Version <%= v.version %> decision: <%= v.decision.label %> (<%= v.decision.onShort %>)</span><% } else if (v.status === 'issued') { %><span class="fh-s" data-tprm-version-decision="<%= v.version %>">No decision yet</span><% } %></dd></div><% }) %>
+        </dl>
+      </div>
+    </div>
+    <% } %>
+  </div>
+</div>
+
+<% if (!working && rd) { %>
+<details class="fh-box sp-more" id="recommendation-more"<%= openMore ? ' open' : '' %> data-tprm-recommendation-more>
+  <summary class="fh-box-head"><h2 class="fh-h2">Recommendation details and actions</h2><p class="fh-cap">Findings, files shared with the client, report, and decision controls</p></summary>
+  <div class="fh-pad sp-stack">
+    <% Object.assign(actionLabels, rd.eventLabels || {}); %><%- include('tprm_assessment_recommendation', { compactIssued: !!(currentVersion && !openMore), skipEarlierList: !!earlierVersions.length, conditionsShownVersion }) %>
+    <%- include('tprm_assessment_report', { actionLabels }) %>
+    <% if (dp) { Object.assign(actionLabels, decisionEventLabels); %><%- include('tprm_assessment_decision', { shownDecisionIds }) %><% } %>
+    <% if (openMore && dp && dp.conditions) { Object.assign(actionLabels, dp.conditions.eventLabels || {}); %><%- include('tprm_assessment_conditions') %><% } %>
+  </div>
+</details>
+<% } %>
+<% } %>

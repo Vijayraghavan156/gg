@@ -246,7 +246,7 @@ function register(app, deps) {
     if (!raw) return null;
     if (/^https?:\/\//i.test(raw)) return null;
     const candidates = [];
-    if (ws.firm_id) candidates.push(path.join(__dirname, 'uploads', `firm_${ws.firm_id}`, raw));
+    candidates.push(...require('../lib/file-store').candidates(raw, ws.firm_id, ws.id));
     candidates.push(path.join(__dirname, raw));
     if (path.isAbsolute(raw)) candidates.push(raw);
     for (const p of candidates) {

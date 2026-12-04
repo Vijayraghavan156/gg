@@ -133,10 +133,9 @@ async function startAssessment(ws, tp) {
   assert.equal(started.status, 302, toast(started));
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ws, tp, a)}/scope`, body)).status, 302);
-  assert.equal((await senior.session.post(`${aBase(ws, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   return a;
 }
 
@@ -191,8 +190,15 @@ async function vpost(prefix, token, suffix, fields, files = []) {
 
 async function answerAndSubmit(ctx) {
   const q = await qRow(ctx.a);
+  const docAft = aftOf((await request('GET', `/vendor/q/${ctx.token}?view=documents`)).text);
+  const docForm = multipart([['_aft', docAft], ['desc_1', '']], [{ field: 'doc_file_1', filename: 'evidence-pack.txt', content: 'supporting policy evidence', type: 'text/plain' }]);
+  assert.equal((await request('POST', `/vendor/q/${ctx.token}/documents`, { body: docForm.body, headers: docForm.headers })).status, 303);
+  const docId = Number((await db.prepare(`SELECT id FROM tp_evidence WHERE assessment_id=? AND original_name='evidence-pack.txt' ORDER BY id DESC LIMIT 1`).get(ctx.a)).id);
   const answers = {};
-  for (const id of q.sections.flatMap(s => s.ids)) answers[id] = completeAnswer(BANK_BY_ID.get(id), id, { ref: `Policy for ${id}`, date: '2026-01-15' });
+  for (const id of q.sections.flatMap(s => s.ids)) {
+    const row = BANK_BY_ID.get(id) || {};
+    answers[id] = completeAnswer(row, id, { ref: `Policy for ${id}`, date: '2026-01-15', ...(row.evidence_mandatory ? { pick: [docId] } : {}) });
+  }
   answers['AIS-01'] = { r: 'no', d: 'No AI is used to provide the service.' };
   const saved = await vpost('/vendor/q/', ctx.token, '/save', [...answerFormFields(answers, BANK_BY_ID), ['intent', 'save']]);
   assert.equal(saved.status, 303);
@@ -322,7 +328,8 @@ test('4. follow-ups: saved while reviewing, sent together in one email with a ne
   assert.equal(links.length, 1, 'one email');
   let m = links[0];
   assert.match(m.subject, /^2 questions about your answers for Msg Clarification Client$/);
-  assert.match(m.body_text, /GOV-01: Please send the approval minutes\.[\s\S]*GOV-02: Who reviews it\?/);
+  assert.match(m.body_text, /Question \d+ \("[^"]+"\): Please send the approval minutes\.[\s\S]*Question \d+ \("[^"]+"\): Who reviews it\?/);
+  assert.doesNotMatch(m.body_text, /GOV-0[12]/, 'the email names each question by number and text, not by code');
   assert.match(m.body_text, /\[link removed\]/);
   const token = [...fs.readFileSync(process.env.EMAIL_DEV_OUTBOX, 'utf8').matchAll(/\/vendor\/q\/([A-Za-z0-9_-]{20,})/g)].at(-1)[1];
   await tokenNowhere(c.id, token);
@@ -335,7 +342,8 @@ test('4. follow-ups: saved while reviewing, sent together in one email with a ne
   [m] = await mails(c.id, 'tprm:vendor_clarification');
   assert.equal(m.to_email, VENDOR);
   assert.match(m.subject, /^A question about your answers for /);
-  assert.match(m.body_text, /about AIS-01:\s+Is the register reviewed monthly\?/);
+  assert.match(m.body_text, /has a question about question \d+ \("[^"]+"\):\s+Is the register reviewed monthly\?/);
+  assert.doesNotMatch(m.body_text, /AIS-01/);
   assert.match(m.body_text, /Answer it with the button below/);
   assert.ok(fs.readFileSync(process.env.EMAIL_DEV_OUTBOX, 'utf8').includes(`/vendor/q/${token}`), 'the same link');
   assert.match(await seen(await consultant.session.post(`${qBase(ctx)}/clarifications/send`, {})), /no follow-ups waiting/);
@@ -369,10 +377,9 @@ async function issued(c, name) {
   const started = await consultant.session.post(`/tprm/clients/${c.id}/third-parties/${tp}/assessments`, {});
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(c.id, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(c.id, tp, a)}/scope`, body)).status, 302);
-  assert.equal((await senior.session.post(`${aBase(c.id, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   assert.equal((await consultant.session.post(`${aBase(c.id, tp, a)}/details`, {
     client_decision_owner_id: String(c.owner.id), due_date: '', row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   assert.equal((await consultant.session.post(rBase(c.id, tp, a), { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
@@ -381,8 +388,8 @@ async function issued(c, name) {
     outcome: 'approve_with_conditions', residual_rating: 'medium', rationale: 'Adequate with two fixes.', valid_until: '2099-12-31',
     'conditions[0][description]': 'Enforce MFA for all admin accounts', 'conditions[0][owner]': 'vendor', 'conditions[0][due_date]': '2099-06-30',
     'conditions[1][description]': 'Sign the data processing agreement', 'conditions[1][owner]': 'client', 'conditions[1][due_date]': '2099-03-31',
-    intent: 'submit', row_version: String((await recRow(rid)).row_version) })).status, 302);
-  assert.equal((await senior.session.post(`${rBase(c.id, tp, a)}/${rid}/issue`, { row_version: String((await recRow(rid)).row_version) })).status, 302);
+    row_version: String((await recRow(rid)).row_version) })).status, 302);
+  assert.equal((await consultant.session.post(`${rBase(c.id, tp, a)}/${rid}/issue`, { row_version: String((await recRow(rid)).row_version) })).status, 302);
   assert.equal((await recRow(rid)).status, 'issued');
   const conds = await db.prepare('SELECT * FROM tp_conditions WHERE recommendation_id=? ORDER BY position').all(rid);
   return { ws: c.id, tp, a, rid, c, vendorCond: Number(conds[0].id), clientCond: Number(conds[1].id) };
@@ -420,7 +427,7 @@ test('5. the decision: needed and reminded once to the decision owner; the decis
   assert.ok(token);
   [m] = await mails(c.id, 'tprm:conditions_link');
   assert.equal(m.to_email, VENDOR);
-  assert.match(m.subject, /^Conditions agreed for Msg Decision Client: please send your proof$/);
+  assert.match(m.subject, /^Conditions agreed for Msg Decision Client: please send your evidence$/);
   assert.match(m.body_text, /Enforce MFA for all admin accounts \(by 30 Jun 2099\)/);
   assert.doesNotMatch(m.body_text, /Sign the data processing agreement/, 'only the third party\'s conditions');
   assert.match(m.body_text, /\[link removed\]/);
@@ -431,7 +438,7 @@ test('5. the decision: needed and reminded once to the decision owner; the decis
   assert.equal(proof.status, 303);
   [m] = await mails(c.id, 'tprm:consultant_proof_uploaded');
   assert.equal(m.to_email, consultant.email);
-  assert.match(m.subject, /Decided Print sent proof for condition 1$/);
+  assert.match(m.subject, /Decided Print sent evidence for condition 1$/);
   assert.match(m.body_text, /\(1 file\)/);
   assert.match(m.body_text, /Their note: MFA enforced for every admin\./);
 
@@ -488,6 +495,11 @@ test('7. a manager rewords an email; sent emails and the preview use it; going b
     const preview = await client.get('/tprm/settings/emails/vendor_invitation/preview');
     assert.equal(preview.status, 200);
     assert.match(preview.text, /SENTINEL-OPENING for Lumen Print &amp; Mail\./);
+    const followUp = (await client.get('/tprm/settings/emails/vendor_clarification/preview')).text;
+    assert.match(followUp, /a question about question \d+ \((&quot;|&#34;|")[^"&]+\?(&quot;|&#34;|")\)/, 'the follow-up preview names the question by number and text');
+    assert.doesNotMatch(followUp, /a question about [A-Z]{2,6}-\d/);
+    const comment = (await client.get('/tprm/settings/emails/consultant_vendor_comment/preview')).text;
+    assert.match(comment, /Question \d+ \(GOV-01\)/, 'the comment preview gives the number with the code');
     const c = await tprmClient('Reworded Email Client');
     const ctx = await linked(c, 'Reworded Supplier', { send_email: '1' });
     const rows = await db.prepare(`SELECT subject, body_html AS html FROM email_outbox WHERE workspace_id=? AND related_type='tp_vendor_request' ORDER BY id`).all(c.id);
@@ -511,81 +523,52 @@ test('8. a firm\'s own words keep their paragraphs', () => {
   assert.ok(text.includes('Second paragraph.'));
 });
 
-test('9. each step of a review is emailed to the named reviewer or the lead, never to the person who took it', async () => {
+test('9. the lead confirms the tier and issues alone: no email for those steps except the issue notice to a lead who did not issue it', async () => {
   const c = await tprmClient('Stage Mail Client');
   const tp = await addThirdParty(c.id, 'Stage Mail Supplier', 'proposed');
-  assert.equal((await client.post(`/tprm/clients/${c.id}/third-parties/${tp}/team`, { team_owner_id: String(consultant.id), team_reviewer_id: String(senior.id) })).status, 302);
   const started = await consultant.session.post(`/tprm/clients/${c.id}/third-parties/${tp}/assessments`, {});
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(c.id, tp)).map(r => String(r.id));
-  const propose = async () => {
-    const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
-    for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
-    assert.equal((await consultant.session.post(`${aBase(c.id, tp, a)}/scope`, body)).status, 302);
-  };
-  const to = async kind => (await mails(c.id, `tprm:${kind}`)).map(m => m.to_email);
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
+  for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
+  assert.equal((await consultant.session.post(`${aBase(c.id, tp, a)}/scope`, body)).status, 302);
+  assert.equal((await assessmentRow(a)).status, 'tier_confirmed');
+  const consultantMail = async () => (await db.prepare(`SELECT related_type, to_email FROM email_outbox WHERE workspace_id=? AND related_type LIKE 'tprm:consultant_%'`).all(c.id));
+  assert.deepEqual(await consultantMail(), [], 'confirming the tier sends no email');
 
-  await propose();
-  assert.deepEqual(await to('consultant_tier_to_confirm'), [senior.email]);
-  assert.match((await mails(c.id, 'tprm:consultant_tier_to_confirm'))[0].subject, /Tier to confirm: Stage Mail Supplier/);
-  assert.doesNotMatch((await mails(c.id, 'tprm:consultant_tier_to_confirm'))[0].body_html, /No reviewer is named/);
-  assert.match((await mails(c.id, 'tprm:consultant_tier_to_confirm'))[0].body_html, /You are the reviewer named for this third party/);
-  assert.equal((await senior.session.post(`${aBase(c.id, tp, a)}/return`, { comment: 'Recheck the data the service handles.', row_version: String((await assessmentRow(a)).row_version) })).status, 302);
-  assert.deepEqual(await to('consultant_tier_returned'), [consultant.email]);
-  await propose();
-  assert.deepEqual(await to('consultant_tier_to_confirm'), [senior.email, senior.email], 'a second proposal is a second email');
-  assert.equal((await senior.session.post(`${aBase(c.id, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
-  assert.deepEqual(await to('consultant_tier_confirmed'), [consultant.email]);
-
-  assert.equal((await consultant.session.post(`${aBase(c.id, tp, a)}/details`, {
-    client_decision_owner_id: String(c.owner.id), due_date: '', row_version: String((await assessmentRow(a)).row_version) })).status, 302);
+  assert.equal((await client.post(`${aBase(c.id, tp, a)}/details`, {
+    lead_consultant_id: String(senior.id), client_decision_owner_id: String(c.owner.id), due_date: '', row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   assert.equal((await consultant.session.post(rBase(c.id, tp, a), { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   const rid = Number((await db.prepare('SELECT id FROM tp_recommendations WHERE assessment_id=? ORDER BY version DESC').get(a)).id);
-  const submit = async () => assert.equal((await consultant.session.post(`${rBase(c.id, tp, a)}/${rid}`, {
-    outcome: 'approve', residual_rating: 'low', rationale: 'Adequate.', valid_until: '2099-12-31', intent: 'submit',
+  assert.equal((await consultant.session.post(`${rBase(c.id, tp, a)}/${rid}`, {
+    outcome: 'approve', residual_rating: 'low', rationale: 'Adequate.', valid_until: '2099-12-31',
     row_version: String((await recRow(rid)).row_version) })).status, 302);
-  await submit();
-  assert.deepEqual(await to('consultant_recommendation_to_review'), [senior.email]);
-  assert.equal((await senior.session.post(`${rBase(c.id, tp, a)}/${rid}/request-changes`, { comment: 'Name the contract clause.', row_version: String((await recRow(rid)).row_version) })).status, 302);
-  assert.deepEqual(await to('consultant_recommendation_returned'), [consultant.email]);
-  assert.match((await mails(c.id, 'tprm:consultant_recommendation_returned'))[0].body_html || '', /Name the contract clause\./);
-  await submit();
-  assert.equal((await to('consultant_recommendation_to_review')).length, 2);
-  assert.equal((await senior.session.post(`${rBase(c.id, tp, a)}/${rid}/issue`, { row_version: String((await recRow(rid)).row_version) })).status, 302);
-  assert.deepEqual(await to('consultant_recommendation_issued'), [consultant.email], 'the author, who is also the lead, gets one email');
-  for (const kind of Object.values(messages.STAGE_EVENTS).map(s => s.kind)) {
-    for (const m of await mails(c.id, `tprm:${kind}`)) assert.notEqual(m.to_email, null);
-  }
+  assert.deepEqual(await consultantMail(), [], 'saving the draft sends no email');
+  assert.equal((await consultant.session.post(`${rBase(c.id, tp, a)}/${rid}/issue`, { row_version: String((await recRow(rid)).row_version) })).status, 302);
+  assert.equal((await recRow(rid)).status, 'issued');
+  assert.deepEqual(await consultantMail(), [{ related_type: 'tprm:consultant_recommendation_issued', to_email: senior.email }],
+    'the lead hears it was issued; the author who issued it does not');
+  assert.deepEqual(Object.keys(messages.STAGE_EVENTS), ['recommendation_issued']);
 });
 
-test('10. no reviewer named: everyone who can confirm the tier is told it waits, never the proposer', async () => {
-  const c = await tprmClient('Stage Mail Quiet Client');
-  const tp = await addThirdParty(c.id, 'Quiet Supplier', 'proposed');
-  await startAssessment(c.id, tp);
-  const told = (await mails(c.id, 'tprm:consultant_tier_to_confirm')).map(m => m.to_email);
-  assert.ok(told.includes(senior.email), 'the senior on the client is told');
-  assert.ok(!told.includes(consultant.email), 'not the proposer');
-  const ws = await db.prepare('SELECT * FROM workspaces WHERE id=?').get(c.id);
-  const expected = (await require('../lib/tprm/team').reviewerCandidates(db, ws)).filter(u => Number(u.id) !== consultant.id).map(u => u.email);
-  assert.deepEqual([...told].sort(), [...expected].sort(), 'exactly the people who may confirm it');
-  assert.equal((await mails(c.id, 'tprm:consultant_tier_confirmed')).length, 1, 'the lead hears the tier is confirmed');
-  for (const m of await mails(c.id, 'tprm:consultant_tier_to_confirm')) {
-    assert.doesNotMatch(m.body_html, /You are the reviewer named/, 'nobody is told they are the named reviewer when none is named');
-    assert.match(m.body_text || m.body_html, /confirm it or send it back/);
-    assert.match(m.body_html, /No reviewer is named for this third party, so everyone who can confirm tiers for this client was told/);
+test('10. the emails that served a second person are gone from the kinds and labels, and old ones still read in the history', async () => {
+  const removed = ['consultant_tier_to_confirm', 'consultant_tier_confirmed', 'consultant_tier_returned',
+    'consultant_recommendation_to_review', 'consultant_recommendation_returned'];
+  const kinds = require('../lib/tprm/email-templates').kinds();
+  for (const kind of removed) {
+    assert.ok(!kinds.includes(kind), `${kind} is not in the kinds list`);
+    assert.equal(email.TPRM_TEMPLATES[kind], undefined, `${kind} has no template`);
+    assert.equal(messages.KIND_LABELS[kind], undefined, `${kind} has no current label`);
+    assert.throws(() => email.renderTprmEmail(kind, {}), /Unknown TPRM message/);
   }
-});
-
-test('10b. the tier-to-confirm email gives the real reason it came to this person', () => {
-  const base = { toName: 'Meera', clientName: 'Acme', thirdPartyName: 'Varma', byName: 'Kavya', tierLabel: 'High', url: 'https://app.example/a' };
-  const named = email.renderTprmEmail('consultant_tier_to_confirm', { ...base, reviewerNamed: true }).text;
-  const none = email.renderTprmEmail('consultant_tier_to_confirm', { ...base, reviewerNamed: false }).text;
-  const unknown = email.renderTprmEmail('consultant_tier_to_confirm', base).text;
-  assert.match(named, /You are the reviewer named for this third party/);
-  assert.match(none, /No reviewer is named for this third party, so everyone who can confirm tiers for this client was told/);
-  assert.doesNotMatch(none, /You are the reviewer named/);
-  assert.doesNotMatch(unknown, /reviewer named|No reviewer/);
-  assert.match(unknown, /You can confirm tiers for this client/);
+  assert.ok(kinds.includes('consultant_recommendation_issued'), 'the issue notice stays');
+  const page = await client.get('/tprm/settings/emails');
+  assert.equal(page.status, 200);
+  for (const kind of removed) assert.doesNotMatch(page.text, new RegExp(kind));
+  const history = require('../lib/tprm/history');
+  const old = history.entries([{ id: 1, action: 'message.sent', actor_name: null, created_at: new Date().toISOString(), chain_seq: 1,
+    after_state: { kind: 'consultant_tier_to_confirm', to: 'consultant', recipient_name: 'Meera', key: 'k' } }]);
+  assert.match(old.list[0].text, /Email sent to the consultant \(Meera\): the notice to the reviewer that a tier is waiting/);
 });
 
 test('11. questionnaires out: listed until submitted; remind, reopen with a new link, and cancel as not returned', async () => {
@@ -709,4 +692,55 @@ test('5b. a client who turns off third-party risk emails is not emailed about a 
   await issued(c, 'Quiet Owner Print');
   assert.equal((await mails(c.id, 'tprm:client_decision_needed')).length, 0);
   assert.notEqual((await db.prepare('SELECT email_notify FROM users WHERE id=?').get(c.owner.id)).email_notify, 'off');
+});
+
+test('a firm\'s own emails go out from the real pages: submitted, recommendation issued, client decided, evidence sent, condition met and waived', async () => {
+  const events = ['submitted', 'recommendation_issued', 'client_decided', 'evidence_sent', 'condition_met', 'condition_waived'];
+  const kinds = {};
+  for (const event of events) {
+    const id = Number((await db.prepare('INSERT INTO tp_own_emails (firm_id, starts_on) VALUES (?, CURRENT_DATE) RETURNING id').get(firmId)).id);
+    const cfg = { name: `On ${event}`, enabled: true, to: { lead: 'to' }, trigger: { type: 'event', event },
+      wording: { subject: [{ text: `Own ${event}: {supplier}`, when: null, otherwise: false }], blocks: [{ type: 'para', text: 'Hi {name, or \'there\'}.', when: null, otherwise: false }] } };
+    await db.prepare('INSERT INTO tp_email_templates (firm_id, kind, config) VALUES (?, ?, ?::jsonb)').run(firmId, `own_${id}`, JSON.stringify(cfg));
+    kinds[event] = `own_${id}`;
+  }
+  const own = async (ws, event) => (await mails(ws, `tprm:${kinds[event]}`)).map(m => m.to_email);
+  try {
+    const c = await tprmClient('Msg Own Client');
+    const ctx = await linked(c, 'Own Submitted Hosting');
+    await db.prepare('UPDATE tp_assessments SET lead_consultant_id = ? WHERE id = ?').run(consultant.id, ctx.a);
+    await answerAndSubmit(ctx);
+    assert.deepEqual(await own(c.id, 'submitted'), [consultant.email], 'sent once when the supplier submits');
+
+    await db.prepare('UPDATE workspaces SET lead_consultant_id = ? WHERE id = ?').run(consultant.id, c.id);
+    const d = await issued(c, 'Own Decided Print');
+    await db.prepare('UPDATE tp_assessments SET lead_consultant_id = ? WHERE id = ?').run(consultant.id, d.a);
+    assert.deepEqual(await own(c.id, 'recommendation_issued'), [consultant.email], 'the client\'s lead gets it when the recommendation is issued');
+    const owner = await sessionFor(c.owner);
+    await owner.get(recPage(c.id, d.rid));
+    assert.equal((await owner.post(`${recPage(c.id, d.rid)}/decision`, { outcome: 'approve_with_conditions' })).status, 302);
+    assert.deepEqual(await own(c.id, 'client_decided'), [consultant.email]);
+
+    await consultant.session.get(aBase(d.ws, d.tp, d.a));
+    const res = await consultant.session.post(`${aBase(d.ws, d.tp, d.a)}/conditions-link`, { recipient_name: 'Priya Vendor', recipient_email: VENDOR, expires_in_days: '30', send_email: '1' });
+    const token = (res.text.match(/\/vendor\/c\/([A-Za-z0-9_-]+)/) || [])[1];
+    const proof = await vpost('/vendor/c/', token, `/conditions/${d.vendorCond}/proof`, [['note', 'Done.']], [{ field: 'files', filename: 'mfa.txt', content: 'mfa report' }]);
+    assert.equal(proof.status, 303);
+    assert.deepEqual(await own(c.id, 'evidence_sent'), [consultant.email]);
+
+    const cond = await db.prepare('SELECT row_version FROM tp_conditions WHERE id = ?').get(d.vendorCond);
+    const verified = await consultant.session.post(`${aBase(d.ws, d.tp, d.a)}/conditions/${d.vendorCond}/verify`, { row_version: String(cond.row_version) });
+    assert.equal(verified.status, 302);
+    assert.equal((await db.prepare('SELECT status FROM tp_conditions WHERE id = ?').get(d.vendorCond)).status, 'verified');
+    assert.deepEqual(await own(c.id, 'condition_met'), [consultant.email]);
+
+    const cc = await db.prepare('SELECT row_version FROM tp_conditions WHERE id = ?').get(d.clientCond);
+    const waived = await client.post(`${aBase(d.ws, d.tp, d.a)}/conditions/${d.clientCond}/waive`, { reason: 'Covered by the contract.', row_version: String(cc.row_version) });
+    assert.equal(waived.status, 302);
+    assert.equal((await db.prepare('SELECT status FROM tp_conditions WHERE id = ?').get(d.clientCond)).status, 'waived');
+    assert.deepEqual(await own(c.id, 'condition_waived'), [consultant.email]);
+  } finally {
+    await db.prepare(`DELETE FROM tp_email_templates WHERE kind LIKE 'own\\_%'`).run();
+    await db.prepare('DELETE FROM tp_own_emails').run();
+  }
 });

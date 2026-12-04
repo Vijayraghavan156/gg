@@ -53,11 +53,10 @@
           <td class="fx-nowrap">
             <% if (r.canManage) { %>
               <% if (r.canRemind) { %>
-                <form method="POST" action="<%= act %>/remind" class="tpu-inline-form" data-tprm-out-remind><input type="hidden" name="_csrf" value="<%= csrf %>"><%- keep %><button class="btn btn-secondary btn-xs" type="submit">Remind</button></form>
+                <form method="POST" action="<%= act %>/remind-preview" class="tpu-inline-form" data-tprm-out-remind><input type="hidden" name="_csrf" value="<%= csrf %>"><%- keep %><button class="btn btn-secondary btn-xs" type="submit">Remind</button></form>
               <% } %>
               <% if (r.canReopen) { %>
-                <form method="POST" action="<%= act %>/reopen" class="tpu-inline-form" data-tprm-out-reopen><input type="hidden" name="_csrf" value="<%= csrf %>"><%- keep %>
-                  <%- include('partials/tprm_confirm_fields', { title: 'Send ' + (r.recipientName || 'them') + ' a new link?', body: 'They get a new link by email that works for ' + T.REOPEN_DAYS + ' days. Their answers so far are kept.', action: 'Send the new link' }) %>
+                <form method="POST" action="<%= act %>/reopen-preview" class="tpu-inline-form" data-tprm-out-reopen><input type="hidden" name="_csrf" value="<%= csrf %>"><%- keep %>
                   <button class="btn btn-secondary btn-xs" type="submit">Reopen</button></form>
               <% } %>
               <details class="tpu-inline" data-tprm-out-cancel>

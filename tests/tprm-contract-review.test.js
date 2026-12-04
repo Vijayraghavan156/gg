@@ -123,10 +123,9 @@ async function confirmed(name, opts = {}) {
   const ctx = await started(name, opts);
   const owner = opts.owner || main.owner;
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ctx.ws, ctx.tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(ctx.a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(ctx.a)).row_version) };
   for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ctx)}/scope`, body)).status, 302);
-  assert.equal((await senior.session.post(`${aBase(ctx)}/confirm`, { row_version: String((await assessmentRow(ctx.a)).row_version) })).status, 302);
   const res = await consultant.session.post(`${aBase(ctx)}/details`, {
     client_decision_owner_id: String(owner.id), due_date: '', row_version: String((await assessmentRow(ctx.a)).row_version) });
   assert.equal(res.status, 302);
@@ -139,15 +138,17 @@ async function startChecklist(ctx, session = consultant.session) {
   return res;
 }
 
-async function submitRecommendation(ctx, outcome = 'approve') {
+async function issueRecommendation(ctx, outcome = 'approve') {
   const draft = await consultant.session.post(`${aBase(ctx)}/recommendations`, { row_version: String((await assessmentRow(ctx.a)).row_version) });
   assert.equal(draft.status, 302, `draft created (${toast(draft)})`);
   const rid = Number((await db.prepare('SELECT id FROM tp_recommendations WHERE assessment_id=? ORDER BY version DESC LIMIT 1').get(ctx.a)).id);
   const res = await consultant.session.post(`${aBase(ctx)}/recommendations/${rid}`, {
-    outcome, residual_rating: 'medium', rationale: 'Controls are adequate.', valid_until: VALID_UNTIL, intent: 'submit',
+    outcome, residual_rating: 'medium', rationale: 'Controls are adequate.', valid_until: VALID_UNTIL,
     row_version: String((await recRow(rid)).row_version) });
-  assert.equal(res.status, 302, `submitted (${toast(res)})`);
-  assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_in_review');
+  assert.equal(res.status, 302, `saved (${toast(res)})`);
+  const issued = await consultant.session.post(`${aBase(ctx)}/recommendations/${rid}/issue`, { row_version: String((await recRow(rid)).row_version) });
+  assert.equal(issued.status, 302, `issued (${toast(issued)})`);
+  assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_issued');
   return rid;
 }
 
@@ -333,10 +334,9 @@ test('the checklist freezes with the findings; it never reaches the client porta
   const ctx = { ws, tp, a: idIn(started2.location, /assessments\/(\d+)/) };
   assert.equal((await assessmentRow(ctx.a)).type, 'reassessment');
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(ctx.a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(ctx.a)).row_version) };
   for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ctx)}/scope`, body)).status, 302);
-  assert.equal((await senior.session.post(`${aBase(ctx)}/confirm`, { row_version: String((await assessmentRow(ctx.a)).row_version) })).status, 302);
   assert.equal((await consultant.session.post(`${aBase(ctx)}/details`, {
     client_decision_owner_id: String(main.owner.id), due_date: '', row_version: String((await assessmentRow(ctx.a)).row_version) })).status, 302);
   await startChecklist(ctx);
@@ -345,8 +345,11 @@ test('the checklist freezes with the findings; it never reaches the client porta
   assert.equal((await consultant.session.post(crBase(ctx), saveBody(rows, {
     'CT-05': { status: 'present_gap', comment: SECRET, contract_reference: 'DPA-REF-77' } }))).status, 302);
   rows = await rowsOf(ctx.a);
+  assert.equal((await consultant.session.post(crBase(ctx), saveBody(rows, { 'CT-06': { status: 'present_satisfactory' } }))).status, 302,
+    'the checklist changes freely while the recommendation is a draft');
+  rows = await rowsOf(ctx.a);
 
-  const rid = await submitRecommendation(ctx);
+  const rid = await issueRecommendation(ctx);
   const save = await consultant.session.post(crBase(ctx), saveBody(rows, { 'CT-06': { status: 'missing' } }));
   assert.equal(save.status, 409);
   assert.match(save.text, /evidence, findings and contract checklist it is based on are frozen/);
@@ -358,16 +361,6 @@ test('the checklist freezes with the findings; it never reaches the client porta
   assert.match(page.text, /data-tprm-contract-frozen/);
   assert.doesNotMatch(page.text, /data-tprm-contract-form|data-tprm-contract-save|data-tprm-raise-contract-finding/);
   assert.match(page.text, new RegExp(SECRET), 'the firm still reads it');
-  assert.equal((await consultant.session.post(`${aBase(ctx)}/recommendations/${rid}/recall`, { row_version: String((await recRow(rid)).row_version) })).status, 302);
-  assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_draft');
-  rows = await rowsOf(ctx.a);
-  assert.equal((await consultant.session.post(crBase(ctx), saveBody(rows, { 'CT-06': { status: 'present_satisfactory' } }))).status, 302);
-  const resubmit = await consultant.session.post(`${aBase(ctx)}/recommendations/${rid}`, {
-    outcome: 'approve', residual_rating: 'medium', rationale: 'Controls are adequate.', valid_until: VALID_UNTIL, intent: 'submit',
-    row_version: String((await recRow(rid)).row_version) });
-  assert.equal(resubmit.status, 302);
-  assert.equal((await senior.session.post(`${aBase(ctx)}/recommendations/${rid}/issue`, { row_version: String((await recRow(rid)).row_version) })).status, 302);
-  assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_issued');
 
   const owner = await sessionFor(main.owner);
   for (const url of [`/workspaces/${ws}/client-portal/third-party-risk`, recPage(ws, rid)]) {
@@ -468,7 +461,7 @@ test('deleting a client removes its checklists (frozen, with a linked finding); 
   const r1 = (await rowsOf(ctx.a))[0];
   assert.equal((await consultant.session.post(`${crBase(ctx)}/${r1.id}/finding`, {
     severity: 'low', title: 'Delete me', contract_row_version: String(r1.row_version) })).status, 302);
-  await submitRecommendation(ctx);
+  await issueRecommendation(ctx);
   assert.deepEqual(await events.verifyChains(db, ctx.ws), []);
   const name = (await wsRow(ctx.ws)).client_name;
   assert.equal((await client.post(`/workspaces/${ctx.ws}/delete`, { confirm_name: name })).status, 302);

@@ -88,7 +88,44 @@ function registerRoutes(app, deps) {
   outPost('/remind', outAction(async (req, res, actor) => {
     const r = await require('../lib/tprm/messages').manualReminder(db, { workspaceId: actor.ws.id, assessmentId: Number(req.params.aid) || 0,
       questionnaireId: Number(req.params.qid) || null, actorId: req.user.id, actorName: req.user.name });
+    if (r.sent) await require('../lib/tprm/signatures').maybeFlagMissing(db, req);
     return res.redirect(withFlash(req, outBack(req), r.sent ? `Reminder sent to ${r.recipient || 'the third party'}, and recorded in the assessment history` : `No reminder sent: ${r.reason}`, r.sent ? undefined : 'error'));
+  }));
+
+  outPost('/remind-preview', outAction(async (req, res, actor) => {
+    const handEmail = require('../lib/tprm/hand-email');
+    const aid = Number(req.params.aid) || 0;
+    const qid = Number(req.params.qid) || null;
+    const thirdParty = await handEmail.thirdPartyOfAssessment(db, actor, aid);
+    if (!thirdParty) return res.redirect(withToast(outBack(req), NOT_FOUND, 'error'));
+    const r = await require('../lib/tprm/messages').manualReminder(db, { workspaceId: actor.ws.id, assessmentId: aid, questionnaireId: qid,
+      actorId: req.user.id, actorName: req.user.name, preview: true });
+    if (!r.preview) return res.redirect(withFlash(req, outBack(req), `No reminder sent: ${r.reason}`, 'error'));
+    return res.render('tprm_hand_email_preview', {
+      user: req.user,
+      ...(await handEmail.viewModel(db, actor, {
+        preview: r.preview, thirdParty, sendLabel: 'Send reminder now', backHref: outBack(req),
+        sendAction: `/tprm/clients/${actor.ws.id}/questionnaires-out/${aid}${qid ? `/q/${qid}` : ''}/remind`,
+        fields: handEmail.keep(req.body, ['show', 'q']),
+      })),
+    });
+  }));
+
+  outPost('/reopen-preview', outAction(async (req, res, actor) => {
+    const handEmail = require('../lib/tprm/hand-email');
+    const aid = Number(req.params.aid) || 0;
+    const qid = Number(req.params.qid) || null;
+    const r = await tracker.previewReopen(db, actor, aid, qid);
+    const thirdParty = await register.getThirdParty(db, actor, r.thirdPartyId);
+    return res.render('tprm_hand_email_preview', {
+      user: req.user,
+      ...(await handEmail.viewModel(db, actor, {
+        preview: r.preview, thirdParty, sendLabel: 'Send the new link', backHref: outBack(req),
+        note: `Sending makes a new link for ${r.recipient} that works for ${tracker.REOPEN_DAYS} days. Their answers so far are kept.`,
+        sendAction: `/tprm/clients/${actor.ws.id}/questionnaires-out/${aid}${qid ? `/q/${qid}` : ''}/reopen`,
+        fields: handEmail.keep(req.body, ['show', 'q']),
+      })),
+    });
   }));
 
   outPost('/reopen', outAction(async (req, res, actor) => {
@@ -142,7 +179,7 @@ function registerRoutes(app, deps) {
     return res.render('tprm_concentration', {
       user: req.user, active: 'tprm-portfolio', tpClient: clientView(actor.ws), tp: placement, C: concentration,
       canManage: access.can(req.user, actor.perms, 'tp.manage'), canSettings: access.can(req.user, actor.perms, 'tp.settings'),
-      summary, firmWide: false,
+      summary, firmWide: false, tab: 'reports', clientHead: await require('../lib/tprm/client-page').head(lookup, actor),
     });
   }));
 

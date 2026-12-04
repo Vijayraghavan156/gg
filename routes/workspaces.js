@@ -19,6 +19,7 @@ const outcomeScope = require('../lib/engagement-outcome-scope');
 const gapFieldwork = require('../lib/gap-fieldwork');
 const { buildGapAssessmentOverview } = require('../lib/workspace-outcome-overview');
 const { confirmationMatchesRenderedName } = require('../lib/typography');
+const passwordPolicy = require('../lib/password-policy');
 const tpSettings = require('../lib/tprm/settings');
 
 function submittedFrameworks(value) {
@@ -81,7 +82,7 @@ async function syncCertificationDeadlineAnswer(db, workspace, targetDate, actorI
 function register(app, deps) {
   const { db, requireAuth, requireWorkspace, requirePermission, logAction,
           isFirmUser, computeReadiness, workspaceProgress, computeNextStep,
-          computeRoadmap, computeClientStage, computeNeedsAttention, resolveUploadPath } = deps;
+          computeRoadmap, computeClientStage, computeNeedsAttention, resolveUploadPath, tprmShell } = deps;
 
   app.get('/workspaces/new', requireAuth, (req, res) => {
     if (!firmUserCan(req.user, 'workspace.create')) return res.status(403).render('error', { user: req.user, message: 'You do not have permission to create client workspaces.' });
@@ -510,19 +511,29 @@ function register(app, deps) {
     res.redirect(withToast('/dashboard', `Client "${ws.client_name}" deleted`, 'success'));
   });
 
-  app.get('/workspaces/:wsId/members', requireAuth, requireWorkspace, async (req, res) => {
+  async function renderMembers(req, res, { status = 200, clientForm = null } = {}) {
     const members = await db.prepare(`SELECT m.*, u.name, u.email, u.user_type, u.firm_role
       FROM workspace_members m INNER JOIN users u ON u.id = m.user_id
       WHERE m.workspace_id = ? ORDER BY u.name`).all(req.workspace.id);
     const firmConsultants = isFirmUser(req.user) ?
       await db.prepare(`SELECT id, name, email FROM users WHERE firm_id = ? AND user_type = 'firm' AND active = 1`).all(req.user.firm_id) :
       [];
-    res.render('members', { user: req.user, ws: req.workspace, members, firmConsultants });
+    const perms = req.userPerms || res.locals.userPerms;
+    res.status(status).render('members', {
+      user: req.user, ws: req.workspace, members, firmConsultants,
+      canAdd: rbac.hasPermission(perms, 'members.add'),
+      canRemove: rbac.hasPermission(perms, 'members.remove'),
+      clientForm,
+    });
+  }
+
+  app.get('/workspaces/:wsId/members', requireAuth, requireWorkspace, async (req, res) => {
+    await renderMembers(req, res);
   });
 
   app.post('/workspaces/:wsId/members/client', requireAuth, requireWorkspace, requirePermission('members.add'), async (req, res) => {
     const { name, email, password, role } = req.body;
-    if (!name || !email || !password || password.length < 8) return res.redirect('/workspaces/' + req.workspace.id + '/members');
+    if (!name || !email) return res.redirect('/workspaces/' + req.workspace.id + '/members');
     const e = email.toLowerCase().trim();
     const r = rbac.CLIENT_ROLES.includes(role) ? role : 'contributor';
     if (r !== 'contributor' && !rbac.hasPermission(req.userPerms, 'members.assign_role')) {
@@ -533,9 +544,13 @@ function register(app, deps) {
 
     let user = await db.prepare('SELECT * FROM users WHERE email = ?').get(e);
     if (!user) {
-      const hash = bcrypt.hashSync(password, 10);
+      const pwErr = passwordPolicy.validatePassword(String(password || ''), { email: e, name: name.trim() });
+      if (pwErr) {
+        return await renderMembers(req, res, { status: 400, clientForm: { name: String(name), email: String(email), role: r, error: pwErr } });
+      }
+      const hash = bcrypt.hashSync(password, 12);
       const userId = (await db.prepare(`INSERT INTO users (email, password_hash, name, user_type)
-                                 VALUES (?, ?, ?, 'client')`).run(e, hash, name.trim(), )).lastInsertRowid;
+                                 VALUES (?, ?, ?, 'client')`).run(e, hash, name.trim())).lastInsertRowid;
       user = { id: userId };
     }
     try {
@@ -682,10 +697,10 @@ function register(app, deps) {
     let sendError = null;
     try {
       const emailLib = require('../lib/email');
-      const firmRow = await db.prepare(`SELECT name FROM firms WHERE id = ?`).get(req.user.firm_id);
+      const firmName = tprmShell ? await tprmShell.firmDisplayName(req.user.firm_id) : '';
       const r = await emailLib.sendInviteEmail({
         toEmail: email, toName: name, inviterName: req.user.name,
-        firmName: firmRow && firmRow.name,
+        firmName: firmName || null,
         role: rbac.ROLE_LABELS[role] || role,
         token: raw, expiresAt, firmId: req.user.firm_id
       });

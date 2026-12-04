@@ -1,0 +1,25 @@
+<%- include('partials/header', { title: 'Delete ' + name + ' · Emails', user, active }) %>
+<% const csrf = typeof csrfToken !== 'undefined' ? csrfToken : ''; %>
+<div class="fh em" data-tprm-area data-tprm-email-delete-page="<%= id %>">
+<nav class="em-crumbs" aria-label="Breadcrumb"><a href="/tprm">Third-party risk</a> / <a href="/tprm/settings">Settings</a> / <a href="/tprm/settings/emails">Emails</a> / <a href="/tprm/settings/emails/own/<%= id %>/edit"><%= name %></a> / <span aria-current="page">Delete</span></nav>
+<div class="fh-head">
+  <div>
+    <h1 class="fh-title">Delete "<%= name %>"?</h1>
+    <p class="fh-sub">It stops sending at once and leaves the list. Emails it already sent stay in each third party's history.</p>
+  </div>
+</div>
+<section class="em-box em-confirm" aria-label="What is deleted">
+  <dl class="em-facts">
+    <dt>When it sends</dt><dd><%= when %></dd>
+    <dt>Who gets it</dt><dd><%= who %></dd>
+    <dt>Now</dt><dd><%= on ? 'On' : 'Off' %></dd>
+  </dl>
+  <form method="POST" action="/tprm/settings/emails/own/<%= id %>/delete" class="em-inline em-mt">
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <input type="hidden" name="row_version" value="<%= rowVersion %>">
+    <button class="fh-btn fh-btn--accent" type="submit" data-tprm-email-delete-confirm>Delete the email</button>
+    <a class="fh-btn" href="/tprm/settings/emails/own/<%= id %>/edit">Keep it</a>
+  </form>
+</section>
+</div>
+<%- include('partials/footer') %>

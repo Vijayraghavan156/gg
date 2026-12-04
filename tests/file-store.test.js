@@ -112,10 +112,9 @@ async function confirmedAssessment(name) {
   const ctx = { ws, tp, a };
   const rv = async () => String((await db.prepare('SELECT row_version FROM tp_assessments WHERE id=?').get(a)).row_version);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: await rv() };
+  const body = { services: svc, intent: 'set_tier', row_version: await rv() };
   for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ctx)}/scope`, body)).status, 302);
-  assert.equal((await senior.session.post(`${aBase(ctx)}/confirm`, { row_version: await rv() })).status, 302);
   return ctx;
 }
 

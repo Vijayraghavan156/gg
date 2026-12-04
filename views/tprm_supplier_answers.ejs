@@ -1,0 +1,205 @@
+<%
+  const qp = typeof questionnairePanel !== 'undefined' ? questionnairePanel : null;
+  const qq = qp ? qp.questionnaire : null;
+  const rv = qp && qq ? qp.review : null;
+  const ql = typeof questionnaireList !== 'undefined' ? questionnaireList : null;
+  const nl = typeof newLink !== 'undefined' ? newLink : null;
+  const q1 = P.q1;
+  const ac = P.answers.counts;
+  const sg = P.answers.suggestions;
+  const order = ['satisfactory', 'partially_satisfactory', 'unsatisfactory', 'not_reviewed'];
+  const pct = (n, of) => (of ? (n / of * 100).toFixed(2) : 0);
+  const exP = typeof extraPanel !== 'undefined' ? extraPanel : null;
+  const exQ = !!exP && P.step === 'questionnaire';
+  const exR = !!exP && !exQ;
+  const submitted = (!!(rv && rv.submitted) && !exQ) || exR;
+  const here = P.base + '?tab=answers';
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
+%>
+<% if (!a) { %>
+  <div class="fh-box"><div class="fh-box-head"><h2 class="fh-h2">Answers</h2></div><p class="fh-empty" data-tprm-answers-none>No review has started, so nothing has been sent to <%= t.name %>.</p></div>
+<% } else if (!a.confirmed_at || a.status === 'scoping') { %>
+  <div class="fh-box"><div class="fh-box-head"><h2 class="fh-h2">Answers</h2></div><p class="fh-empty" data-tprm-answers-none><%= a.status === 'cancelled' ? 'This review was cancelled before a questionnaire was sent.' : 'The questionnaire is prepared once the criticality is confirmed on the Scoping tab.' %></p></div>
+  <% if (qp && a.status !== 'cancelled') { %><div class="sp-legacy"><%- include('tprm_assessment_questionnaire', { actionLabels, newLink: nl }) %></div><% } %>
+<% } else { %>
+
+<% const moveUp = !!nl && !!q1 && !exP; %>
+<% function moreBlock() { const showQ = !!nl || ['links', 'add'].includes(P.part) || (typeof errors !== 'undefined' && errors.length); %>
+  <details class="fh-box sp-more" id="questionnaire-more"<%= showQ ? ' open' : '' %> data-tprm-questionnaire-more>
+    <summary class="fh-box-head"><h2 class="fh-h2">Questionnaire, modules and links</h2><p class="fh-cap">Every question sent, the links made and their history, and further questionnaires</p></summary>
+    <div class="fh-pad sp-stack sp-flat">
+      <% if (exP) { %><%- include('tprm_assessment_questionnaire', { actionLabels, questionnairePanel: exP, qBaseOverride: aHref + '/questionnaires/' + exP.questionnaire.id, newLink: nl }) %>
+      <% } else if (qp) { %><%- include('tprm_assessment_questionnaire', { actionLabels, newLink: nl }) %><% } %>
+      <% if (ql && !exP) { %><%- include('tprm_assessment_questionnaires', { ql, newLink: nl }) %><% } %>
+      <% if (!submitted && !exP && qq && rv && ['sent', 'in_progress'].includes(qq.status)) { %><%- include('tprm_assessment_answers', { qp, qq, qBase: aHref + '/questionnaire', qCsrf: csrf, qWhen: d => tpf.dayTime(d) || '-', qDay: d => tpf.day(d) || '-' }) %><% } %>
+      <% if (!submitted && typeof aiPanel !== 'undefined' && aiPanel) { Object.assign(actionLabels, aiEventLabels); %><%- include('tprm_assessment_ai') %><% } %>
+    </div>
+  </details>
+<% } %>
+<% if (moveUp) moreBlock(); %>
+<% if (q1 && !exP) { %>
+<div class="rg-split" data-tprm-q1>
+  <div>
+    <div class="fh-box" data-tprm-q1-sent>
+      <div class="fh-box-head sp-box-head">
+        <div><h2 class="fh-h2">Questionnaires sent</h2><p class="fh-cap">One row each; every action for a questionnaire is in its row</p></div>
+        <% if (ql && ql.canAdd) { %><div class="sp-head-do"><a class="fh-btn" href="<%= here %>&amp;part=add#questionnaire-list" data-tprm-q1-add>Send another questionnaire</a><span class="fh-s"><%= ql.templates.length ? 'From your questionnaires published in Settings' : 'Needs one of your questionnaires published in Settings' %></span></div><% } %>
+      </div>
+      <table class="fh-table sp-q1">
+        <thead><tr><th scope="col">Questionnaire</th><th scope="col">Sent to</th><th scope="col">Progress</th><th scope="col">Link</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody>
+        <% q1.rows.forEach(r => { const rBase = aHref + (r.extra ? '/questionnaires/' + r.id : '/questionnaire'); %>
+          <tr data-tprm-q1-row="<%= r.id %>" data-tprm-q1-state="<%= r.status %>">
+            <td><a href="<%= aHref %>?step=questionnaire<%= r.extra ? '&amp;q=' + r.id : '' %>#questionnaire"><%= r.title %></a><span class="fh-s"><%= r.kindLabel %> · <%= plural(r.questionCount, 'question') %><%= !r.extra && qp && qp.byId && qp.sections ? ', ' + qp.sections.reduce((n, s) => n + s.ids.filter(id => { const x = qp.byId.get(id); return x && x.evidence_mandatory; }).length, 0) + ' ask for evidence' : '' %></span></td>
+            <td data-label="Sent to"><% if (r.sentTo) { %><%= r.sentTo.name %><span class="fh-s"><%= r.sentTo.email %> · sent <%= r.sentTo.at %><%= r.sentTo.by ? ' by ' + r.sentTo.by : '' %></span><% } else { %><span class="fh-muted">Not sent</span><% } %></td>
+            <td data-label="Progress"><% if (r.progress) { %><span class="fh-bar sp-thin" aria-hidden="true"><span style="width:<%= r.pct %>%;background:#2a78d6"></span><span class="fh-bar-empty"></span></span><span class="fh-s" data-tprm-q1-progress><%= r.progressText %></span><% } else { %><%= r.notReturned ? 'Not returned' : r.statusLabel %><% } %></td>
+            <td data-label="Link"><% if (r.ends) { %>Ends <%= r.ends %><% if (r.autoText) { %><span class="fh-s"><%= r.autoText %></span><% } %><% } else { %><span class="fh-muted"><%= r.lastLinkLabel || 'No link' %></span><% } %></td>
+            <td class="fh-do">
+              <% if (canManage && r.waiting) { %>
+                <div class="sp-row-do">
+                  <% if (r.canRevoke && r.remindTo) { %>
+                    <form method="POST" action="<%= rBase %>/email-preview" class="fh-inline" data-tprm-q1-remind="<%= r.id %>">
+                      <input type="hidden" name="_csrf" value="<%= csrf %>">
+                      <input type="hidden" name="preview_kind" value="vendor_reminder_7">
+                      <button class="fh-btn" type="submit">Remind</button>
+                    </form>
+                  <% } %>
+                  <% if (r.activeLink) { %>
+                    <form method="POST" action="/tprm/links-preview" class="fh-inline" data-tprm-q1-extend="<%= r.activeLink.id %>">
+                      <input type="hidden" name="_csrf" value="<%= csrf %>">
+                      <input type="hidden" name="intent" value="extend">
+                      <input type="hidden" name="one" value="<%= tpClient.id %>:<%= r.activeLink.id %>">
+                      <input type="hidden" name="back" value="<%= here %>">
+                      <button class="fh-btn" type="submit">Extend link by 14 days</button>
+                    </form>
+                  <% } %>
+                  <details class="sp-menu" data-tprm-q1-more="<%= r.id %>">
+                    <summary class="fh-btn">More</summary>
+                    <div class="sp-menu-list">
+                      <% if (r.canEnter) { %><a href="<%= rBase.replace(/\/questionnaire$/, '') %>/answer-for-supplier" data-tprm-q1-enter>Enter answers for them</a><% } %>
+                      <a href="<%= here %>&amp;part=links<%= r.extra ? '&amp;q=' + r.id : '' %>#questionnaire" data-tprm-q1-new-link>Send a new link, to them or someone else (ends the current one)</a>
+                      <% if (r.canCloseNotReturned) { %>
+                        <form method="POST" action="<%= rBase %>/not-returned" class="sp-menu-form" data-tprm-q1-not-returned="<%= r.id %>">
+                          <input type="hidden" name="_csrf" value="<%= csrf %>"><%- include('partials/tprm_confirm_fields', { title: 'Mark this questionnaire as not returned?', body: 'The link stops working and the questionnaire closes as not returned. The reason is kept with the review and goes into the recommendation.', action: 'Mark as not returned' }) %>
+                          <input type="hidden" name="row_version" value="<%= r.rowVersion %>">
+                          <label class="sr-only" for="nr-<%= r.id %>">Why it was not returned</label>
+                          <input class="fh-input" id="nr-<%= r.id %>" name="reason" placeholder="Why it was not returned" maxlength="1000" required>
+                          <button class="fh-btn" type="submit">Mark as not returned</button>
+                        </form>
+                      <% } %>
+                    </div>
+                  </details>
+                </div>
+              <% } else if (['submitted', 'under_review', 'closed'].includes(r.status) && !r.notReturned) { %>
+                <a class="fh-btn" href="<%= aHref %>?step=review<%= r.extra ? '&amp;q=' + r.id : '' %>#questionnaire-answers">Review answers</a>
+              <% } %>
+            </td>
+          </tr>
+        <% }) %>
+        </tbody>
+      </table>
+      <p class="fh-note fh-muted">Enter answers is for when the supplier replies by email: each answer shows you entered it, and they can still change it until they submit.</p>
+    </div>
+
+    <% if (P.asked) { const ak = P.asked; %>
+    <div class="fh-box" data-tprm-q1-asked>
+      <div class="fh-box-head"><h2 class="fh-h2">What we asked</h2><p class="fh-cap"><%= ak.sentence %></p></div>
+      <table class="fh-table sp-asked"><tbody>
+        <% ak.rows.forEach(r => { %><tr><td class="sp-asked-t"><b><%= r.title %></b></td><td class="fh-r sp-asked-n"><%= r.count %></td><td class="fh-muted"><%= r.why %></td></tr><% }) %>
+      </tbody></table>
+      <p class="fh-note"><a href="<%= aHref %>?step=questionnaire#questionnaire">See every question</a> · Client rulebooks: <%= ak.rulebooks.length ? ak.rulebooks.join(', ') : 'none ticked' %> · Checks only for you: <%= ak.checks || 'none' %></p>
+    </div>
+    <% } %>
+  </div>
+  <div>
+    <% if (q1.link) { const L = q1.link; %>
+    <div class="fh-box rg-side" data-tprm-q1-link>
+      <div class="fh-box-head"><h2 class="fh-h2">The link</h2>
+        <dl class="rg-kv sp-kv">
+          <div><dt>Goes to</dt><dd><%= L.name %><span class="fh-s"><%= L.email %></span></dd></div>
+          <div><dt>Made</dt><dd><%= L.made %></dd></div>
+          <div><dt>Works until</dt><dd><%= L.until %></dd></div>
+          <div><dt>Last opened</dt><dd data-tprm-q1-opened><%= L.opened %></dd></div>
+          <div><dt>Reminders</dt><dd><%= L.reminders %></dd></div>
+        </dl>
+      </div>
+    </div>
+    <% } %>
+    <div class="fh-box rg-side" data-tprm-q1-advice>
+      <div class="fh-box-head"><h2 class="fh-h2">If they do not answer</h2>
+        <p class="sp-p"><%= q1.advice %> Options, in order:</p>
+        <ol class="sp-steps-list">
+          <li>Send a reminder now</li>
+          <li>Check the email address with the client</li>
+          <li>Enter their answers yourself if they reply by email</li>
+          <li>Mark as not returned and write it into the recommendation</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</div>
+<% } %>
+
+<% const showQ1 = !!q1 && !exP; %>
+<% if (submitted && !showQ1) { %>
+<div class="sp-three" data-tprm-answer-summaries>
+  <div class="fh-box" data-tprm-sum-conclusions>
+    <div class="fh-box-head"><h2 class="fh-h2">Your conclusions</h2><p class="fh-cap"><%= ac.total - ac.not_reviewed %> of <%= ac.total %> concluded</p>
+      <div class="fh-bar sp-bar" aria-hidden="true"><% order.filter(k => ac[k]).forEach(k => { %><span style="width:<%= pct(ac[k], ac.total) %>%;background:<%= P.conclusionColours[k] %>"></span><% }) %></div>
+      <p class="fh-s"><%= ac.satisfactory %> satisfactory, <%= ac.partially_satisfactory %> partly, <%= ac.unsatisfactory %> unsatisfactory<%= ac.not_reviewed ? ', ' + ac.not_reviewed + ' to go' : '' %></p></div>
+  </div>
+  <div class="fh-box" data-tprm-sum-brevis>
+    <div class="fh-box-head"><h2 class="fh-h2">Brevis suggests<%= ac.not_reviewed ? ' for the ' + ac.not_reviewed : '' %></h2>
+      <% if (sg.total) { %>
+        <p class="fh-cap">You decide; nothing changes until you do</p>
+        <div class="fh-bar sp-bar" aria-hidden="true"><% ['satisfactory', 'partially_satisfactory', 'unsatisfactory'].filter(k => sg[k]).forEach(k => { %><span style="width:<%= pct(sg[k], sg.total) %>%;background:<%= P.conclusionColours[k] %>"></span><% }) %></div>
+        <p class="fh-s"><%= sg.satisfactory %> satisfactory, <%= sg.partially_satisfactory %> partly, <%= sg.unsatisfactory %> unsatisfactory<%= sg.findings ? ', and ' + plural(sg.findings, 'finding') : '' %></p>
+      <% } else { %><p class="fh-cap"><%= ac.not_reviewed ? 'No suggestions waiting. Run Brevis below to get one per answer.' : 'Nothing left to suggest: every answer has a conclusion.' %></p><% } %>
+    </div>
+  </div>
+  <div class="fh-box" data-tprm-sum-open>
+    <div class="fh-box-head"><h2 class="fh-h2">Open with the supplier</h2>
+      <p class="fh-cap"><%= P.answers.clarifications ? plural(P.answers.clarifications, 'clarification') + ' open' : 'No clarification open' %></p>
+      <p class="fh-s"><%= qq && qq.status === 'closed' ? 'The review of the answers is closed.' : 'Closing the review needs every answer concluded' + (P.answers.clarifications ? ' and the clarification' + (P.answers.clarifications === 1 ? '' : 's') + ' answered' : '') + '.' %></p></div>
+  </div>
+</div>
+<% } %>
+
+<% const listItems = ql ? ql.items : []; %>
+<% if (submitted && !showQ1) { %>
+  <div class="sp-legacy" data-tprm-review-area>
+    <% if (listItems.length > 1) { %>
+      <nav class="sp-switch" aria-label="Questionnaires" data-tprm-review-questionnaires>
+        <span class="fh-muted">Answers of:</span>
+        <% listItems.forEach(it => { const on = exR ? exP.questionnaire.id === it.id : !it.extra; %>
+          <% if (on) { %><b data-tprm-review-questionnaire-current="<%= it.id %>"><%= it.title %></b><% } else { %><a href="<%= aHref %>?step=review<%= it.extra ? '&amp;q=' + it.id : '' %>#questionnaire-answers" data-tprm-review-questionnaire="<%= it.id %>"><%= it.title %></a><% } %>
+        <% }) %>
+      </nav>
+    <% } %>
+    <% if (exR) { const rq = exP.questionnaire; %>
+      <% if (typeof extraAiPanel !== 'undefined' && extraAiPanel) { Object.assign(actionLabels, aiEventLabels); %><%- include('tprm_assessment_ai', { aiPanel: extraAiPanel }) %><% } %>
+      <% if (P.extraTable) { %><%- include('tprm_supplier_answer_table', { T: P.extraTable, panel: exP, qBase: aHref + '/questionnaires/' + rq.id, aBaseUrl: aHref, aiP: typeof extraAiPanel !== 'undefined' ? extraAiPanel : null, extraId: rq.id, here: P.base + '?tab=answers&q=' + rq.id, filterAction: P.base, filterHidden: { tab: 'answers', q: rq.id } }) %><% } %>
+    <% } else { %>
+      <% if (typeof aiPanel !== 'undefined' && aiPanel) { Object.assign(actionLabels, aiEventLabels); %><%- include('tprm_assessment_ai') %><% } %>
+      <% if (P.answerTable) { %><%- include('tprm_supplier_answer_table', { T: P.answerTable, panel: qp, qBase: aHref + '/questionnaire', aBaseUrl: aHref, aiP: typeof aiPanel !== 'undefined' ? aiPanel : null, extraId: null, here: P.base + '?tab=answers', filterAction: P.base, filterHidden: { tab: 'answers' } }) %><% } %>
+    <% } %>
+  </div>
+<% } %>
+
+<% const openQ = (!submitted && !showQ1) || exQ; %>
+<% if (openQ) { %>
+  <div class="sp-legacy">
+    <% if (qq && qq.not_returned) { %><p class="sp-note" data-tprm-not-returned-note>The questionnaire was closed as not returned, so there are no answers to review.</p><% } %>
+    <% if (exQ) { %>
+      <p class="sp-note" data-tprm-back-to-questionnaires><a href="<%= aHref %>?step=questionnaire#questionnaire-list">All questionnaires on this review</a></p>
+      <%- include('tprm_assessment_questionnaire', { actionLabels, questionnairePanel: exP, qBaseOverride: aHref + '/questionnaires/' + exP.questionnaire.id, newLink: nl }) %>
+    <% } else { %>
+    <% if (qp) { %><%- include('tprm_assessment_questionnaire', { actionLabels, newLink: nl }) %><% } %>
+    <% if (ql) { %><div class="tprm-mt"><%- include('tprm_assessment_questionnaires', { ql, newLink: nl }) %></div><% } %>
+    <% if (typeof aiPanel !== 'undefined' && aiPanel) { Object.assign(actionLabels, aiEventLabels); %><div class="tprm-mt"><%- include('tprm_assessment_ai') %></div><% } %>
+    <% } %>
+  </div>
+<% } else { %>
+  <% if (!moveUp) moreBlock(); %>
+<% } %>
+<% } %>

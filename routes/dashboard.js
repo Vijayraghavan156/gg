@@ -231,13 +231,22 @@ function register(app, deps) {
       const index = REASON_ORDER.findIndex(pattern => pattern.test(reason));
       return index === -1 ? REASON_ORDER.length : index;
     };
+    const tprmNeedsYou = tprmShell && typeof tprmShell.needsYouByClient === 'function'
+      ? await tprmShell.needsYouByClient(req.user, workspacesWithProgress.map(w => w.id))
+      : new Map();
     for (const workspace of workspacesWithProgress) {
       const risk = workspace.tprmStatus
         ? { severity: workspace.tprmStatus.severity, reasons: workspace.tprmStatus.reasons }
         : riskById.get(workspace.id);
       const reasons = risk ? (workspace.tprmStatus ? [...risk.reasons] : [...risk.reasons].sort((a, b) => reasonRank(a) - reasonRank(b))) : [];
+      let severity = risk ? risk.severity : 'ok';
+      const tpNeeds = tprmNeedsYou.get(Number(workspace.id)) || 0;
+      if (tpNeeds > 0) {
+        reasons.unshift(`${tpNeeds} ${tpNeeds === 1 ? 'needs' : 'need'} you`);
+        if (severity === 'ok') severity = 'medium';
+      }
       workspace.attention = {
-        severity: risk ? risk.severity : 'ok',
+        severity,
         reasons,
         primary: reasons.length ? reasons[0] : null,
         more: reasons.length > 1 ? reasons.length - 1 : 0,

@@ -45,6 +45,7 @@ test.before(async () => {
   events = require('../lib/tprm/events');
   vendorRoute = require('../routes/tprm-vendor');
   firmId = (await db.prepare('SELECT id FROM firms ORDER BY id LIMIT 1').get()).id;
+  await db.prepare("UPDATE firms SET name = 'Test Advisory Partners' WHERE id = ?").run(firmId);
   consultant = await makeUser('am-consultant@test.local', { role: 'consultant' });
   senior = await makeUser('am-senior@test.local', { role: 'senior_consultant' });
   for (const u of [consultant, senior]) u.session = await signIn(u.email, u.password);
@@ -115,10 +116,9 @@ async function startAssessment(ws, tp, answers = LOW) {
   const started = await consultant.session.post(`/tprm/clients/${ws}/third-parties/${tp}/assessments`, {});
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(answers)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ws, tp, a)}/scope`, body)).status, 302);
-  assert.equal((await senior.session.post(`${aBase(ws, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   return a;
 }
 
@@ -215,12 +215,22 @@ async function submitLink(token) {
   return await request('POST', `/vendor/q/${token}/submit`, { body, headers: { 'content-type': 'application/x-www-form-urlencoded' } });
 }
 
+async function addDocForTest(token, name = 'evidence-pack.txt', content = 'supporting evidence document') {
+  const value = aftOf((await vget(token, '?view=documents')).text);
+  const form = multipart([['_aft', value], ['desc_1', '']], [{ field: 'doc_file_1', filename: name, content, type: 'text/plain' }]);
+  const res = await request('POST', `/vendor/q/${token}/documents`, { body: form.body, headers: form.headers });
+  assert.equal(res.status, 303, res.text.slice(0, 300));
+  for (const r of await db.prepare('SELECT stored_path FROM tp_evidence').all()) createdPaths.add(r.stored_path);
+  return Number((await db.prepare('SELECT id FROM tp_evidence WHERE original_name = ? ORDER BY id DESC LIMIT 1').get(name)).id);
+}
+
 async function answerAll(ctx, { bare = [], overrides = {} } = {}) {
   const q = await qRow(ctx.a);
+  const docId = await addDocForTest(ctx.token);
   const answers = {};
   for (const id of idsOf(q)) {
     const row = BANK_BY_ID.get(id) || {};
-    const ev = bare.includes(id) ? {} : { ref: `Doc for ${id}`, date: '2026-01-15' };
+    const ev = bare.includes(id) ? {} : { ref: `Doc for ${id}`, date: '2026-01-15', ...(row.evidence_mandatory ? { pick: [docId] } : {}) };
     answers[id] = completeAnswer(row, id, ev);
   }
   answers['AIS-01'] = { r: 'no', d: 'No AI is used.' };
@@ -398,10 +408,14 @@ test('the evidence rule (on version 4): evidence_on and explain_on, PFR-02 on No
   }), ['PFR-02:evidence', 'GOV-01:evidence'], 'PFR-02: the written commitment backs a No; a written answer needs its evidence');
   assert.deepEqual(check({
     'PFR-02': { response: 'yes' }, 'GOV-01': { response: 'na', detail: 'Not ours' }, 'GOV-02': { response: 'yes', evidence_ref: 'Org chart' },
-  }), ['PFR-02:explain'], 'PFR-02: a Yes is explained, needs no evidence; N/A needs no evidence');
+  }, new Map([['GOV-02', [{ id: 2 }]]])), ['PFR-02:explain'], 'PFR-02: a Yes is explained, needs no evidence; N/A needs no evidence');
   assert.deepEqual(check({
     'PFR-02': { response: 'no', evidence_ref: 'Board letter' }, 'GOV-01': { response: 'text', detail: 'Yearly' }, 'GOV-02': { response: 'yes' },
-  }, new Map([['GOV-01', [{ id: 1 }]]])), ['GOV-02:evidence']);
+  }, new Map([['GOV-01', [{ id: 1 }]], ['PFR-02', [{ id: 3 }]]])), ['GOV-02:evidence']);
+  assert.deepEqual(check({
+    'PFR-02': { response: 'yes', detail: 'Confirmed' }, 'GOV-01': { response: 'na', detail: 'Not ours' },
+    'GOV-02': { response: 'yes', evidence_ref: 'No document - we do not have one' },
+  }), ['GOV-02:evidence'], 'named-only evidence without a file does not satisfy required evidence');
   const rulesOf = id => R(id);
   const parsed = vendorAnswers.parseAnswerForm({
     r: { 'PFR-02': 'no', 'GOV-02': 'yes' }, d: { 'PFR-02': 'stale', 'GOV-02': 'stale' }, ref: { 'PFR-02': 'Letter', 'GOV-02': 'Chart' },
@@ -565,7 +579,7 @@ test('leaving a section whose save is refused stays on it with the errors; nothi
   assert.equal(res.status, 400);
   assert.match(res.text, /data-vendor-view="section"/);
   assert.match(res.text, /data-vendor-section="Organisational &amp; Personnel Security"/);
-  assert.match(res.text, /data-vendor-errors[\s\S]*?ORG-02<\/a>: The evidence date must be a real date/);
+  assert.match(res.text, /data-vendor-errors[\s\S]*?ORG-02[^"]*">Question \d+<\/a>: The evidence date must be a real date/);
   assert.match(res.text, /id="r-ORG-02-yes"[^>]*checked/, 'the refused answers are shown again');
   assert.equal(await answerOf(ctx.a, 'ORG-02'), undefined);
   assert.equal(await answerOf(ctx.a, 'ORG-03'), undefined, 'all or nothing');
@@ -573,7 +587,8 @@ test('leaving a section whose save is refused stays on it with the errors; nothi
   assert.equal(res.status, 400);
   assert.match(res.text, /This file type is not allowed/);
   assert.match(res.text, /data-vendor-section="Organisational &amp; Personnel Security"/);
-  assert.equal(await answerOf(ctx.a, 'ORG-03'), undefined);
+  assert.ok(await answerOf(ctx.a, 'ORG-03'), 'typed answers survive a rejected file upload');
+  assert.equal((await db.prepare('SELECT COUNT(*)::int AS c FROM tp_evidence WHERE assessment_id = ?').get(ctx.a)).c, 0, 'the rejected file is not stored');
   res = await save(ctx.token, { 'ORG-02': { r: 'no', d: 'x'.repeat(4001) } }, { section: 2, go: 'start' });
   assert.equal(res.status, 400);
   assert.match(res.text, /must be 4000 characters or fewer/);
@@ -584,7 +599,7 @@ test('reports: uploaded at the start, their coverage shown and counted, the cove
   const ctx = await linked('Reports Co');
   let start = await vget(ctx.token);
   assert.doesNotMatch(start.text, /data-vendor-reports/, 'no separate upload box: ASR-01 and ASR-03 are asked even at the low tier');
-  assert.match(start.text, /data-vendor-report-hint>If you hold a current ISO 27001 certificate, answer ASR-01 with the certificate and your Statement of Applicability attached \(as a second file on ASR-01\): together they cover the documents for 2 other questions\. If you hold a current SOC 2 Type II report, answer ASR-03 with the report attached and its period end date: it covers the documents for 3 other questions\. Answer them first in <a href="[^"]+">Assurance &amp; Certification<\/a>\. Naming a document is not enough here: the files are needed\.</, 'each count is named for its own document, and the tip says what the certificate needs');
+  assert.match(start.text, /data-vendor-report-hint>If you hold a current ISO 27001 certificate, answer question \d+ \(&#34;Do you hold a current ISO\/IEC 27001 certification covering this service\?&#34;\) with the certificate and your Statement of Applicability attached \(as a second file on question \d+\): together they cover the documents for 2 other questions\. If you hold a current SOC 2 Type II report, answer question \d+ \(&#34;Do you hold a current SOC 2 Type II report\?&#34;\) with the report attached and its period end date: it covers the documents for 3 other questions\. Answer them first in <a href="[^"]+">Assurance &amp; Certification<\/a>\. Naming a document is not enough here: the files are needed\.</, 'each count is named for its own document, and the tip says what the certificate needs');
   const asr = (await vsection(ctx, 'ASR-01')).page.text;
   assert.match(asr, /data-vendor-report-note="iso27001">Answer Yes with the certificate and the Statement of Applicability attached, as a second file here, and together they cover the documents for 2 other questions\. Naming the Statement of Applicability is not enough: the file is needed\.</);
   assert.match(asr, /data-vendor-report-note="soc2_type2">Answer Yes with the report attached and its period end date, and it covers the documents for 3 other questions\.</);
@@ -655,7 +670,7 @@ test('the certificate and the report are given as answers to ASR-01 and ASR-03; 
   assert.equal(res.status, 303);
   assert.equal((await reportsOf(ctx.a)).length, 1, 'no certificate without the Statement of Applicability');
   page = (await vget(ctx.token, `?s=${index}`)).text;
-  assert.match(page, /data-vendor-report-note="iso27001">To use this certificate for \d+ other questions, attach the Statement of Applicability as a second file here(?: or on ASR-02)?: naming it is not enough\.</);
+  assert.match(page, /data-vendor-report-note="iso27001">To use this certificate for \d+ other questions, attach the Statement of Applicability as a second file here(?: or on question \d+)?: naming it is not enough\.</);
   res = await save(ctx.token, { 'ASR-01': isoAnswer }, { section: index, files: [{ field: 'file__ASR-01', filename: 'soa.pdf', content: PDF('soa'), type: 'application/pdf' }] });
   reports = await reportsOf(ctx.a);
   assert.deepEqual(reports.map(r => r.kind).sort(), ['iso27001', 'soc2_type2']);
@@ -766,10 +781,11 @@ test('the firm review shows written answers, the firm-only benchmark and the evi
   const page = await firmPage(ctx, '?answers=all');
   assert.match(page.text, /data-tprm-answer-counts>\d+ Yes · \d+ No · \d+ Not applicable · \d+ written answers?\./);
   assert.doesNotMatch(page.text, /data-tprm-answer-counts>[^<]*Partially/);
-  assert.match(page.text, /data-tprm-answer-row="GOV-01" data-tprm-answer-response="text"[\s\S]*?data-tprm-answer-benchmark>Benchmark \(firm only\): At least annually\.[\s\S]*?Written answer[\s\S]*?data-tprm-answer-text>How often the policy is reviewed: Answer for GOV-01\nWho approves the policy: Answer for GOV-01/);
+  assert.match(page.text, /data-tprm-answer-row="GOV-01" data-tprm-answer-response="text"[\s\S]*?Written answer[\s\S]*?data-tprm-answer-text>How often the policy is reviewed: Answer for GOV-01\nWho approves the policy: Answer for GOV-01[\s\S]*?data-tprm-answer-benchmark>Benchmark \(firm only\): At least annually\./);
   assert.match(page.text, /data-tprm-evidence-counts>Evidence: \d+ provided · 3 waived by a report/);
   const first = await firmPage(ctx);
-  assert.match(first.text, /data-tprm-answer-filter-current="unexpected"/);
+  assert.match(first.text, /data-tprm-answer-filters/);
+  assert.match(first.text, /<option value="" selected>Any conclusion<\/option>/, 'every answer is listed by default');
   const vendor = await vget(ctx.token);
   assert.doesNotMatch(vendor.text, /At least annually\./);
   const aiReview = require('../lib/tprm/ai-review');
@@ -869,10 +885,14 @@ test('a questionnaire on a bank without answer types keeps Partially; a reassess
     VALUES (?, ?, ?, 'GOV-02', 'no') RETURNING id`).get(ctx.ws, ctx.a, q.id);
   assert.ok(bare.id, 'an unfinished No can be saved before submission');
   await db.prepare('DELETE FROM tp_answers WHERE id = ?').run(bare.id);
+  const docId = await addDocForTest(ctx.token, 'legacy-pack.txt', 'legacy evidence');
   const answers = {};
-  for (const id of idsOf(q)) answers[id] = { r: 'yes', ref: `Doc ${id}` };
-  Object.assign(answers, { 'AIS-01': { r: 'no', d: 'None' }, 'ORG-02': { r: 'partial', d: 'Most signed', ref: 'NDA log' },
-    'GOV-01': { r: 'partial', d: 'Approved, review overdue', ref: 'ISP v3' } });
+  for (const id of idsOf(q)) {
+    const row = legacy.questions.find(x => x.id === id) || {};
+    answers[id] = { r: 'yes', ref: `Doc ${id}`, ...(row.evidence_mandatory ? { pick: [docId] } : {}) };
+  }
+  Object.assign(answers, { 'AIS-01': { r: 'no', d: 'None' }, 'ORG-02': { r: 'partial', d: 'Most signed', ref: 'NDA log', pick: [docId] },
+    'GOV-01': { r: 'partial', d: 'Approved, review overdue', ref: 'ISP v3', pick: [docId] } });
   assert.equal((await save(ctx.token, answers)).status, 303);
   assert.equal((await submitLink(ctx.token)).status, 303);
   const review = await firmPage(ctx);

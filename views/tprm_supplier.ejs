@@ -1,0 +1,98 @@
+<%- include('partials/header', { title: thirdParty.name + ' · ' + tpClient.name, user, active }) %>
+<%
+  const P = page;
+  const t = thirdParty;
+  const a = typeof assessment !== 'undefined' && assessment ? assessment : null;
+  const csrf = typeof csrfToken !== 'undefined' ? csrfToken : '';
+  const tpHref = P.tpHref;
+  const aHref = a ? tpHref + '/assessments/' + a.id : null;
+  const sq = key => '<i class="fh-sq" style="background:' + (P.tierColours[key] || P.tierColours.none) + '"></i>';
+  const startType = at.TYPE_FOR_STATUS[t.status];
+  const actionLabels = {};
+  const act = P.action;
+%>
+<div class="fh sp" data-tprm-area data-tprm-supplier="<%= t.id %>" data-tprm-third-party="<%= t.id %>" data-tprm-stage="<%= P.stage %>" data-tprm-tab-current="<%= P.tab %>"<% if (a) { %> data-tprm-assessment="<%= a.id %>" data-tprm-assessment-status="<%= a.status %>"<% } %>>
+  <nav class="rg-crumbs" aria-label="Breadcrumb" data-tprm-crumbs><a href="/tprm">Third-party risk</a><span aria-hidden="true"> / </span><a href="/tprm/clients/<%= tpClient.id %>"><%= tpClient.name %></a><span aria-hidden="true"> / </span><span aria-current="page"><%= t.name %></span></nav>
+  <div class="fh-head sp-head">
+    <div class="rg-head-main">
+      <h1 class="page-title fh-title"><%= t.name %></h1>
+      <p class="sp-facts" data-tprm-facts-line><% P.facts.forEach((f, i) => { %><%= i ? ' · ' : '' %><% if (f.tier) { %><span data-tprm-tier="<%= f.tier %>"><%- sq(f.tier) %><%= f.text %></span><% } else if (f.due) { %><span class="<%= f.due === 'overdue' ? 'fh-late' : '' %>" data-tprm-due-state="<%= f.due %>"><%= f.text %></span><% } else if (f.conditions) { %><span class="<%= f.conditions === 'overdue' ? 'fh-late' : '' %>" data-tprm-conditions-state="<%= f.conditions %>"><%= f.text %></span><% } else { %><%= f.text %><% } %><% }) %></p>
+      <p class="sp-now" data-tprm-now data-tprm-position>Now: <b><%= P.now.step %></b><%= P.now.rest %></p>
+    </div>
+    <div class="fh-actions">
+      <% if (canManage) { %><a class="fh-btn" href="<%= tpHref %>/edit" data-tprm-edit-details>Edit details</a><% } %>
+      <% if (canManage && t.status === 'exiting') { %>
+        <form method="POST" action="<%= tpHref %>/end-exit" class="fh-inline" data-tprm-end-exit>
+          <input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="row_version" value="<%= t.row_version %>">
+          <%- include('partials/tprm_confirm_fields', { title: 'Mark ' + t.name + ' as ended?', body: 'This marks the third party as ended now and closes their supplier portal access immediately.', action: 'Mark ended', tone: 'problem' }) %>
+          <button class="fh-btn" type="submit">Mark ended</button>
+        </form>
+      <% } %>
+      <% if (canManage && typeof handEmails !== 'undefined' && handEmails) { %><a class="fh-btn" href="<%= tpHref %>/emails" data-tprm-send-email>Send an email</a><% } %>
+      <% if (act && act.kind === 'start') { %>
+        <form method="POST" action="<%= tpHref %>/assessments" class="fh-inline" data-tprm-start-assessment data-tprm-main-action="start">
+          <input type="hidden" name="_csrf" value="<%= csrf %>">
+          <button class="fh-btn fh-btn--accent" type="submit"><%= act.label %></button>
+        </form>
+      <% } else if (act && act.kind === 'remind') { %>
+        <form method="POST" action="<%= aHref %>/questionnaire/email-preview" class="fh-inline" data-tprm-main-action="remind">
+          <input type="hidden" name="_csrf" value="<%= csrf %>">
+          <input type="hidden" name="preview_kind" value="vendor_reminder_7">
+          <button class="fh-btn fh-btn--accent" type="submit"><%= act.label %></button>
+        </form>
+      <% } else if (act) { %>
+        <a class="fh-btn fh-btn--accent" href="<%= act.href %>" data-tprm-main-action="<%= act.hook %>"<%- act.hook === 'continue' ? ' data-tprm-open-assessment' : '' %>><%= act.label %></a>
+      <% } %>
+    </div>
+  </div>
+
+  <% if (duplicates.length) { %>
+    <p class="sp-note" data-tprm-duplicate-note>Same name as <% duplicates.forEach((d, i) => { %><%= i ? ', ' : '' %><a href="/tprm/clients/<%= tpClient.id %>/third-parties/<%= d.id %>"><%= d.name %> (<%= tp.STATUS_LABELS[d.status] %>)</a><% }) %>. Check they are not the same third party.</p>
+  <% } %>
+  <% if (a && !viewingCurrent) { %>
+    <p class="sp-note" data-tprm-earlier-review>You are looking at the <%= (typeLabel || '').toLowerCase() %> started <%= tpf.day(a.created_at) %><%= a.status === 'cancelled' ? ', which was cancelled' : '' %>. <a href="<%= tpHref %>">Go to the current one</a></p>
+  <% } %>
+
+  <ol class="sp-steps" aria-label="Where the review stands" data-tprm-steps>
+    <% P.steps.forEach((s, i) => { %>
+      <li class="sp-step is-<%= s.state %><%= i && ['done', 'current'].includes(s.state) ? ' is-reached' : '' %>" data-tprm-step="<%= s.key %>" data-tprm-step-state="<%= s.state %>"<%- s.state === 'current' ? ' aria-current="step"' : '' %>>
+        <a href="<%= P.base %>?tab=<%= s.tab %><%= s.key === 'questionnaire' ? '&step=questionnaire#questionnaire' : '' %>"><span class="sp-dot" aria-hidden="true"></span><span class="sp-step-name"><%= s.label %></span><span class="sr-only"><%= ({ done: 'Done', current: 'Now', todo: 'Not yet' })[s.state] %>. </span><% if (s.fact) { %><span class="sp-step-fact"><% if (s.note) { %><span data-tprm-unreviewed-note><%= s.fact %></span><% } else { %><%= s.fact %><% } %></span><% } %></a>
+      </li>
+    <% }) %>
+  </ol>
+
+  <nav class="rg-tabs" aria-label="<%= t.name %>" data-tprm-third-party-tabs>
+    <% P.tabs.forEach(x => { %><a href="<%= x.href %>" class="rg-tab<%= x.key === P.tab ? ' is-active' : '' %>"<%- x.key === P.tab ? ' aria-current="page"' : '' %> data-tprm-tab="<%= x.key %>"><%= x.label %><% if (x.count) { %> <span class="rg-tab-n"><%= x.count %></span><% } %></a><% }) %>
+  </nav>
+
+  <section class="sp-panel" data-tprm-tab-panel="<%= P.tab %>">
+    <%- include('tprm_supplier_' + P.tab, { P, t, a, csrf, tpHref, aHref, sq, actionLabels, startType }) %>
+  </section>
+</div>
+<script type="application/json" data-tprm-anchor-tabs><%- JSON.stringify(P.anchors) %></script>
+<script>
+(function () {
+  var source = document.querySelector('[data-tprm-anchor-tabs]');
+  var map = source ? JSON.parse(source.textContent) : {};
+  function go() {
+    var id = decodeURIComponent(location.hash.slice(1));
+    if (!id) return;
+    var target = document.getElementById(id);
+    if (target) {
+      for (var d = target.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) d.open = true;
+      target.scrollIntoView();
+      return;
+    }
+    var tab = map[id] || (/^answer-\d+$/.test(id) ? 'answers' : /^(condition|finding-item)-\d+$/.test(id) ? 'findings' : null);
+    var url = new URL(location.href);
+    if (!tab || url.searchParams.get('tab') === tab) return;
+    url.searchParams.delete('step');
+    url.searchParams.set('tab', tab);
+    if (tab === 'findings' && /^condition/.test(id)) url.searchParams.set('part', 'conditions');
+    location.replace(url.pathname + url.search + url.hash);
+  }
+  go();
+  window.addEventListener('hashchange', go);
+})();
+</script>
+<%- include('partials/footer') %>

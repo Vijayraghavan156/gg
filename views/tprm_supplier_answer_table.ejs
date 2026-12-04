@@ -1,0 +1,320 @@
+<%
+  const T = locals.T;
+  const panel = locals.panel;
+  const qq = panel.questionnaire;
+  const rv = panel.review;
+  const qBase = locals.qBase;
+  const aBaseUrl = locals.aBaseUrl;
+  const aiP = locals.aiP || null;
+  const extraId = locals.extraId || null;
+  const here = locals.here;
+  const day = d => (d ? tpf.day(d) : '');
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
+  const sq = c => '<i class="fh-sq" style="background:' + c + '" aria-hidden="true"></i>';
+  const rp = rv.reportPanel;
+  const carry = T.carry;
+  const rowHref = id => here + (carry ? '&' + carry : '') + '&open=' + id + '#answer-' + id;
+  const aiLabels = aiP ? { conclusion: T.words, severity: aiP.severityLabels, status: aiP.suggestionStatusLabels } : null;
+  const blocked = rv.blockers.unreviewed || rv.blockers.unclosed || rv.blockers.unchecked || rv.blockers.unsent;
+  const ext = f => ((String(f.original_name || '').match(/\.([a-z0-9]+)$/i) || [])[1] || '').toLowerCase();
+  const toneSq = { problem: '#c62828', attention: '#f2b200' };
+  const hidden = () => '<input type="hidden" name="_csrf" value="' + csrf + '"><input type="hidden" name="table" value="' + carry.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;') + '">';
+  const conclusionKeys = ['satisfactory', 'partially_satisfactory', 'unsatisfactory'];
+%>
+<div class="fh-box sp-at" id="questionnaire-answers" data-tprm-answers data-tprm-answer-table<%- extraId ? ' data-tprm-extra-answers="' + extraId + '"' : '' %>>
+  <div class="fh-box-head">
+    <h2 class="fh-h2"><%= extraId ? panel.Q.titleOf(qq) + ': the supplier\'s answers' : 'The supplier\'s answers' %></h2>
+    <p class="fh-cap" data-tprm-questionnaire-submitted>Submitted by the third party on <%= day(qq.submitted_at) %>.<% if (qq.status === 'closed') { %> Review closed on <%= day(qq.closed_at) %>.<% } %><% if (extraId) { %> These answers are reviewed on their own; they do not change the recommendation or the client's decision.<% } %></p>
+    <p class="fh-s" data-tprm-answer-counts><% if (rv.typed) { %><%= rv.counts.yes %> Yes · <%= rv.counts.no %> No · <%= rv.counts.na %> Not applicable · <%= plural(rv.counts.text, 'written answer') %><%= rv.counts.value ? ' · ' + plural(rv.counts.value, 'other answer') : '' %>.<% } else { %><%= rv.counts.yes %> Yes · <%= rv.counts.partial %> Partially · <%= rv.counts.no %> No · <%= rv.counts.na %> Not applicable.<% } %><% if (rv.typed) { const ec = rv.evidenceCounts || {}; %> <span data-tprm-evidence-counts>Evidence: <%= (ec.provided || 0) + (ec.provided_in_clarification || 0) %> provided · <%= (ec.waived_iso || 0) + (ec.waived_soc2 || 0) + (ec.waived_both || 0) %> waived by a report · <%= ec.requested || 0 %> asked for again · <%= ec.missing || 0 %> missing.</span><% } %></p>
+    <% if (rv.aiSummary) { const sm = rv.aiSummary; %><p class="fh-s" data-tprm-ai-marks>Brevis review of <%= day(sm.runAt) %>, <%= sm.marked %> of <%= sm.total %> answers marked: <%= sm.checks.answers_question %> answer the question · <%= sm.checks.partly_answers %> partly · <%= sm.checks.does_not_answer %> do not.</p><% } %>
+    <% if (rv.aiFlag) { %><p class="sp-p" data-tprm-ai-flag><%= rv.aiFlag %></p><% } %>
+    <% if (rv.reviewBlocked && qq.status !== 'closed') { %><p class="sp-p" data-tprm-review-blocked><%= rv.reviewBlocked %></p><% } %>
+    <% if (rv.blockers.unsent) { %>
+      <div class="sp-at-line" data-tprm-followups-waiting="<%= rv.blockers.unsent %>">
+        <p class="sp-p"><%= plural(rv.blockers.unsent, 'follow-up') %> written and not sent yet. The supplier sees none of them until they are sent; they go together in one email.</p>
+        <% if (rv.canReview) { %>
+          <form method="POST" action="<%= qBase %>/clarifications/send-preview" class="fh-inline" data-tprm-followups-send-form>
+            <%- hidden() %>
+            <button class="fh-btn" type="submit" data-tprm-followups-send>Send <%= plural(rv.blockers.unsent, 'follow-up') %></button>
+          </form>
+        <% } %>
+      </div>
+    <% } %>
+  </div>
+
+  <% if (rp && rp.reports.length) { %>
+  <div class="sp-at-reports" id="questionnaire-reports" data-tprm-reports>
+    <h3 class="sp-h3">Certificates and reports from the supplier</h3>
+    <p class="fh-s">Questions a report covers need no evidence of their own while the report is not rejected. Rejecting it, or listing SOC 2 exceptions, asks the supplier for that evidence again.</p>
+    <% rp.reports.forEach(r => { const soc = r.kind === 'soc2_type2'; %>
+      <div class="sp-at-report" data-tprm-report="<%= r.kind %>" data-tprm-report-status="<%= r.check_status %>">
+        <p class="sp-p"><b><%= r.label %></b>: <span data-tprm-report-state><%= r.check_status === 'pending' ? 'to check' : r.check_status === 'accepted' ? 'accepted' : 'rejected' %></span>, covers the evidence for <%= plural(r.covers, 'question') %>.
+          <% if (r.file) { %><a href="<%= aBaseUrl %>/evidence/<%= r.file.id %>/download"><%= r.file.name %></a><% } %><% if (r.soaFile) { %>, Statement of Applicability: <a href="<%= aBaseUrl %>/evidence/<%= r.soaFile.id %>/download"><%= r.soaFile.name %></a><% } %><% if (r.bridgeFile) { %>, bridge letter: <a href="<%= aBaseUrl %>/evidence/<%= r.bridgeFile.id %>/download"><%= r.bridgeFile.name %></a><% } %>.
+          <% if (soc) { %>Period ended <%= day(r.period_end) %><% if (r.hints.periodRecent === false && !r.hints.bridge) { %>, more than 12 months ago and no bridge letter<% } %>.<% } else { %>Expires <%= day(r.certificate_expires_on) %><% if (r.hints.inDate === false) { %>, already expired<% } %>.<% } %></p>
+        <% if (r.scope) { %><p class="fh-s sp-pre" data-tprm-report-scope>Scope: <%= r.scope %></p><% } %>
+        <% if (r.ai) { const ai = r.ai; const opinionWords = { unqualified: 'unqualified', qualified: 'qualified', adverse: 'adverse', disclaimer: 'a disclaimer of opinion', not_stated: 'not stated' }; %>
+          <div data-tprm-report-ai="<%= r.kind %>">
+            <p class="fh-s"><span>Brevis read the <%= soc ? 'report' : 'certificate' %><%= ai.partlyRead ? ' (only the first part)' : '' %>:</span> <% if (ai.date) { %><%= soc ? 'period ' + (ai.periodStart ? day(ai.periodStart) + ' to ' : 'ending ') + day(ai.date) : 'expires ' + day(ai.date) %><% } else { %>no <%= soc ? 'period end' : 'expiry date' %> found<% } %><% if (ai.issuer) { %> · by <%= ai.issuer %><% } %><% if (soc && ai.opinion) { %> · opinion <%= opinionWords[ai.opinion] %><% } %><% if (soc && ai.exceptions !== null) { %> · <%= ai.exceptions ? 'exceptions listed' : 'no exceptions listed' %><% } %>.</p>
+            <% if (ai.differs) { %><p class="fh-s" data-tprm-report-ai-differs>The third party gave <%= day(ai.given) %>, the file says <%= day(ai.date) %>.</p><% } else if (ai.date && ai.given) { %><p class="fh-s" data-tprm-report-ai-same>It matches the date the third party gave.</p><% } %>
+            <% if (ai.scope) { %><p class="fh-s sp-pre" data-tprm-report-ai-scope>Scope in the file: <%= ai.scope %></p><% } %>
+          </div>
+        <% } %>
+        <% if (r.check_status === 'accepted' && (r.confirmed_expires_on || r.confirmed_period_end)) { %><p class="fh-s" data-tprm-report-confirmed>Date kept from the file: <%= day(r.confirmed_expires_on || r.confirmed_period_end) %>.</p><% } %>
+        <% if (r.check_status !== 'pending') { %>
+          <p class="fh-s" data-tprm-report-decision><%= r.check_status === 'accepted' ? 'Accepted' : 'Rejected' %> by <%= r.checkedByName %>, <%= day(r.checked_at) %>: <%= r.check_reason %></p>
+          <% if (r.exception_question_ids.length) { %><p class="fh-s" data-tprm-report-exceptions>Exceptions affect: <%= r.exception_question_ids.join(', ') %> (evidence asked for again).</p><% } %>
+        <% } else if (rp.canCheck) { %>
+          <details class="sp-at-check-form">
+            <summary class="fh-btn">Record the check</summary>
+            <form method="POST" action="<%= qBase %>/reports/<%= r.id %>/check" class="sp-at-form" data-tprm-report-check-form="<%= r.kind %>">
+              <%- hidden() %>
+              <input type="hidden" name="row_version" value="<%= r.row_version %>">
+              <fieldset class="sp-at-fieldset"><legend>Checks</legend>
+                <% (soc ? ['in_date', 'scope', 'opinion', 'period'] : ['in_date', 'scope']).forEach(k => { %>
+                  <label class="sp-at-option"><input type="checkbox" name="<%= k %>" value="1"> <%= ({ in_date: soc ? 'The report is in date' : 'The certificate is in date', scope: 'Its scope covers this service', opinion: 'The auditor\'s opinion is unqualified', period: 'The period ended within the last 12 months, or a bridge letter covers the gap' })[k] %></label>
+                <% }) %>
+              </fieldset>
+              <fieldset class="sp-at-fieldset sp-at-inline"><legend>Decision</legend>
+                <label class="sp-at-option"><input type="radio" name="decision" value="accept" required> Accept</label>
+                <label class="sp-at-option"><input type="radio" name="decision" value="reject"> Reject</label>
+              </fieldset>
+              <% if (r.ai && r.ai.differs) { %><label class="sp-at-option" data-tprm-report-use-ai><input type="checkbox" name="use_ai_date" value="1"> When accepting, keep the date in the file (<%= day(r.ai.date) %>) instead of the one the third party gave (<%= day(r.ai.given) %>). Expiry warnings then use it.</label><% } %>
+              <textarea class="fh-input" name="reason" rows="2" maxlength="<%= rp.limits.reason %>" required placeholder="Reason (internal; the supplier never sees it)" aria-label="Reason for the decision on the <%= r.label %>"></textarea>
+              <% if (soc) { %><input class="fh-input" name="exceptions" placeholder="Questions affected by exceptions, for example IAM-05, LOG-03 (optional)" aria-label="Question codes affected by SOC 2 exceptions"><% } %>
+              <div><button class="fh-btn" type="submit" data-tprm-report-check>Record the check</button></div>
+            </form>
+          </details>
+        <% } %>
+      </div>
+    <% }) %>
+  </div>
+  <% } %>
+
+  <form method="GET" action="<%= locals.filterAction %>#questionnaire-answers" class="sp-at-filters" role="search" aria-label="Filter the answers" data-tprm-answer-filters>
+    <% Object.entries(locals.filterHidden || {}).forEach(([k, v]) => { %><input type="hidden" name="<%= k %>" value="<%= v %>"><% }) %>
+    <label class="sr-only" for="at-find<%= extraId || '' %>">Search questions and answers</label>
+    <input class="fh-input sp-at-find" type="search" id="at-find<%= extraId || '' %>" name="find" value="<%= T.filters.find %>" placeholder="Search questions and answers" maxlength="100" data-tprm-answer-find>
+    <% [['concl', 'Conclusion'], ['sec', 'Section'], ['brevis', 'Brevis'], ['ev', 'Evidence']].forEach(([key, label]) => { %>
+      <label class="sr-only" for="at-<%= key %><%= extraId || '' %>"><%= label %></label>
+      <select class="fh-input" id="at-<%= key %><%= extraId || '' %>" name="<%= key %>" data-tprm-answer-filter="<%= key %>">
+        <% T.options[key].forEach(o => { %><option value="<%= o.value %>"<%= String(T.filters[key]) === o.value ? ' selected' : '' %>><%= o.label %><%= o.n != null ? ' (' + o.n + ')' : '' %></option><% }) %>
+      </select>
+    <% }) %>
+    <button class="fh-btn" type="submit" data-tprm-answer-filter-go>Show</button>
+    <% if (T.filtered) { %><a href="<%= here %>#questionnaire-answers" data-tprm-answer-filter-clear>Clear</a><% } %>
+  </form>
+
+  <% if (T.eligible.length) { %>
+  <form method="POST" action="<%= aBaseUrl %>/ai-suggestions/accept-many" class="sp-at-bulk" data-tprm-bulk-accept-form>
+    <%- hidden() %>
+    <% if (extraId) { %><input type="hidden" name="questionnaire_id" value="<%= extraId %>"><% } %>
+    <%- include('partials/tprm_confirm_fields', { title: 'Accept Brevis for ' + plural(T.eligible.length, 'answer') + '?', body: 'Each answer gets the conclusion Brevis suggests, recorded under your name in History as if accepted one by one. A conclusion can be changed later, one answer at a time.', action: 'Accept ' + T.eligible.length }) %>
+    <% T.eligible.forEach(id => { %><input type="hidden" name="ids" value="<%= id %>" data-tprm-bulk-id="<%= id %>"><% }) %>
+    <label class="sp-at-all" hidden data-tprm-bulk-all><input type="checkbox" checked> <span data-tprm-bulk-count><%= T.eligible.length %> selected</span></label>
+    <p class="sp-at-bulk-words" data-tprm-bulk-words><%= plural(T.eligible.length, 'answer') %> shown <%= T.eligible.length === 1 ? 'has' : 'have' %> a Brevis suggestion and no conclusion yet: Brevis suggests <%= T.eligibleWords.join(', ').replace(/, ([^,]*)$/, ' and $1') %>.</p>
+    <button class="fh-btn fh-btn--accent" type="submit" data-tprm-bulk-accept>Accept Brevis for <%= T.eligible.length %></button>
+  </form>
+  <% } %>
+
+  <% if (rv.canReview) { const secPick = T.filters.sec !== '' ? (rv.sections || []).find(x => String(x.index) === T.filters.sec) : null; const plainIds = secPick ? secPick.acceptIds : rv.acceptIds; if (plainIds.length) { %>
+  <form method="POST" action="<%= qBase %>/accept-plain" class="sp-at-bulk" data-tprm-accept-plain-form="<%= secPick ? secPick.index : 'all' %>">
+    <%- hidden() %>
+    <% if (secPick) { %><input type="hidden" name="section" value="<%= secPick.index %>"><% } %>
+    <input type="hidden" name="ids" value="<%= plainIds.join(',') %>">
+    <%- include('partials/tprm_confirm_fields', { title: 'Accept ' + plural(plainIds.length, 'plain answer') + (secPick ? ' in ' + secPick.title : '') + ' as Satisfactory?', body: 'This concludes ' + plural(plainIds.length, 'answer') + ' as Satisfactory under your name, and these conclusions go into the client\'s recommendation report. Each one is recorded in History and can still be changed later, one answer at a time.', action: 'Accept ' + plainIds.length }) %>
+    <p class="sp-at-bulk-words" data-tprm-plain-line><%= plural(plainIds.length, 'plain answer') %><%= secPick ? ' in ' + secPick.title : '' %>, a Yes with its evidence in order and nothing flagged, <%= plainIds.length === 1 ? 'has' : 'have' %> no conclusion yet.</p>
+    <button class="fh-btn" type="submit" data-tprm-accept-plain>Accept <%= plainIds.length %> plain as Satisfactory</button>
+  </form>
+  <% } } %>
+
+  <% if (!T.rows.length) { %>
+    <p class="fh-pad fh-muted" data-tprm-answers-empty><%= T.filtered ? 'No answers match these filters.' : 'No answers.' %></p>
+  <% } else { %>
+  <div class="sp-at-head" aria-hidden="true"><span></span><span>Question</span><span>Their answer</span><span>Brevis suggests</span><span>Conclusion</span><span></span></div>
+  <ol class="sp-at-rows" data-tprm-answer-rows>
+  <% T.rows.forEach(row => { const r = row.raw; const isOpen = T.open === row.id || (rv.findingForm && rv.findingForm.answerId === row.id); const openOnes = r.clarifications.filter(c => c.status !== 'closed'); const aiL = (aiP && r.aiList) || []; %>
+    <li class="sp-at-row" id="answer-<%= row.id %>" data-tprm-answer-row="<%= row.code %>" data-tprm-answer-response="<%= r.response %>" data-tprm-answer-conclusion="<%= row.conclusion.key %>" data-tprm-answer-id="<%= row.id %>"<%- row.acceptable ? ' data-tprm-bulk-row="' + row.id + '"' : '' %>>
+      <span class="sp-at-tick"><% if (row.acceptable) { %><input type="checkbox" checked hidden aria-label="Include <%= row.code %> in Accept Brevis" data-tprm-bulk-tick="<%= row.id %>"><% } %></span>
+      <details class="sp-at-item" data-tprm-answer-pane="<%= row.id %>"<%= isOpen ? ' open' : '' %>>
+        <summary class="sp-at-sum">
+          <span class="sp-at-q"><span class="sp-at-code"><%= row.code %></span> <span class="sp-at-title" data-tprm-answer-theme><%= row.title %></span><span class="fh-s"><%= row.section %></span></span>
+          <span class="sp-at-a"><span class="sp-at-label">Their answer: </span><%= row.answer %><span class="fh-s<%= row.evidence.missing ? ' sp-at-miss' : '' %>" data-tprm-evidence-state="<%= r.evidenceState ? r.evidenceState.key : '' %>"><%= row.evidence.words %></span></span>
+          <span class="sp-at-b" data-tprm-item-brevis="<%= row.brevis ? row.brevis.key : '' %>"><span class="sp-at-label">Brevis suggests: </span><% if (row.brevis) { %><%- sq(row.brevis.colour) %><%= row.brevis.word %><% } else if (!row.findings.length) { %><span class="fh-muted">No suggestion</span><% } %><% row.findings.forEach(fd => { %><span class="fh-s">Finding<%= fd.decided ? ' accepted' : '' %>: <%= fd.title %></span><% }) %></span>
+          <span class="sp-at-c" data-tprm-item-conclusion="<%= row.conclusion.key %>"><span class="sp-at-label">Conclusion: </span><%- sq(row.conclusion.colour) %><%= row.conclusion.word %><% if (row.agrees === false) { %><span class="fh-s" data-tprm-brevis-disagrees>Brevis suggested <%= row.brevis.word.toLowerCase() %></span><% } %></span>
+        </summary>
+        <div class="sp-at-open">
+          <div>
+            <h3 class="sp-h3">The question</h3>
+            <p class="sp-p"><%= r.question %></p>
+            <h3 class="sp-h3">Their answer</h3>
+            <p class="sp-p"><%= rv.responseLabels[r.response] || 'No answer' %><% if (r.prefilled_from_answer_id) { %>, confirmed from last time<% } %><% if (r.entered_by_firm_name) { %><span class="fh-s" data-tprm-entered-by-firm>Entered by <%= r.entered_by_firm_name %> for the third party</span><% } %></p>
+            <% if (r.answerText) { %><p class="sp-p sp-pre" data-tprm-answer-text><%= r.answerText %></p><% } else if (r.detail) { %><p class="sp-p sp-pre" data-tprm-answer-detail><%= r.detail %></p><% } %>
+            <% if (r.reasons.length) { %><p class="fh-s" data-tprm-answer-reasons>Needs judgement: <%= r.reasons.map(k => k === 'ai' && r.aiSuggestion ? 'Brevis suggests ' + T.words[r.aiSuggestion.conclusion].toLowerCase() : rv.reasonLabels[k].toLowerCase()).join(', ') %>.</p><% } %>
+            <% if (r.comments && r.comments.length) { %><ul class="sp-at-list" data-tprm-answer-comments><% r.comments.forEach(c => { %><li><span class="fh-s"><%= c.name %>, <%= tpf.dayTime(c.at) || '' %></span><span class="sp-pre"><%= c.body %></span></li><% }) %></ul><% } %>
+            <div data-tprm-marking-guide="<%= row.code %>">
+              <h3 class="sp-h3">Marking rules</h3>
+              <% if (r.guide) { %>
+                <% if (r.guide.valid_answer) { %><p class="sp-p">A valid answer: <%= r.guide.valid_answer %></p><% } %>
+                <% if (r.guide.satisfactory) { %><p class="sp-p">Satisfactory when: <%= r.guide.satisfactory %></p><% } %>
+                <% if (r.guide.partly) { %><p class="sp-p">Partly satisfactory when: <%= r.guide.partly %></p><% } %>
+                <% if (r.guide.red_flags) { %><p class="sp-p">Red flags: <%= r.guide.red_flags %></p><% } %>
+              <% } else if (r.guidance) { %><p class="sp-p"><%= r.guidance %></p><% } else if (!r.benchmark) { %><p class="sp-p fh-muted">None written for this question.</p><% } %>
+              <% if (r.benchmark) { %><p class="sp-p" data-tprm-answer-benchmark>Benchmark (firm only): <%= r.benchmark %></p><% } %>
+              <p class="fh-s"><%= r.guide ? 'Your firm\'s rules' + (r.guide.updated_by_name ? ', by ' + r.guide.updated_by_name : '') : 'From the question' %>; only the firm sees them.<% if (typeof canEditGuides !== 'undefined' && canEditGuides && r.guideHref) { %> <a href="<%= r.guideHref %>"><%= r.guide ? 'Change the marking rules' : 'Write marking rules for this question' %></a><% } %></p>
+            </div>
+            <% const pendC = aiL.filter(x => x.kind === 'conclusion' && x.status === 'pending'); const doneC = aiL.find(x => x.kind === 'conclusion' && x.status !== 'pending'); const findL = aiL.filter(x => x.kind !== 'conclusion'); %>
+            <% if (pendC.length || findL.length || r.aiMark) { %>
+              <div class="sp-at-ai" data-tprm-answer-ai="<%= row.id %>">
+                <h3 class="sp-h3">Brevis</h3>
+                <% if (!pendC.length && r.aiMark) { const m = r.aiMark; %>
+                  <div<%- doneC ? ' data-tprm-ai-suggestion="' + doneC.id + '" data-tprm-ai-suggestion-status="' + doneC.status + '"' : '' %>>
+                    <p class="sp-p" data-tprm-answer-ai-mark="<%= m.conclusion %>">Brevis marked it <%= T.words[m.conclusion].toLowerCase() %><%= m.answerCheck ? ' · ' + rv.answerCheckLabels[m.answerCheck].charAt(0).toLowerCase() + rv.answerCheckLabels[m.answerCheck].slice(1) : '' %>.<% if (m.rationale) { %> <%= m.rationale %><% } %></p>
+                    <% if (doneC) { %><p class="fh-s" data-tprm-ai-decided><%= aiLabels.status[doneC.status] %> by <%= doneC.decided_by_name || 'Unknown user' %>, <%= tpf.dayTime(doneC.decided_at) || '' %><% if (doneC.reject_reason) { %>: <%= doneC.reject_reason %><% } %><% if (doneC.status === 'accepted') { %>, set as the answer's reviewer conclusion<% } %>.</p><% } %>
+                  </div>
+                <% } %>
+                <% pendC.concat(findL).forEach(sg => { %><%- include('partials/tprm_ai_suggestion', { sg, labels: aiLabels, base: aBaseUrl, csrf, canDecide: aiP.canDecide, answerId: row.id, filter: '', table: carry, tpfmt: tpf, reasonMax: aiP.limits ? aiP.limits.rejectReason : 500, plain: true }) %><% }) %>
+              </div>
+            <% } %>
+          </div>
+          <div>
+            <h3 class="sp-h3">Evidence</h3>
+            <p class="sp-p" data-tprm-answer-evidence><% if (r.evidence_ref && !r.files.length) { %>No file uploaded. Named in the answer: <%= r.evidence_ref %><% if (r.evidence_date) { %>, dated <%= day(r.evidence_date) %><% } %>.<% } else { %><%= row.evidence.words %><% if (r.evidence_ref) { %>. Named in the answer: <%= r.evidence_ref %><% if (r.evidence_date) { %>, dated <%= day(r.evidence_date) %><% } %><% } %>.<% } %><%= r.evidenceRequired && !rv.typed && !r.files.length ? ' Evidence is required for this question.' : '' %></p>
+            <% if (r.files.length) { %>
+              <ul class="sp-at-list">
+                <% r.files.forEach(f => { const e = ext(f); const inline = ['pdf', 'png', 'jpg', 'jpeg', 'gif', 'webp'].includes(e); const asText = ['docx', 'xlsx', 'txt', 'csv', 'md'].includes(e); %>
+                  <li class="sp-break"><a href="<%= aBaseUrl %>/evidence/<%= f.id %>/download" data-tprm-answer-file="<%= f.id %>"><%= f.original_name %></a>
+                    <% if (inline) { %> <a class="tprm-preview-link" href="<%= aBaseUrl %>/evidence/<%= f.id %>/download?inline=1" data-tp-preview="<%= aBaseUrl %>/evidence/<%= f.id %>/download?inline=1"<%- e === 'pdf' ? '' : ' data-tp-preview-kind="image"' %> aria-expanded="false" data-tprm-preview>Preview</a><% } else if (asText) { %> <a class="tprm-preview-link" href="<%= aBaseUrl %>/evidence/<%= f.id %>/text" data-tp-preview="<%= aBaseUrl %>/evidence/<%= f.id %>/text" aria-expanded="false" data-tprm-preview data-tprm-preview-text>Show text</a><% } %>
+                    <% if (f.checks && f.checks.length) { %><ul class="sp-at-checks" data-tprm-file-checks="<%= f.id %>"><% f.checks.forEach(c => { %><li><%- toneSq[c.tone] ? sq(toneSq[c.tone]) : '' %><span data-tprm-file-check="<%= c.key %>"><%= c.text.replace(/\d{4}-\d{2}-\d{2}/g, d => tpf.day(d)) %></span></li><% }) %></ul><% } %>
+                  </li>
+                <% }) %>
+              </ul>
+            <% } %>
+
+            <h3 class="sp-h3">Conclusion</h3>
+            <% if (rv.canReview) { %>
+              <form method="POST" action="<%= qBase %>/answers/<%= row.id %>/review" class="sp-at-form" data-tprm-conclusion-form data-tprm-json="<%= qBase %>/answers/<%= row.id %>/conclusion.json">
+                <%- hidden() %>
+                <input type="hidden" name="row_version" value="<%= r.row_version %>">
+                <fieldset class="sp-at-fieldset"><legend class="sr-only">Conclusion for <%= row.code %></legend>
+                  <% conclusionKeys.forEach((c, ci) => { %>
+                    <label class="sp-at-option"><input type="radio" name="conclusion" value="<%= c %>" data-tprm-key="<%= ci + 1 %>"<%= r.review_conclusion === c ? ' checked' : '' %>> <%= T.words[c] %></label>
+                  <% }) %>
+                </fieldset>
+                <label class="fh-s" for="comment-<%= row.id %>">Comment, internal and optional</label>
+                <textarea class="fh-input" id="comment-<%= row.id %>" name="comment" rows="2" maxlength="<%= rv.limits.comment %>"><%= r.review_comment || '' %></textarea>
+                <div class="sp-at-actions">
+                  <button class="fh-btn" type="submit" data-tprm-save-conclusion>Save the conclusion</button>
+                  <span class="fh-s" role="status" aria-live="polite" data-tprm-save-state><% if (r.reviewed_at) { %><%= T.words[r.review_conclusion] || '' %>, by <%= r.reviewed_by_name || 'Unknown user' %>, <%= day(r.reviewed_at) %><% } %></span>
+                </div>
+              </form>
+            <% } else { %>
+              <p class="sp-p" data-tprm-conclusion><%- sq(row.conclusion.colour) %><%= row.conclusion.word %><% if (r.reviewed_at) { %><span class="fh-s"><%= r.reviewed_by_name || 'Unknown user' %>, <%= day(r.reviewed_at) %></span><% } %></p>
+              <% if (r.review_comment) { %><p class="fh-s sp-pre"><%= r.review_comment %></p><% } %>
+            <% } %>
+
+            <% if (r.drafts && r.drafts.length) { %>
+              <div data-tprm-followup-drafts>
+                <% r.drafts.forEach(d => { %>
+                  <div class="sp-at-clar" data-tprm-followup-draft="<%= d.id %>">
+                    <p class="fh-s">Follow-up, not sent yet. <%= d.created_by_name || 'Unknown user' %>, <%= day(d.created_at) %></p>
+                    <p class="sp-p sp-pre"><%= d.body %></p>
+                    <% if (rv.canReview) { %>
+                      <form method="POST" action="<%= qBase %>/clarifications/drafts/<%= d.id %>/remove" class="fh-inline" data-tprm-followup-remove-form>
+                        <%- hidden() %><input type="hidden" name="answer_id" value="<%= row.id %>">
+                        <button class="sp-linkbtn" type="submit" data-tprm-followup-remove>Remove</button>
+                      </form>
+                    <% } %>
+                  </div>
+                <% }) %>
+              </div>
+            <% } %>
+            <% r.clarifications.forEach(c => { %>
+              <div class="sp-at-clar" data-tprm-clarification="<%= c.id %>" data-tprm-clarification-status="<%= c.status %>">
+                <p class="fh-s">Clarification<% if (c.raised_for) { %> <span data-tprm-clarification-raised-for="<%= c.raised_for %>">(evidence asked for again: <%= c.raised_for === 'report_rejected' ? 'report rejected' : 'SOC 2 exception' %>)</span><% } %>, asked by <%= c.asked_by_name || 'Unknown user' %>, <%= day(c.asked_at) %>. <span data-tprm-clarification-state><%= rv.clarificationStatusLabels[c.status] %></span>.</p>
+                <p class="sp-p sp-pre"><%= c.body %></p>
+                <% if (c.response) { %><p class="sp-p sp-pre" data-tprm-clarification-response>The supplier, <%= day(c.responded_at) %>: <%= c.response %><% if (c.response_evidence_id) { %> <a href="<%= aBaseUrl %>/evidence/<%= c.response_evidence_id %>/download"><%= c.response_file_name %></a><% } %></p><% } %>
+                <% if (c.status === 'closed') { %><p class="fh-s">Closed by <%= c.closed_by_name || 'Unknown user' %>, <%= day(c.closed_at) %><% if (c.close_note) { %>: <%= c.close_note %><% } %></p><% } %>
+                <% if (c.status !== 'closed' && rv.canClose) { %>
+                  <form method="POST" action="<%= qBase %>/clarifications/<%= c.id %>/close" class="sp-at-actions" data-tprm-close-clarification-form>
+                    <%- hidden() %><input type="hidden" name="answer_id" value="<%= row.id %>">
+                    <input type="hidden" name="row_version" value="<%= c.row_version %>">
+                    <input class="fh-input" name="note" maxlength="<%= rv.limits.note %>" placeholder="Note (optional)" aria-label="Note on closing the clarification">
+                    <button class="fh-btn" type="submit" data-tprm-close-clarification>Close the clarification</button>
+                  </form>
+                <% } %>
+              </div>
+            <% }) %>
+
+            <% if (rv.canReview || rv.canRaiseFinding) { %>
+            <div class="sp-at-actions sp-mt">
+              <% if (rv.canReview) { %>
+                <details class="sp-at-ask" data-tprm-ask-clarification>
+                  <summary class="fh-btn">Ask a clarification<% if (openOnes.length) { %> (<%= openOnes.length %> not closed)<% } %></summary>
+                  <form method="POST" action="<%= qBase %>/clarifications" class="sp-at-form" data-tprm-ask-clarification-form>
+                    <%- hidden() %>
+                    <input type="hidden" name="question_id" value="<%= row.code %>">
+                    <input type="hidden" name="answer_id" value="<%= row.id %>">
+                    <textarea class="fh-input" name="body" rows="3" maxlength="<%= rv.limits.clarification %>" required aria-label="Clarification on <%= row.code %>" placeholder="What is needed from the supplier? They see this text once the follow-ups are sent."></textarea>
+                    <div><button class="fh-btn" type="submit" data-tprm-ask>Save the clarification</button></div>
+                  </form>
+                </details>
+              <% } %>
+              <% if (rv.canRaiseFinding && !(rv.findingForm && rv.findingForm.answerId === row.id)) { %><a class="fh-btn" href="<%= rowHref(row.id).replace('&open=', '&raise=') %>" data-tprm-raise-finding data-tprm-finding-page="<%= aBaseUrl %>/findings/new?answer=<%= row.id %>">Raise a finding</a><% } %>
+            </div>
+            <% } %>
+          </div>
+          <% if (rv.findingForm && rv.findingForm.answerId === row.id) { const ff = rv.findingForm; const fv = ff.values; const fl = new Set((fv.evidence || []).map(String)); %>
+            <form method="POST" action="<%= aBaseUrl %>/findings" class="sp-at-form sp-at-finding" id="finding-<%= row.id %>" data-tprm-inline-finding="<%= row.code %>">
+              <input type="hidden" name="_csrf" value="<%= csrf %>">
+              <input type="hidden" name="return_to" value="review">
+              <input type="hidden" name="return_answer" value="<%= row.id %>">
+              <% if (extraId) { %><input type="hidden" name="return_questionnaire" value="<%= extraId %>"><% } %>
+              <input type="hidden" name="table" value="<%= carry %>">
+              <h3 class="sp-h3">Raise a finding from <%= row.code %></h3>
+              <p class="fh-s">Filled in from the answer: the severity from the criticality, the title from its theme. The description and why it matters are printed in the client's report.</p>
+              <input type="hidden" name="control_ref" value="<%= fv.control_ref || '' %>">
+              <div><label class="fh-s" for="ff-severity-<%= row.id %>">Severity</label><select class="fh-input" id="ff-severity-<%= row.id %>" name="severity" required><% ff.severities.forEach(k => { %><option value="<%= k %>"<%= fv.severity === k ? ' selected' : '' %>><%= ff.severityLabels[k] %></option><% }) %></select></div>
+              <div><label class="fh-s" for="ff-title-<%= row.id %>">Title</label><input class="fh-input" id="ff-title-<%= row.id %>" name="title" value="<%= fv.title || '' %>" maxlength="<%= ff.limits.title %>" required></div>
+              <div><label class="fh-s" for="ff-description-<%= row.id %>">Description</label><textarea class="fh-input" id="ff-description-<%= row.id %>" name="description" rows="4" maxlength="<%= ff.limits.description %>"><%= fv.description || '' %></textarea></div>
+              <div><label class="fh-s" for="ff-impact-<%= row.id %>">Why it matters, optional</label><textarea class="fh-input" id="ff-impact-<%= row.id %>" name="impact" rows="2" maxlength="<%= ff.limits.impact %>"></textarea></div>
+              <% if (r.files.length) { %>
+                <fieldset class="sp-at-fieldset"><legend class="fh-s">Evidence this finding cites</legend>
+                  <% r.files.forEach(f => { %><label class="sp-at-option"><input type="checkbox" name="evidence" value="<%= f.id %>"<%= fl.has(String(f.id)) ? ' checked' : '' %>> <%= f.original_name %></label><% }) %>
+                </fieldset>
+              <% } %>
+              <div class="sp-at-actions">
+                <button class="fh-btn" type="submit" data-tprm-save-finding>Add the finding</button>
+                <a href="<%= rowHref(row.id) %>">Cancel</a>
+              </div>
+            </form>
+          <% } %>
+        </div>
+      </details>
+      <div class="sp-at-do">
+        <% if (row.acceptable) { %>
+          <form method="POST" action="<%= aBaseUrl %>/ai-suggestions/<%= row.suggestionId %>/accept" class="fh-inline" data-tprm-row-accept="<%= row.id %>">
+            <%- hidden() %><input type="hidden" name="answer_id" value="<%= row.id %>">
+            <button class="fh-btn" type="submit" data-tprm-row-accept-button>Accept Brevis</button>
+          </form>
+        <% } else if (rv.canReview) { %>
+          <a href="<%= rowHref(row.id) %>" data-tprm-row-change><%= row.conclusion.key === 'not_reviewed' ? 'Conclude' : 'Change' %></a>
+        <% } %>
+      </div>
+    </li>
+  <% }) %>
+  </ol>
+  <% } %>
+  <div class="sp-at-foot">
+    <span data-tprm-answer-showing><%= T.showingWords %></span>
+    <% if (T.moreHref) { %><a href="<%= here + '&' + T.moreHref %>#answer-<%= T.rows[T.rows.length - 1].id %>" data-tprm-answer-more>Show <%= Math.min(T.page, T.left) %> more</a><% } %>
+    <% if (rv.canReview && T.rows.length) { %><span class="sp-push" hidden data-tprm-keys>Keys: J and K move, Enter opens, 1 2 3 set the conclusion, A accepts Brevis</span><% } %>
+  </div>
+  <% if (rv.canClose) { %>
+    <form method="POST" action="<%= qBase %>/close" class="sp-at-close" data-tprm-close-review-form>
+      <input type="hidden" name="_csrf" value="<%= csrf %>">
+      <input type="hidden" name="row_version" value="<%= qq.row_version %>">
+      <p class="sp-p"><% if (blocked) { %>To close the review, give every answer a conclusion, close every clarification<%= rv.blockers.unchecked ? ', check every certificate or report' : '' %><%= rv.blockers.unsent ? ' and send or remove the follow-ups not sent' : '' %>.<% } else { %>Every answer has a conclusion and no clarification is open. Closing ends an active link.<% } %></p>
+      <button class="fh-btn" type="submit" data-tprm-close-review<%= blocked ? ' disabled' : '' %>>Close the review</button>
+    </form>
+  <% } %>
+</div>

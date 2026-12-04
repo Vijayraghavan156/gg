@@ -2,7 +2,7 @@
   const fmtDay = d => (d ? tpf.day(d) : '');
   const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&#34;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const pageKey = locals.pageKey || 'home';
-  const titles = { home: 'Questionnaires', issues: 'Issues', people: 'People' };
+  const titles = { home: 'Questionnaires', issues: 'Issues', conditions: 'Conditions', people: 'People' };
   const v = locals.values || {};
   const mine = id => Number(v.for || v.me) === Number(id);
   const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
@@ -41,7 +41,7 @@
       <% if (h.notes.length) { %>
       <ul class="vq-list-notes" data-vendor-todo>
         <% h.notes.forEach(n => { %>
-          <% if (n.kind === 'proof') { %><li data-vendor-todo-item="proof"><%= clientName %> asked for proof of <%= plural(n.count, 'condition', 'conditions') %> from <%= n.review %><%= n.until ? ', by ' + fmtDay(n.until) : '' %>. <a href="<%= n.href %>">Send proof</a></li>
+          <% if (n.kind === 'proof') { %><li data-vendor-todo-item="proof"><%= clientName %> asked for evidence for <%= plural(n.count, 'condition', 'conditions') %> from <%= n.review %><%= n.until ? ', by ' + fmtDay(n.until) : '' %>. <a href="<%= n.href %>">Send evidence</a></li>
           <% } else { %><li data-vendor-todo-item="issue">The reviewer is waiting for your reply<%= n.sharedAt ? ' since ' + fmtDay(n.sharedAt) : '' %>. <a href="<%= n.href %>">Reply to the issue "<%= n.title %>"</a></li><% } %>
         <% }) %>
       </ul>
@@ -96,6 +96,37 @@
         <% if (h.issues.length) { %>
         <section class="vq-page vq-page--follow vq-card-part" data-vendor-home-issues>
           <%- include('partials/tprm_portal_issues', { h, fmtDay }) %>
+        </section>
+        <% } %>
+      </div>
+      <% } %>
+
+      <% if (pageKey === 'conditions') { %>
+      <div class="vq-card vq-card--start">
+        <section class="vq-start">
+          <header class="vq-card-head"><p class="vq-section-where">Your portal</p><h2 class="vq-section-title">Conditions from your reviews</h2></header>
+          <% if (!h.conditions || !h.conditions.length) { %>
+          <p class="vq-start-lead" data-vendor-home-conditions data-vendor-conditions-empty>None. If a review ends with conditions that apply to you, they show here with their due dates and how to send evidence.</p>
+          <% } else { %>
+          <p class="vq-start-lead">These are the conditions that apply to you. Use the evidence link when open to upload files, or contact your reviewer if you need a new link.</p>
+          <% } %>
+        </section>
+        <% if (h.conditions && h.conditions.length) { %>
+        <section class="vq-page vq-page--follow vq-card-part" data-vendor-home-conditions>
+          <div class="vq-panel"><table class="vq-table" data-vendor-conditions-table>
+            <thead><tr><th scope="col">Condition</th><th scope="col">Review</th><th scope="col">Due date</th><th scope="col">Status</th><th scope="col">Evidence</th></tr></thead>
+            <tbody>
+              <% h.conditions.forEach(c => { %>
+                <tr data-vendor-condition="<%= c.id %>" data-vendor-condition-status="<%= c.status %>">
+                  <td><%= c.description %></td>
+                  <td><%= c.review %></td>
+                  <td><%= c.dueDate ? fmtDay(c.dueDate) : '-' %><%= c.overdue ? ' (overdue)' : '' %></td>
+                  <td><%= c.statusLabel %></td>
+                  <td><% if (c.canSubmit && c.linkHref) { %><a href="<%= c.linkHref %>" data-vendor-condition-send>Send evidence</a><% } else if (c.met) { %>Complete<% } else if (c.status === 'proof_submitted') { %>Under review<% } else { %>Your reviewer will email you an evidence link when ready.<% } %></td>
+                </tr>
+              <% }) %>
+            </tbody>
+          </table></div>
         </section>
         <% } %>
       </div>

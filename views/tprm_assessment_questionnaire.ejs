@@ -62,7 +62,7 @@
       <form method="POST" action="<%= qBase %>" class="panel-pad tprm-form-stack" data-tprm-prepare-form>
         <input type="hidden" name="_csrf" value="<%= qCsrf %>">
         <div class="meta">Prepare the questionnaire; you can add or remove modules before you send it.
-          <details class="tprm-how"><summary>How this works</summary>The questionnaire is assembled from the approved question bank for the confirmed tier (<%= tp.TIER_LABELS[assessment.final_tier] %>), the delivery model and the modules the answers call for.</details></div>
+          <details class="tprm-how"><summary>How this works</summary>The questionnaire is assembled from the approved question bank for the confirmed criticality (<%= tp.TIER_LABELS[assessment.final_tier] %>), the delivery model and the modules the answers call for.</details></div>
         <% if (!qp.deliveryFromAnswers) { %>
           <fieldset class="tprm-fieldset" data-tprm-delivery-choice>
             <legend>How is the service delivered? <span class="meta text-xs">(not answered on the assessment; your choice is recorded)</span></legend>
@@ -113,7 +113,7 @@
     <p class="panel-pad tprm-summary-line" data-tprm-questionnaire-summary><strong data-tprm-vendor-count><%= qq.vendor_question_count %></strong> questions for the third party, from your questionnaire. It has its own link, due date and Submit, and its answers do not change the recommendation.</p>
     <div class="panel-pad meta text-xs">Prepared by <%= qq.prepared_by_name || 'Unknown user' %> on <%= qWhen(qq.prepared_at) %>.</div>
     <% } else { %>
-    <p class="panel-pad tprm-summary-line" data-tprm-questionnaire-summary><strong data-tprm-vendor-count><%= qq.vendor_question_count %></strong> questions for the third party, <span data-tprm-evidence-required-count><%= evidenceCount(qAllIds) %></span> of <%= qAllIds.length %> asking for evidence: <% if (qp.counts.template) { %><span data-tprm-template-count><%= qp.counts.template %></span> from your questionnaire, <% } %><span data-tprm-base-count><%= qp.counts.base %></span> base<% if ((qq.rulebooks || []).length) { %>, <span data-tprm-regulatory-count><%= qRegulatory %></span> regulatory<% } %>. Tier <%= tp.TIER_LABELS[qq.tier] %>, <span data-tprm-delivery-model><%= qp.A.DELIVERY_MODEL_LABELS[qq.delivery_model] %></span><% if (qq.delivery_model_source === 'consultant') { %> (chosen by the consultant)<% } %>.</p>
+    <p class="panel-pad tprm-summary-line" data-tprm-questionnaire-summary><strong data-tprm-vendor-count><%= qq.vendor_question_count %></strong> questions for the third party, <span data-tprm-evidence-required-count><%= evidenceCount(qAllIds) %></span> of <%= qAllIds.length %> asking for evidence: <% if (qp.counts.template) { %><span data-tprm-template-count><%= qp.counts.template %></span> from your questionnaire, <% } %><span data-tprm-base-count><%= qp.counts.base %></span> base<% if ((qq.rulebooks || []).length) { %>, <span data-tprm-regulatory-count><%= qRegulatory %></span> regulatory<% } %>. Criticality <%= tp.TIER_LABELS[qq.tier] %>, <span data-tprm-delivery-model><%= qp.A.DELIVERY_MODEL_LABELS[qq.delivery_model] %></span><% if (qq.delivery_model_source === 'consultant') { %> (chosen by the consultant)<% } %>.</p>
     <div class="panel-pad meta text-xs">Prepared by <%= qq.prepared_by_name || 'Unknown user' %> on <%= qWhen(qq.prepared_at) %> from question bank <span data-tprm-bank-version>Version <%= qq.bank_version %></span>.</div>
     <% if (qp.note) { %><div class="panel-pad meta text-xs tprm-divide" data-tprm-delivery-note><%= qp.note %></div><% } %>
     <% } %>
@@ -194,8 +194,9 @@
     <div class="panel-pad meta" data-tprm-links-empty>No link has been created yet.</div>
   <% } else { %>
     <% if (qp.canRevoke && qp.remindTo && ['sent', 'in_progress'].includes(qp.questionnaire && qp.questionnaire.status)) { %>
-    <form method="POST" action="<%= qBase %>/remind" class="panel-pad tprm-divide-b fx-bulk" data-tprm-remind-form>
+    <form method="POST" action="<%= qBase %>/email-preview" class="panel-pad tprm-divide-b fx-bulk" data-tprm-remind-form>
       <input type="hidden" name="_csrf" value="<%= qCsrf %>">
+      <input type="hidden" name="preview_kind" value="vendor_reminder_7">
       <span class="meta" data-tprm-remind-to="<%= qp.remindTo.signIn ? 'main' : 'recipient' %>"><% if (qp.remindTo.signIn) { %>The link sent to <%= qp.remindTo.from %> no longer opens, so a reminder goes to <%= qp.remindTo.name %>, the main contact, at <%= qp.remindTo.email %>, with a button to sign in. Reminders also go automatically 7 days and 1 day before the questionnaire closes.<% } else { %>A reminder goes to <%= qp.remindTo.name %> at <%= qp.remindTo.email %>. Reminders also go automatically 7 days and 1 day before the link stops working.<% } %></span>
       <button class="btn btn-secondary btn-xs" type="submit" data-tprm-remind>Send a reminder now</button>
     </form>
@@ -233,13 +234,14 @@
     </table></div>
   <% } %>
   <% if (qp.canLink) { %>
-    <form method="POST" action="<%= qBase %>/links" class="panel-pad tprm-divide tprm-form-grid" data-tprm-link-form>
+    <form method="POST" action="<%= qBase %>/email-preview" class="panel-pad tprm-divide tprm-form-grid" data-tprm-link-form>
       <input type="hidden" name="_csrf" value="<%= qCsrf %>">
       <input type="hidden" name="row_version" value="<%= qq.row_version %>">
+      <input type="hidden" name="preview_kind" value="vendor_invitation">
       <div><label class="label" for="link-name">Recipient at the third party</label><input class="input" id="link-name" name="recipient_name" maxlength="<%= qp.limits.name %>" value="<%= qp.mainContact ? qp.mainContact.name : '' %>" required></div>
       <div><label class="label" for="link-email">Their email</label><input class="input" id="link-email" type="email" name="recipient_email" maxlength="<%= qp.limits.email %>" value="<%= qp.mainContact ? qp.mainContact.email : '' %>" required></div>
       <div><label class="label" for="link-days">Valid for (days)</label><input class="input" id="link-days" type="number" name="expires_in_days" min="<%= qp.limits.expiryDaysMin %>" max="<%= qp.limits.expiryDaysMax %>" value="<%= qp.defaultExpiryDays %>" required></div>
-      <div><label class="tprm-check"><input type="checkbox" name="send_email" value="1"> <span>Email the link to them</span></label></div>
+      <div><label class="tprm-check"><input type="checkbox" name="send_email" value="1" checked> <span>Email the link to them</span></label></div>
       <div class="tprm-full tprm-actions-split">
         <span class="meta text-xs"><% if (qp.activeLink) { %>Issuing a new link revokes the current one.<% } else { %>The link is shown once, for you to copy. <% if (qq.status === 'draft') { %>Once it is created the questionnaire is sent and its modules can no longer change.<% } %><% } %><% if ((qp.draftExtras || []).length) { %> <span data-tprm-sends-with>Also sends <%= qp.draftExtras.join(', ') %>, each with its own link.</span><% } %></span>
         <button class="btn btn-primary" type="submit" data-tprm-create-link><%= qp.activeLink ? 'Issue a new link' : 'Create link' %></button>
@@ -258,7 +260,7 @@
         <input type="hidden" name="_csrf" value="<%= qCsrf %>"><%- include('partials/tprm_confirm_fields', { title: 'Close the questionnaire as not returned?', body: 'The link stops working and the third party can no longer answer. The reason is kept with the assessment.', action: 'Close as not returned' }) %>
         <input type="hidden" name="row_version" value="<%= qq.row_version %>">
         <div class="meta text-xs">Give the reason and close the questionnaire as not returned.
-          <details class="tprm-how"><summary>How this works</summary>A sent questionnaire must be closed before the recommendation is submitted for review: by closing the review of the answers once they are submitted, or here, as not returned. The link is revoked and the reason is kept; the recommendation step shows it.</details></div>
+          <details class="tprm-how"><summary>How this works</summary>A sent questionnaire must be closed before the recommendation is issued: by closing the review of the answers once they are submitted, or here, as not returned. The link is revoked and the reason is kept; the recommendation step shows it.</details></div>
         <div><label class="label" for="not-returned-reason">Reason</label><input class="input" id="not-returned-reason" name="reason" maxlength="<%= qp.limits.reason %>" required></div>
         <div class="tprm-actions"><button class="btn btn-secondary" type="submit" data-tprm-close-not-returned>Close as not returned</button></div>
       </form>

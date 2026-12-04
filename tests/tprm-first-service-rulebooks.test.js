@@ -89,10 +89,11 @@ test('the Add form asks what they provide; the Edit form does not', async () => 
   assert.equal(form.status, 200);
   assert.match(form.text, /data-tprm-third-party-form/);
   assert.match(form.text, /data-tprm-first-service/);
-  assert.match(form.text, /What do they provide for this client\?/);
+  assert.match(form.text, /What they do for First Service Form Client/);
   assert.match(form.text, /name="first_service" value="1"/);
   assert.match(form.text, /<textarea[^>]*id="svc-desc" name="description"[^>]*required/, 'the description is required');
-  for (const field of ['data_access', 'hosting_countries', 'annual_spend', 'contract_start', 'contract_end', 'notice_period_days', 'sole_source']) {
+  assert.doesNotMatch(form.text, /name="annual_spend"/, 'no annual spend on the add form');
+  for (const field of ['data_access', 'hosting_countries', 'contract_start', 'contract_end', 'notice_period_days', 'sole_source']) {
     assert.match(form.text, new RegExp(`name="${field}"`), field);
   }
   const created = await client.post(`/tprm/clients/${ws}/third-parties`, { name: 'Edit Form Co', status: 'proposed' });
@@ -127,7 +128,7 @@ test('one step: the third party and its first service are created together, each
   assert.equal(history[1].after_state.description, 'Core banking platform, hosted');
   assert.deepEqual(await events.verifyChains(db, ws), []);
 
-  const page = await client.get(`/tprm/clients/${ws}/third-parties/${id}`);
+  const page = await client.get(`/tprm/clients/${ws}/third-parties/${id}?tab=services`);
   assert.match(page.text, new RegExp(`data-tprm-service="${s.id}"`));
   assert.match(page.text, /Add another service/);
   assert.doesNotMatch(page.text, /data-tprm-services-empty/);
@@ -146,8 +147,8 @@ test('one step: validation errors re-show the form with both parts filled in, an
   });
   assert.equal(noService.status, 400);
   assert.match(noService.text, /data-tprm-form-errors/);
-  assert.match(noService.text, /Service description is required/);
-  assert.match(noService.text, /name="name" required maxlength="200" value="Half Filled Ltd"/, 'the third party part is kept');
+  assert.match(noService.text, /Say what they do\./);
+  assert.match(noService.text, /name="name"[^>]*value="Half Filled Ltd"/, 'the third party part is kept');
   assert.match(noService.text, /value="Payroll"/);
   assert.match(noService.text, /name="data_access"[^>]*value="Customer account data"/, 'the service part is kept');
   assert.match(noService.text, /name="hosting_countries"[^>]*value="India"/);
@@ -159,8 +160,8 @@ test('one step: validation errors re-show the form with both parts filled in, an
     name: '', status: 'in_use', ...FIRST, description: 'Payroll run', contract_start: '2026-05-01', contract_end: '2026-01-01', notice_period_days: 'soon',
   });
   assert.equal(both.status, 400);
-  assert.match(both.text, /Name is required/);
-  assert.match(both.text, /Contract end cannot be before contract start/);
+  assert.match(both.text, /Give their name\./);
+  assert.match(both.text, /The contract cannot end before it starts\./);
   assert.match(both.text, /Notice period must be a whole number of days/);
   assert.match(both.text, />Payroll run<\/textarea>/, 'the description is kept');
   await nothingSaved(ws);
@@ -236,14 +237,14 @@ test('two steps still work: a third party without a service, then services on th
   assert.match(toast(res), /Third party added$/);
   const id = tpId(res.location);
   assert.equal((await servicesOf(ws, id)).length, 0);
-  let page = await client.get(`/tprm/clients/${ws}/third-parties/${id}`);
+  let page = await client.get(`/tprm/clients/${ws}/third-parties/${id}?tab=services`);
   assert.match(page.text, /data-tprm-services-empty/);
   assert.match(page.text, /data-tprm-add-service/);
   assert.match(page.text, /<summary class="tprm-summary">Add a service<\/summary>/);
 
   assert.equal((await client.post(`/tprm/clients/${ws}/third-parties/${id}/services`, { description: 'Desk support' })).status, 302);
   assert.equal((await client.post(`/tprm/clients/${ws}/third-parties/${id}/services`, { description: 'Laptop leasing' })).status, 302);
-  page = await client.get(`/tprm/clients/${ws}/third-parties/${id}`);
+  page = await client.get(`/tprm/clients/${ws}/third-parties/${id}?tab=services`);
   assert.match(page.text, /<summary class="tprm-summary">Add another service<\/summary>/);
   assert.deepEqual((await servicesOf(ws, id)).map(s => s.description), ['Desk support', 'Laptop leasing']);
 
@@ -291,7 +292,7 @@ test('CSV import: an optional service_description column creates each row\'s fir
   const preview = await previewCsv(ws, csv);
   assert.equal(preview.status, 200);
   assert.match(preview.text, /data-tprm-import-ok="1"/);
-  assert.match(preview.text, /<th>First service<\/th>/);
+  assert.match(preview.text, /<th>Service<\/th>/);
   assert.match(preview.text, /data-tprm-import-service>Monthly payroll processing</);
   assert.match(preview.text, /1 get a first service/);
   assert.equal(await count('SELECT COUNT(*)::integer c FROM tp_services WHERE workspace_id=?', ws), 0, 'nothing saved at preview');
@@ -325,34 +326,32 @@ async function tick(ws, keys) {
   assert.equal(res.status, 302, toast(res));
 }
 
-const line = html => (html.match(/<div class="tprm-chips tprm-rulebooks-line"[\s\S]*?<\/div>/) || [''])[0];
+const line = html => (html.match(/<dd data-tprm-rulebooks-line[\s\S]*?<\/dd>/) || [''])[0];
 
-test('the client head shows the ticked rulebooks; managers get a Change link to the settings panel, others read only', async () => {
+test('Client settings shows the ticked rulebooks with a link to the rulebooks panel; only managers open it', async () => {
   const ws = await tprmClient('Rulebooks Head Client');
   const settingsHref = new RegExp(`href="/tprm/clients/${ws}/settings#rulebooks" data-tprm-rulebooks-change`);
+  const page = `/tprm/clients/${ws}/settings`;
 
-  let manager = line((await client.get(`/tprm/clients/${ws}`)).text);
+  let manager = line((await client.get(page)).text);
   assert.match(manager, /data-tprm-rulebooks-count="0"/);
-  assert.match(manager, /data-tprm-rulebooks-none>No rulebooks ticked</);
+  assert.match(manager, /data-tprm-rulebooks-none>None ticked</);
   assert.match(manager, settingsHref);
-  assert.match(manager, />Tick rulebooks<\/a>/);
-  let other = line((await consultant.session.get(`/tprm/clients/${ws}`)).text);
-  assert.match(other, /No rulebooks ticked/);
-  assert.doesNotMatch(other, /data-tprm-rulebooks-change/, 'a consultant cannot change them');
+  assert.match(manager, />Choose rulebooks<\/a>/);
+  assert.doesNotMatch((await client.get(`/tprm/clients/${ws}`)).text, /data-tprm-rulebooks-line/, 'the register itself no longer carries the line');
 
   await tick(ws, ['rbi_commercial_banks', 'india_baseline']);
-  manager = line((await client.get(`/tprm/clients/${ws}`)).text);
+  manager = line((await client.get(page)).text);
   assert.match(manager, /data-tprm-rulebooks-count="2"/);
   assert.match(manager, /data-tprm-rulebook-chip="india_baseline">India baseline \(CERT-In \+ DPDP\)</);
   assert.match(manager, /data-tprm-rulebook-chip="rbi_commercial_banks">RBI - Commercial Banks</);
   assert.ok(manager.indexOf('india_baseline') < manager.indexOf('rbi_commercial_banks'), 'in the firm\'s order');
   assert.match(manager, settingsHref);
   assert.match(manager, />Change<\/a>/);
-  assert.doesNotMatch(manager, /No rulebooks ticked/);
-  for (const page of [`/tprm/clients/${ws}`, `/tprm/clients/${ws}?view=due`]) {
-    other = line((await senior.session.get(page)).text);
-    assert.match(other, /RBI - Commercial Banks/, page);
-    assert.doesNotMatch(other, /data-tprm-rulebooks-change/, page);
+  assert.doesNotMatch(manager, /None ticked/);
+  for (const who of [consultant, senior]) {
+    const other = await who.session.get(`/tprm/clients/${ws}`);
+    assert.doesNotMatch(other.text, /data-tprm-tab="settings"/, 'no Client settings tab without the permission');
   }
 
   const settings = await client.get(`/tprm/clients/${ws}/settings`);
@@ -371,7 +370,7 @@ test('the client head shows the ticked rulebooks; managers get a Change link to 
   };
   await save(false);
   try {
-    manager = line((await client.get(`/tprm/clients/${ws}`)).text);
+    manager = line((await client.get(`/tprm/clients/${ws}/settings`)).text);
     assert.match(manager, /data-tprm-rulebooks-count="1"/);
     assert.doesNotMatch(manager, /RBI - Commercial Banks/);
   } finally {
@@ -391,10 +390,9 @@ test('the questionnaire step: rulebooks before preparing, with a Change link for
   const aBase = `/tprm/clients/${ws}/third-parties/${tp}/assessments/${aid}`;
   const rowVersion = async () => String((await db.prepare('SELECT row_version FROM tp_assessments WHERE id=?').get(aid)).row_version);
   const svc = (await servicesOf(ws, tp)).map(s => String(s.id));
-  const body = { services: svc, intent: 'propose', row_version: await rowVersion() };
+  const body = { services: svc, intent: 'set_tier', row_version: await rowVersion() };
   for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase}/scope`, body)).status, 302);
-  assert.equal((await senior.session.post(`${aBase}/confirm`, { row_version: await rowVersion() })).status, 302);
 
   const prep = html => (html.match(/<form[^>]*data-tprm-prepare-form[\s\S]*?<\/form>/) || [''])[0];
   const manager = prep((await client.get(aBase)).text);
@@ -418,7 +416,9 @@ test('switching TPRM on points the manager to the rulebooks', async () => {
   const on = await client.post(`/tprm/clients/${ws}/enable`, {});
   assert.equal(on.status, 302);
   assert.match(toast(on), /switched on for this client\. Next, tick the rulebooks it is regulated under/);
-  const head = line((await client.get(`/tprm/clients/${ws}`)).text);
-  assert.match(head, /No rulebooks ticked/);
-  assert.match(head, />Tick rulebooks<\/a>/);
+  assert.equal(on.location.split('?')[0], `/tprm/clients/${ws}/settings`);
+  assert.match(on.location, /#rulebooks$/);
+  const head = line((await client.get(`/tprm/clients/${ws}/settings`)).text);
+  assert.match(head, /None ticked/);
+  assert.match(head, />Choose rulebooks<\/a>/);
 });

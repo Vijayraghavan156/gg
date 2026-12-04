@@ -104,11 +104,9 @@ async function startAssessment(ws, tp, answers) {
   assert.equal(started.status, 302);
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(answers)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ws, tp, a)}/scope`, body)).status, 302);
-  const res = await senior.session.post(`${aBase(ws, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) });
-  assert.equal(res.status, 302);
   return a;
 }
 
@@ -220,7 +218,7 @@ test('a section that fails to save keeps the chosen documents and removal ticks,
   assert.match(block, /name="ref\[PRV-07\]"[^>]*value="Breach procedure v2"/, 'the typed reference stays in its box');
   assert.match(block, /data-vendor-field-error="window_hours">[^<]*write a number only, such as 4/, 'the error sits at the number field');
   assert.match(block, /id="f-PRV-07-window_hours"[^>]*aria-invalid="true"/);
-  assert.match(res.text, /href="#f-PRV-07-window_hours">PRV-07<\/a>/, 'the summary links to the field itself');
+  assert.match(res.text, /href="#f-PRV-07-window_hours">Question \d+<\/a>/, 'the summary links to the field itself');
   assert.equal((await db.prepare(`SELECT COUNT(*)::int AS n FROM tp_answer_evidence l JOIN tp_answers a ON a.id = l.answer_id
     WHERE a.assessment_id = ? AND a.question_id = 'PRV-07'`).get(ctx.a)).n, 1, 'one bad field still blocks the whole save');
 });
@@ -327,20 +325,24 @@ test('an incomplete answer says it was saved and still needs something; the spre
     && BANK_BY_ID.get(id).evidence_on === 'yes');
   assert.ok(yesEvidence.length >= 2, 'two questions that need evidence on Yes');
   const [partial, noAnswer] = yesEvidence;
+  const doc = await addDocument(ctx.token, 'inc-02-proc.txt', 'Incident notification procedure v3');
   const res = await save(ctx.token, {
     [partial]: { r: 'yes' },
     [noAnswer]: { r: 'no', d: 'We do not do this yet.' },
     'INC-02': good('INC-02', { ref: 'Notification procedure v3.' }),
+    'GOV-01': good('GOV-01', { pick: [doc] }),
   });
   assert.equal(res.status, 303, res.text.slice(0, 300));
   const block = questionBlock((await vsection(ctx.token, ctx.a, partial)).text, partial);
   assert.match(block, /data-vendor-saved-by>Saved by Priya Vendor on [^<]+\. Not complete yet: it still needs something before you can submit\./);
   assert.doesNotMatch(block, /data-vendor-answered-by|>Answered by/);
   const named = questionBlock((await vsection(ctx.token, ctx.a, 'INC-02')).text, 'INC-02');
-  assert.match(named, /data-vendor-answered-by>Answered by Priya Vendor on /, 'a complete answer still says answered');
+  assert.match(named, /data-vendor-saved-by>Saved by Priya Vendor on [^<]+\. Not complete yet/, 'named-only on required evidence is not complete yet');
+  const withFile = questionBlock((await vsection(ctx.token, ctx.a, 'GOV-01')).text, 'GOV-01');
+  assert.match(withFile, /data-vendor-answered-by>Answered by Priya Vendor on /, 'a complete answer with a file says answered');
   const { xml } = await sheetText(ctx.token);
-  assert.match(sheetRow(xml, 'INC-02'), /You named a document as evidence: Notification procedure v3\./);
-  assert.doesNotMatch(sheetRow(xml, 'INC-02'), /Evidence is required/, 'a named document is accepted, as in the portal');
+  assert.match(sheetRow(xml, 'INC-02'), /Named, no file: Notification procedure v3\./);
+  assert.match(sheetRow(xml, 'INC-02'), /Evidence is required: add the file in the portal\./, 'named-only still asks for a file when evidence is required');
   assert.match(sheetRow(xml, noAnswer), /No evidence is needed for this answer\./);
   assert.doesNotMatch(sheetRow(xml, noAnswer), /Evidence is required/);
   assert.match(sheetRow(xml, partial), /Evidence is required: add the file in the portal\./, 'a Yes with nothing attached or named still asks for evidence');
@@ -348,8 +350,12 @@ test('an incomplete answer says it was saved and still needs something; the spre
 
 async function answerAll(ctx, overrides = {}) {
   const q = await qRow(ctx.a);
+  const doc = await addDocument(ctx.token, 'evidence-pack.txt', 'supporting evidence');
   const answers = {};
-  for (const id of idsOf(q)) answers[id] = good(id);
+  for (const id of idsOf(q)) {
+    const row = BANK_BY_ID.get(id) || {};
+    answers[id] = good(id, row.evidence_mandatory ? { pick: [doc] } : {});
+  }
   answers['AIS-01'] = { r: 'no', d: 'No AI is used to provide the service.' };
   Object.assign(answers, overrides);
   const res = await save(ctx.token, answers);
@@ -416,7 +422,8 @@ test('an answer counts as answered only once it could be submitted, the same on 
   const review = (await vget(ctx.token, '?view=review')).text;
   const rrow = (review.match(new RegExp(`<tr data-vendor-review-section="${title.replace(/&/g, '&amp;')}">[\\s\\S]*?</tr>`)) || [''])[0];
   assert.match(rrow, new RegExp(`0 of ${total}</td>\\s*<td>${total - 1} unanswered, 1 needs attention`));
-  const full = good('PRV-07');
+  const doc = await addDocument(ctx.token, 'prv-07-breach.txt', 'breach notice procedure');
+  const full = good('PRV-07', { pick: [doc] });
   full.f = { ...full.f, window_hours: '4' };
   assert.equal((await save(ctx.token, { 'PRV-07': full }, { section: s })).status, 303);
   assert.match((await vget(ctx.token)).text, /data-vendor-progress>1 of \d+ questions answered/);
@@ -460,7 +467,7 @@ test('a supplier comment emails the reviewers with the comment, once, and the pa
   const sent = await mails(ctx.ws, 'consultant_vendor_comment');
   assert.equal(sent.length, 1, 'the reviewer hears about the comment before the questionnaire is submitted');
   assert.equal(sent[0].to_email, 'vf-consultant@test.local');
-  assert.match(sent[0].subject, /left a comment on PRV-07/);
+  assert.match(sent[0].subject, /left a comment on question \d+ \(PRV-07\)/);
   assert.match(sent[0].body_html, /Does &quot;detection&quot; mean our SOC or our provider\?|Does "detection" mean our SOC or our provider\?/);
   assert.match(sent[0].body_html, /priya@thirdparty\.example\.net/, 'the reviewer can reply to the supplier');
   assert.equal((await save(ctx.token, {}, { section: s })).status, 303);
@@ -489,8 +496,8 @@ test('the certificate tip names what each document covers and what it needs, and
   const tip = ((await vget(ctx.token)).text.match(/data-vendor-report-hint>([\s\S]*?)<\/p>/) || [])[1] || '';
   assert.ok(p.reports.others.iso27001 > 0 && p.reports.others.soc2_type2 > 0);
   assert.notEqual(p.reports.others.iso27001, p.reports.others.soc2_type2, 'the two counts differ, so one "up to" figure would mislead');
-  assert.match(tip, new RegExp(`ISO 27001 certificate, answer ASR-01 with the certificate and your Statement of Applicability attached \\(as a second file on ASR-01, or on ASR-02\\): together they cover the documents for ${p.reports.others.iso27001} other questions`));
-  assert.match(tip, new RegExp(`SOC 2 Type II report, answer ASR-03 with the report attached and its period end date: it covers the documents for ${p.reports.others.soc2_type2} other questions`));
+  assert.match(tip, new RegExp(`ISO 27001 certificate, answer question ${p.numbers['ASR-01']} \\(&#34;[^&]+&#34;\\) with the certificate and your Statement of Applicability attached \\(as a second file on question ${p.numbers['ASR-01']}, or on question ${p.numbers['ASR-02']}\\): together they cover the documents for ${p.reports.others.iso27001} other questions`));
+  assert.match(tip, new RegExp(`SOC 2 Type II report, answer question ${p.numbers['ASR-03']} \\(&#34;[^&]+&#34;\\) with the report attached and its period end date: it covers the documents for ${p.reports.others.soc2_type2} other questions`));
   assert.doesNotMatch(tip, /up to/);
   const s = await sectionOf(ctx.a, 'ASR-01');
   const iso = { r: 'yes', f: { certificate_number: 'IS 1', certification_body: 'BSI', issue_date: '2025-01-10', expiry_date: '2099-01-09', scope: 'All services' } };
@@ -499,7 +506,7 @@ test('the certificate tip names what each document covers and what it needs, and
   assert.equal(res.status, 303, res.text.slice(0, 300));
   const reports = () => db.prepare('SELECT kind FROM tp_assurance_reports WHERE assessment_id = ?').all(ctx.a);
   assert.equal((await reports()).length, 0, 'a named Statement of Applicability does not make the certificate count');
-  assert.match((await vget(ctx.token, `?s=${s}`)).text, /data-vendor-report-note="iso27001">To use this certificate for \d+ other questions, attach the Statement of Applicability as a second file here or on ASR-02: naming it is not enough\.</);
+  assert.match((await vget(ctx.token, `?s=${s}`)).text, new RegExp(`data-vendor-report-note="iso27001">To use this certificate for \\d+ other questions, attach the Statement of Applicability as a second file here or on question ${p.numbers['ASR-02']}: naming it is not enough\\.<`));
   res = await save(ctx.token, { 'ASR-02': { r: 'yes', y: 'None excluded' } }, { section: s, files: [{ field: 'file__ASR-02', filename: 'soa.txt', content: 'statement of applicability', type: 'text/plain' }] });
   assert.equal(res.status, 303, res.text.slice(0, 300));
   assert.deepEqual((await reports()).map(r => r.kind), ['iso27001'], 'the file on ASR-02 completes the certificate, as the tip says');

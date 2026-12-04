@@ -2,7 +2,7 @@
 <div class="panel" id="subprocessors" data-tprm-subprocessors>
   <div class="panel-head"><h2>Subprocessors</h2><span class="meta"><%= sp.list.length %></span></div>
   <div class="panel-pad meta tprm-divide-b">Record the third party's own vendors that help deliver the service or handle the client's data.
-    <details class="tprm-how"><summary>How this works</summary>These are its subprocessors (ISO 27001 A.5.21). They feed the fourth-party view of <a href="/tprm/clients/<%= tpClient.id %>/concentration">Concentration</a>.</details></div>
+    <details class="tprm-how"><summary>How this works</summary>These are its subprocessors. They feed the fourth-party view of <a href="/tprm/clients/<%= tpClient.id %>/concentration">Concentration</a>.</details></div>
   <% if (!sp.list.length) { %>
     <div class="panel-pad meta" data-tprm-subprocessors-empty>No subprocessors recorded.</div>
   <% } else { %>

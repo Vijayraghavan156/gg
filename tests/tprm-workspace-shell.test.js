@@ -106,7 +106,7 @@ test('the client activity log includes the consultants\' third-party risk action
   const section = page.text.slice(page.text.indexOf('data-activity-third-party-risk'));
   assert.ok(section.length > 0, 'the log has a third-party risk section');
   assert.match(section, /Lumen Activity Supplier/);
-  assert.match(section, /asked for changes to the proof of condition 2: Send the signed copy/);
+  assert.match(section, /asked for changes to the evidence for condition 2: Send the signed copy/);
   assert.doesNotMatch(section, /Elsewhere Activity Supplier/, 'another client\'s actions are not listed');
   assert.match(page.text, /Third-party risk actions for this client follow the main log/);
 
@@ -151,7 +151,7 @@ test('the client activity log names who acted for the third party, words every e
   assert.match(text, /added the service "Statement printing"/);
   assert.match(text, /removed the service "Statement printing"/);
   assert.match(text, /added the subprocessor "Northgate Couriers"/);
-  assert.match(text, /set the tier to High from the confirmed assessment/);
+  assert.match(text, /set the criticality to High from the confirmed assessment/);
   assert.match(text, /changed the website of the third party/);
   assert.match(text, /added the third party "Plainwords Activity Supplier"/);
 });
@@ -177,8 +177,9 @@ test('the supplier page shows recent activity and history in plain words, never 
     }
     const page = await client.get(`/tprm/clients/${ws}/third-parties/${tp}`);
     assert.equal(page.status, 200);
-    const feed = page.text.slice(page.text.indexOf('class="fx-feed"'), page.text.indexOf('</section>', page.text.indexOf('class="fx-feed"')));
-    const hist = page.text.slice(page.text.indexOf('data-tprm-history'), page.text.indexOf('</section>', page.text.indexOf('data-tprm-history')));
+    const feed = page.text.slice(page.text.indexOf('data-tprm-recent'), page.text.indexOf('</table>', page.text.indexOf('data-tprm-recent')));
+    const histPage = (await client.get(`/tprm/clients/${ws}/third-parties/${tp}?tab=history`)).text;
+    const hist = histPage.slice(histPage.indexOf('data-tprm-history'), histPage.indexOf('</section>', histPage.indexOf('data-tprm-history')));
     assert.ok(feed.length > 20 && hist.length > 20);
     for (const part of [feed, hist]) {
       const text = part.replace(/<[^>]+>/g, ' ');
@@ -356,10 +357,10 @@ test('the firm help panel on a third-party-risk-only client offers no ISO shortc
   const iso = await workspace('Help ISO Co', { iso: true, tprm: true });
   const only = helpOf((await client.get(`/tprm/clients/${tpOnly}`)).text);
   assert.match(only, /data-help-area="third-party-risk"/);
-  assert.doesNotMatch(only, /Go to \(within a client\)|<span>Readiness<\/span>/);
+  assert.doesNotMatch(only, /Client workspace shortcuts|Go to \(within a client\)|<span>Readiness<\/span>/);
   const ws = helpOf((await client.get(`/workspaces/${tpOnly}/setup`)).text);
-  assert.doesNotMatch(ws, /Go to \(within a client\)/, 'the client\'s own workspace pages agree');
+  assert.doesNotMatch(ws, /Client workspace shortcuts|Go to \(within a client\)/, 'the client\'s own workspace pages agree');
   const isoHelp = helpOf((await client.get(`/tprm/clients/${iso}`)).text);
-  assert.match(isoHelp, /Go to \(within a client\)/);
+  assert.match(isoHelp, /Client workspace shortcuts/);
   assert.match(isoHelp, /<span>Readiness<\/span>/);
 });

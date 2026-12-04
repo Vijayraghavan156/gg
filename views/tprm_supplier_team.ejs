@@ -1,0 +1,32 @@
+<%
+  const tmCsrf = typeof csrfToken !== 'undefined' ? csrfToken : '';
+  const tmHref = '/tprm/clients/' + tpClient.id + '/third-parties/' + thirdParty.id;
+  const tm = teamPanel.team || {};
+  const tmName = p => (p ? p.name + (p.active ? '' : ' (no longer active)') : null);
+  const tmLead = party && party.open && party.lead ? party.lead : null;
+  const te = teamPanel.errors || [];
+%>
+<section class="sp-sub" id="team" data-tprm-team>
+  <h3 class="fh-h2">Your team</h3>
+  <dl class="rg-kv sp-kv">
+    <% if (tmLead) { %><div data-tprm-team-lead><dt>Review lead</dt><dd><%= tmLead %><span class="fh-s">Leads the current review</span></dd></div><% } %>
+    <div data-tprm-team-owner><dt>Default review lead</dt><dd><%= tmName(tm.owner) || 'None set' %><span class="fh-s"><%= tm.owner ? 'New reviews of this third party start with this review lead' : 'New reviews are led by whoever starts them' %></span></dd></div>
+  </dl>
+  <% if (canManage) { %>
+    <details class="rg-details" <%= te.length ? 'open' : '' %> data-tprm-team-edit>
+      <summary class="rg-link">Change the default review lead</summary>
+      <form method="POST" action="<%= tmHref %>/team" class="tprm-form-grid tprm-mt">
+        <input type="hidden" name="_csrf" value="<%= tmCsrf %>">
+        <% if (te.length) { %><div class="callout tprm-callout-error tprm-full" role="alert" data-tprm-form-errors><ul class="tprm-list"><% te.forEach(e => { %><li><%= e %></li><% }) %></ul></div><% } %>
+        <div><label class="label" for="team_owner_id">Default review lead</label>
+          <select class="select" id="team_owner_id" name="team_owner_id">
+            <option value="">No one named</option>
+            <% if (tm.owner && !teamPanel.people.some(u => Number(u.id) === tm.owner.id)) { %><option value="<%= tm.owner.id %>" selected><%= tmName(tm.owner) %></option><% } %>
+            <% teamPanel.people.forEach(u => { %><option value="<%= u.id %>" <%= tm.owner && tm.owner.id === Number(u.id) ? 'selected' : '' %>><%= u.name %></option><% }) %>
+          </select></div>
+        <p class="fh-cap tprm-full">New reviews start with this review lead. The review lead sets the criticality and issues the recommendation. To change the lead of a review already open, use its review details.</p>
+        <div class="tprm-full"><button class="fh-btn" type="submit">Save the team</button></div>
+      </form>
+    </details>
+  <% } %>
+</section>

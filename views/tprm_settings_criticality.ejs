@@ -5,7 +5,7 @@
   <div>
     <a class="text-xs tpu-back" href="/tprm">← Third-party risk clients</a>
     <h1 class="page-title tpu-mt-6">Criticality model</h1>
-    <div class="page-subtitle">Set the questions that decide a third party's tier, and how often each tier is reassessed, for every client of the firm.</div>
+    <div class="page-subtitle">Set the questions that decide a third party's criticality, and how often each criticality level is reassessed, for every client of the firm.</div>
   </div>
   <% if (!canEdit) { %>
     <%- include('partials/tprm_status', { text: 'Read only · managers change the model', attrs: 'data-tprm-criticality-readonly' }) %>
@@ -60,7 +60,7 @@
       <% }) %>
     </tbody>
   </table>
-  <div class="panel-pad meta">Old versions are kept. Third parties keep the tier and version they were scored under until their next assessment.</div>
+  <div class="panel-pad meta">Old versions are kept. Third parties keep the criticality and version they were scored under until their next assessment.</div>
 </div>
 <% } %>
 <%- include('partials/footer') %>

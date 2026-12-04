@@ -61,6 +61,8 @@ function makeClient(app) {
         });
         payload = form.toString();
       }
+    } else if (Buffer.isBuffer(body)) {
+      payload = body;
     } else if (typeof body === 'string') {
       payload = body;
       if (!headers['content-type']) headers['content-type'] = 'application/x-www-form-urlencoded';

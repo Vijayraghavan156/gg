@@ -1,0 +1,125 @@
+<%
+  const ep = typeof evidencePanel !== 'undefined' ? evidencePanel : null;
+  const crp = typeof contractReviewPanel !== 'undefined' ? contractReviewPanel : null;
+  const K = P.contract;
+  const pf = party;
+  const part = P.part;
+  const asr = pf ? (pf.assurance || pf.reports) : [];
+  const iso = asr.find(r => r.kind === 'iso27001');
+  const soc = asr.find(r => r.kind === 'soc2_type2');
+  const ins = pf ? pf.insurance : null;
+  const insF = ins && ins.fields ? ins.fields : {};
+  const checkNote = r => (r.source === 'document' ? ', filed on the supplier' : r.source === 'evidence' ? ', uploaded as evidence' : r.check_status === 'accepted' ? ', checked' : ', not checked yet');
+  const fromSupplier = P.files.filter(f => f.source === 'vendor').length;
+%>
+<div class="rg-split">
+  <div>
+    <div class="fh-box" data-tprm-review-files>
+      <div class="fh-box-head"><h2 class="fh-h2">Files from this review</h2><p class="fh-cap"><%= !a ? 'No review has started.' : P.files.length ? (fromSupplier === P.files.length ? 'Uploaded by ' + t.name + ' with their answers' : fromSupplier ? fromSupplier + ' uploaded by ' + t.name + ' with their answers, the rest by your team' : 'Uploaded by your team') : 'None yet' %></p></div>
+      <% if (P.files.length) { %>
+      <table class="fh-table sp-files">
+        <thead><tr><th scope="col">File</th><th scope="col">For question</th><th scope="col">Uploaded</th><th scope="col">Client sees it</th><th scope="col"><span class="sr-only">Share</span></th></tr></thead>
+        <tbody>
+          <% P.files.forEach(f => { %>
+            <tr data-tprm-review-file="<%= f.id %>">
+              <td class="sp-break"><a href="<%= aHref %>/evidence/<%= f.id %>/download"><%= f.original_name %></a><% if (f.description) { %><span class="fh-s"><%= f.description %></span><% } %></td>
+              <td data-label="For question" class="fh-muted"><%= f.question || '-' %></td>
+              <td data-label="Uploaded" class="fh-nowrap"><%= tpf.day(f.uploaded_at || f.created_at) %></td>
+              <td data-label="Client sees it"><%= f.released_to_client ? 'Yes' : 'No' %></td>
+              <td class="fh-do">
+                <% if (ep && ep.canRelease && !f.released_to_client) { %>
+                  <form method="POST" action="<%= aHref %>/evidence/<%= f.id %>/release" class="fh-inline" data-tprm-share-file="<%= f.id %>">
+                    <input type="hidden" name="_csrf" value="<%= csrf %>"><%- include('partials/tprm_confirm_fields', { title: 'Share this file with the client?', body: "The client can open it in their Supplier assurance portal once the recommendation is issued. A file shared with the client can no longer be deleted.", action: 'Share with the client' }) %>
+                    <input type="hidden" name="row_version" value="<%= f.row_version %>">
+                    <button class="sp-linkbtn" type="submit">Share with the client</button>
+                  </form>
+                <% } %>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+      <% } %>
+    </div>
+
+    <div class="fh-box" id="documents-on-file" data-tprm-documents-on-file>
+      <div class="fh-box-head"><h2 class="fh-h2">Documents on file</h2><p class="fh-cap">Certificates, reports and policies kept for this third party, with expiry dates. A SOC 2 report or ISO 27001 certificate here shows in the client's Assurance box and reminds you before it expires.</p>
+        <% const libDocs = pf.library && Array.isArray(pf.library.documents) ? pf.library.documents : [];
+           const libReleased = libDocs.filter(d => d.shared_with_client).length; %>
+        <p class="sp-p" data-tprm-party-docs-card><%= libDocs.length %> filed, <%= libReleased %> shared with the client. <%= pf.expiring.length ? pf.expiring.length + ' expire' + (pf.expiring.length === 1 ? 's' : '') + ' in the next 12 months: ' + pf.expiring.map(e => e.label + ' ' + tpf.day(e.date)).join(', ') + '.' : 'Nothing expires in the next 12 months.' %><%= pf.expired ? ' ' + pf.expired + ' already expired.' : '' %></p></div>
+      <%- include('tprm_third_party_library', { lib: pf.library, tpHref, csrf, canManage }) %>
+    </div>
+
+    <% if (typeof exitPlansPanel !== 'undefined' && exitPlansPanel) { %>
+    <details class="fh-box sp-more" id="exit-plans-section"<%= part === 'exit-plans' ? ' open' : '' %> data-tprm-exit-section>
+      <summary class="fh-box-head"><h2 class="fh-h2">Material services and exit plans</h2><p class="fh-cap"><%= exitPlansPanel.services.filter(s => s.material).length %> material</p></summary>
+      <div class="fh-pad sp-stack"><%- include('tprm_third_party_exit_plans') %></div>
+    </details>
+    <% } %>
+    <% if (typeof subprocessorsPanel !== 'undefined' && subprocessorsPanel) { %>
+    <details class="fh-box sp-more" id="subprocessors-section"<%= part === 'subprocessors' ? ' open' : '' %> data-tprm-subprocessors-section>
+      <summary class="fh-box-head"><h2 class="fh-h2">Subprocessors <span class="rg-tab-n"><%= subprocessorsPanel.list.length %></span></h2><p class="fh-cap">The supplier's own suppliers that help deliver the service</p></summary>
+      <div class="fh-pad sp-stack"><%- include('tprm_third_party_subprocessors') %></div>
+    </details>
+    <% } %>
+    <% if (typeof partyDataLocationPanel !== 'undefined' && partyDataLocationPanel) { %>
+    <details class="fh-box sp-more" id="data-location-section"<%= part === 'data-location' ? ' open' : '' %> data-tprm-data-location-section>
+      <summary class="fh-box-head"><h2 class="fh-h2">Data location</h2><p class="fh-cap">Where the services keep the client's data, against the client's rulebooks</p></summary>
+      <div class="fh-pad sp-stack"><%- include('tprm_data_location', { dataLocationPanel: partyDataLocationPanel, dataLocationBase: null }) %></div>
+    </details>
+    <% } %>
+  </div>
+
+  <div>
+    <div class="fh-box rg-side" id="contract" data-tprm-contract-box>
+      <div class="fh-box-head"><h2 class="fh-h2">Contract</h2><p class="fh-cap"><%= K.service ? 'From the service record' : 'No contract dates on the service record' %></p>
+        <% if (K.service) { %>
+        <dl class="rg-kv sp-kv">
+          <div><dt>Started</dt><dd><%= K.started || 'Not recorded' %></dd></div>
+          <div><dt>Ends</dt><dd><%= K.ends || 'Not recorded' %></dd></div>
+          <div><dt>Notice period</dt><dd><%= K.notice || 'Not recorded' %></dd></div>
+        </dl>
+        <% } %>
+        <% if (!a) { %><p class="sp-p">The contract checklist belongs to a review. Start one to check the contract.</p>
+        <% } else if (K.checklist && !K.checklist.started) { %>
+          <p class="sp-p" data-tprm-contract-not-started-new>The contract checklist has not been started. It checks the contract against the clauses this criticality needs, one by one, and records what is missing.</p>
+          <% if (K.checklist.canStart) { %>
+            <form method="POST" action="<%= aHref %>/contract-review/start" class="fh-inline" data-tprm-contract-start-new>
+              <input type="hidden" name="_csrf" value="<%= csrf %>">
+              <button class="fh-btn" type="submit">Start the contract checklist</button>
+            </form>
+          <% } %>
+        <% } else if (K.checklist) { %>
+          <p class="sp-p" data-tprm-contract-summary><%= K.checklist.reviewed %> of <%= K.checklist.total %> clauses checked<%= K.checklist.gaps ? ', ' + K.checklist.gaps + ' gap' + (K.checklist.gaps === 1 ? '' : 's') + ' or missing' : '' %>.</p>
+          <a class="fh-btn" href="<%= aHref %>/contract-review"><%= K.checklist.canEdit ? 'Open the contract checklist' : 'See the contract checklist' %></a>
+        <% } %>
+        <% if (K.endsBeforeNext) { %><p class="fh-cap sp-mt">The contract ends before the next review would start; the client's Supplier assurance portal already warns them.</p><% } %>
+      </div>
+    </div>
+    <% if (pf) { %>
+    <div class="fh-box rg-side" data-tprm-party-assurance>
+      <div class="fh-box-head"><h2 class="fh-h2">Assurance</h2><p class="fh-cap">From the supplier's answers and documents; the client sees the same</p>
+        <dl class="rg-kv sp-kv">
+          <div data-tprm-assurance-iso><dt>ISO 27001</dt><dd><%= iso ? (iso.expires_on ? 'Valid to ' + tpf.day(iso.expires_on) : 'Provided') + checkNote(iso) : 'Not provided' %></dd></div>
+          <div data-tprm-assurance-soc2><dt>SOC 2 Type II</dt><dd><%= soc ? (soc.period_end ? 'Period to ' + tpf.day(soc.period_end) : 'Provided') + checkNote(soc) : 'Not provided' %></dd></div>
+          <div data-tprm-assurance-insurance="<%= pf.insuranceState || (ins ? 'answered' : 'not_answered') %>"><dt>Cyber insurance</dt><dd><%= ins ? (ins.response === 'yes' ? ([insF.sum_insured, insF.insurer, insF.policy_period].filter(Boolean).join(', ') || 'Held') : 'Not held') : pf.insuranceState === 'not_asked' ? 'Not asked at this criticality' : 'Not answered yet' %></dd></div>
+        </dl>
+      </div>
+    </div>
+    <% const lapsing = pf.library ? [...pf.library.expired, ...pf.library.expiring] : []; if (lapsing.length) { %>
+    <div class="fh-box rg-side" data-tprm-party-doc-expiry>
+      <div class="fh-box-head"><h2 class="fh-h2">Documents to renew</h2><p class="fh-cap">Expired or expiring in the next <%= pf.library.soonDays %> days</p>
+        <dl class="rg-kv sp-kv"><% lapsing.forEach(d => { %><div data-tprm-party-doc-expiry-item="<%= d.id %>" data-tprm-party-doc-expiry-state="<%= d.expiry.key %>"><dt><%= d.title %></dt><dd class="<%= d.expiry.key === 'expired' ? 'fh-late' : '' %>"><%= d.expiry.key === 'expired' ? 'Expired ' : 'Expires ' %><%= tpf.day(d.expires_on) %></dd></div><% }) %></dl>
+      </div>
+    </div>
+    <% } %>
+    <% } %>
+  </div>
+</div>
+
+<% if (a && crp) { %>
+<details class="fh-box sp-more" id="contract-more"<%= P.step === 'contract' || part === 'contracts' ? ' open' : '' %> data-tprm-contract-more>
+  <summary class="fh-box-head"><h2 class="fh-h2">Contract checklist in full</h2><p class="fh-cap">Counts by clause and the gaps found</p></summary>
+  <div class="fh-pad sp-stack"><%- include('tprm_assessment_contract', { actionLabels }) %></div>
+</details>
+<% } %>

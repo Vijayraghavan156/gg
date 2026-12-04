@@ -118,11 +118,9 @@ async function startAssessment(ws, tp, answers) {
   assert.equal(started.status, 302, toast(started));
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(answers)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ws, tp, a)}/scope`, body)).status, 302);
-  const res = await senior.session.post(`${aBase(ws, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) });
-  assert.equal(res.status, 302);
   assert.equal((await assessmentRow(a)).status, 'tier_confirmed');
   return a;
 }
@@ -209,10 +207,22 @@ async function postForm(token, suffix, fields, { aft, headers = {} } = {}) {
 
 const submitLink = (token, opts) => postForm(token, '/submit', [], opts);
 
+async function addDocForTest(token, name = 'evidence-pack.txt', content = 'supporting evidence document') {
+  const value = aftOf((await vget(token, '?view=documents')).text);
+  const form = multipart([['_aft', value], ['desc_1', '']], [{ field: 'doc_file_1', filename: name, content, type: 'text/plain' }]);
+  const res = await request('POST', `/vendor/q/${token}/documents`, { body: form.body, headers: form.headers });
+  assert.equal(res.status, 303, res.text.slice(0, 300));
+  return Number((await db.prepare('SELECT id FROM tp_evidence WHERE original_name = ? ORDER BY id DESC LIMIT 1').get(name)).id);
+}
+
 async function answerAll(ctx, overrides = {}) {
   const q = await qRow(ctx.a);
+  const docId = await addDocForTest(ctx.token);
   const answers = {};
-  for (const id of idsOf(q)) answers[id] = good(id);
+  for (const id of idsOf(q)) {
+    const row = BANK_BY_ID.get(id) || {};
+    answers[id] = good(id, row.evidence_mandatory ? { pick: [docId] } : {});
+  }
   answers['AIS-01'] = { r: 'no', d: 'No AI is used to provide the service.' };
   Object.assign(answers, overrides);
   const res = await save(ctx.token, answers);
@@ -347,7 +357,7 @@ test('the consultant replies, agrees the fix, and the agreed fix becomes a condi
   assert.equal(early.status, 302);
   assert.match(toast(early), /no proposed fix/);
 
-  const reply = await consultant.session.post(`${ctx.base}/issues/${ctx.issue.id}/reply`, { body: 'Please include who signs the review off.' });
+  const reply = await consultant.session.post(`${ctx.base}/issues/${ctx.issue.id}/reply`, { body: 'Please include who signs the review off.', audience: 'all' });
   assert.equal(reply.status, 302);
   assert.match(toast(reply), /Reply sent/);
   assert.equal((await mails(ctx.ws, 'vendor_issue_update')).length, 1);
@@ -366,7 +376,7 @@ test('the consultant replies, agrees the fix, and the agreed fix becomes a condi
   assert.equal((await mails(ctx.ws, 'vendor_issue_update')).length, 2, 'the third party hears the fix was agreed');
   assert.match((await issuesPage(ctx.token)).text, /Agreed fix/);
 
-  const after = await consultant.session.post(`${ctx.base}/issues/${ctx.issue.id}/reply`, { body: 'Thank you, we will check the proof in March.' });
+  const after = await consultant.session.post(`${ctx.base}/issues/${ctx.issue.id}/reply`, { body: 'Thank you, we will check the proof in March.', audience: 'all' });
   assert.equal(after.status, 302);
   const updates = await mails(ctx.ws, 'vendor_issue_update');
   assert.equal(updates.length, 3);
@@ -459,4 +469,93 @@ test('sharing when the third party has no working link says so', async () => {
   assert.equal(res.status, 302);
   assert.match(toast(res), /no main contact and no working link/);
   assert.equal((await mails(ctx.ws, 'vendor_issue_shared')).length, 0);
+});
+
+test('share form inputs start empty, and private client-firm replies never reach the supplier page or outbox', async () => {
+  const ctx = await withFinding('Audience Isolation Co');
+  const form = await consultant.session.get(`${ctx.base}/findings/${ctx.finding.id}/share`);
+  assert.equal(form.status, 200);
+  assert.match(form.text, /data-tprm-share-reference/);
+  assert.match(form.text, /id="issue-title"[^>]*value=""/, 'title input starts empty');
+  assert.match(form.text, /<textarea[^>]*id="issue-body"[^>]*><\/textarea>/, 'body textarea starts empty');
+
+  const sharedRes = await consultant.session.post(`${ctx.base}/findings/${ctx.finding.id}/share`, {
+    title: 'Console access reviews',
+    body: 'Please describe how you review console access.',
+  });
+  assert.equal(sharedRes.status, 302);
+  const issue = await issueRow(ctx.a);
+
+  const outboxBefore = fs.existsSync(process.env.EMAIL_DEV_OUTBOX) ? fs.readFileSync(process.env.EMAIL_DEV_OUTBOX, 'utf8') : '';
+  const privReply = await consultant.session.post(`${ctx.base}/issues/${issue.id}/reply`, {
+    body: 'PRIVATE-BANK-CONSULTANT-REPLY-99',
+    audience: 'client',
+  });
+  assert.equal(privReply.status, 302);
+  assert.match(toast(privReply), /Private reply sent to the client/);
+
+  const outboxAfter = fs.existsSync(process.env.EMAIL_DEV_OUTBOX) ? fs.readFileSync(process.env.EMAIL_DEV_OUTBOX, 'utf8') : '';
+  assert.equal(outboxAfter.length, outboxBefore.length, 'private client reply sends no supplier email');
+  assert.ok(!outboxAfter.includes('PRIVATE-BANK-CONSULTANT-REPLY-99'));
+
+  const vendor = makeClient(env.app);
+  try {
+    const vPage = await vendor.get(`/vendor/q/${ctx.token}/issues`);
+    assert.equal(vPage.status, 200);
+    assert.ok(!vPage.text.includes('PRIVATE-BANK-CONSULTANT-REPLY-99'), 'private client reply is never shown on supplier page');
+  } finally {
+    await vendor.close();
+  }
+
+  const firmHtml = (await firmPage(ctx)).text;
+  assert.match(firmHtml, /data-tprm-message-audience="client"/);
+  assert.match(firmHtml, /Visible to: client and your firm only/);
+
+  const pubReply = await consultant.session.post(`${ctx.base}/issues/${issue.id}/reply`, {
+    body: 'SHARED-SUPPLIER-REPLY-88',
+    audience: 'all',
+  });
+  assert.equal(pubReply.status, 302);
+  const vendor2 = makeClient(env.app);
+  try {
+    const vPage2 = await vendor2.get(`/vendor/q/${ctx.token}/issues`);
+    assert.equal(vPage2.status, 200);
+    assert.match(vPage2.text, /SHARED-SUPPLIER-REPLY-88/);
+    assert.match(vPage2.text, /Visible to you, the reviewer and/);
+  } finally {
+    await vendor2.close();
+  }
+});
+
+test('missing or unknown audience defaults to private and legacy firm replies in client threads stay hidden from suppliers', async () => {
+  const ctx = await shared('Default Audience Co');
+  const outboxBefore = fs.existsSync(process.env.EMAIL_DEV_OUTBOX) ? fs.readFileSync(process.env.EMAIL_DEV_OUTBOX, 'utf8') : '';
+
+  const noAud = await consultant.session.post(`${ctx.base}/issues/${ctx.issue.id}/reply`, { body: 'NO-AUDIENCE-SECRET-11' });
+  assert.equal(noAud.status, 302);
+  assert.match(toast(noAud), /Private reply sent to the client/);
+
+  const badAud = await consultant.session.post(`${ctx.base}/issues/${ctx.issue.id}/reply`, { body: 'UNKNOWN-AUDIENCE-SECRET-22', audience: 'everyone' });
+  assert.equal(badAud.status, 302);
+  assert.match(toast(badAud), /Private reply sent to the client/);
+
+  const outboxAfter = fs.existsSync(process.env.EMAIL_DEV_OUTBOX) ? fs.readFileSync(process.env.EMAIL_DEV_OUTBOX, 'utf8') : '';
+  assert.equal(outboxAfter.length, outboxBefore.length, 'default-private replies never email the supplier');
+
+  await db.prepare(`INSERT INTO tp_issue_messages (workspace_id, issue_id, author_kind, author_user_id, author_name, body, internal, client_visible, vendor_visible, created_at)
+    VALUES (?, ?, 'firm', ?, 'Rohan', 'EARLY-SUPPLIER-REPLY-55', false, true, true, now() - interval '1 minute')`).run(ctx.ws, ctx.issue.id, consultant.id);
+  await db.prepare(`INSERT INTO tp_issue_messages (workspace_id, issue_id, author_kind, author_user_id, author_name, body, internal, client_visible, vendor_visible)
+    VALUES (?, ?, 'client', ?, 'Suresh', 'LEGACY-CLIENT-POST-33', false, true, false)`).run(ctx.ws, ctx.issue.id, consultant.id);
+  await db.prepare(`INSERT INTO tp_issue_messages (workspace_id, issue_id, author_kind, author_user_id, author_name, body, internal, client_visible, vendor_visible)
+    VALUES (?, ?, 'firm', ?, 'Rohan', 'LEGACY-FIRM-REPLY-44', false, true, true)`).run(ctx.ws, ctx.issue.id, consultant.id);
+
+  const migSql = fs.readFileSync(path.join(ROOT, 'migrations', '200_tprm_hide_legacy_client_thread_replies.sql'), 'utf8');
+  await db.exec(migSql);
+
+  const vPage = await issuesPage(ctx.token);
+  assert.equal(vPage.status, 200);
+  for (const leaked of ['NO-AUDIENCE-SECRET-11', 'UNKNOWN-AUDIENCE-SECRET-22', 'LEGACY-CLIENT-POST-33', 'LEGACY-FIRM-REPLY-44']) {
+    assert.ok(!vPage.text.includes(leaked), `supplier never sees ${leaked}`);
+  }
+  assert.match(vPage.text, /EARLY-SUPPLIER-REPLY-55/, 'a reply to the supplier from before the client joined stays visible');
 });

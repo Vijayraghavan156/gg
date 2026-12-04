@@ -135,7 +135,7 @@ async function addThirdParty(ws, name, status = 'proposed', services = [{ descri
 }
 
 async function markMaterial(ws, tp, sid, material = true, session = consultant.session) {
-  await session.get(tpBase(ws, tp));
+  await session.get(`${tpBase(ws, tp)}?tab=exit-plans`);
   return await session.post(`${tpBase(ws, tp)}/services/${sid}/material`, {
     ...(material ? { material: '1' } : {}), reason: material ? 'Supports a critical function (RBI outsourcing)' : 'No longer supports a critical function',
     row_version: String((await serviceRow(sid)).row_version) });
@@ -153,11 +153,10 @@ async function confirmed(c, name, { status = 'proposed', material = false, draft
   const started = await consultant.session.post(`${tpBase(ws, tp)}/assessments`, {});
   assert.equal(started.status, 302);
   const a = idIn(started.location, /assessments\/(\d+)/);
-  const body = { services: sids.map(String), intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const body = { services: sids.map(String), intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
   const ctx = { ws, tp, a, sids, c };
   assert.equal((await consultant.session.post(`${aBase(ctx)}/scope`, body)).status, 302);
-  assert.equal((await senior.session.post(`${aBase(ctx)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   assert.equal((await consultant.session.post(`${aBase(ctx)}/details`, {
     client_decision_owner_id: String(c.owner.id), due_date: '', row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   if (draft) {
@@ -177,7 +176,7 @@ async function saveDraft(ctx, outcome, extra = {}, { intent = 'save' } = {}) {
 }
 
 async function issue(ctx) {
-  return await senior.session.post(`${rBase(ctx)}/${ctx.rid}/issue`, { row_version: String((await recRow(ctx.rid)).row_version) });
+  return await consultant.session.post(`${rBase(ctx)}/${ctx.rid}/issue`, { row_version: String((await recRow(ctx.rid)).row_version) });
 }
 
 async function decideOn(ctx, outcome) {
@@ -207,7 +206,7 @@ async function withDisabled(table, trigger, fn) {
 test('material flag: hidden for an unregulated client, shown and changed (tp.manage) for an RBI-ticked one, with events', async () => {
   const plain = await tprmClient('EP Unregulated Client');
   const { tp: ptp, sids: [psid] } = await addThirdParty(plain.id, 'Plain Vendor Ltd');
-  const page = await consultant.session.get(tpBase(plain.id, ptp));
+  const page = await consultant.session.get(`${tpBase(plain.id, ptp)}?tab=exit-plans`);
   assert.equal(page.status, 200);
   assert.doesNotMatch(page.text, /data-tprm-exit-plans/, 'an unregulated client sees no material flag or exit plan');
   assert.doesNotMatch(page.text, /Mark material/);
@@ -218,11 +217,11 @@ test('material flag: hidden for an unregulated client, shown and changed (tp.man
 
   const rbi = await tprmClient('EP RBI Client', ['rbi_commercial_banks']);
   const { tp, sids: [sid] } = await addThirdParty(rbi.id, 'Core Bank Hosting Ltd');
-  const shown = await consultant.session.get(tpBase(rbi.id, tp));
+  const shown = await consultant.session.get(`${tpBase(rbi.id, tp)}?tab=exit-plans`);
   assert.match(shown.text, /data-tprm-exit-plans/);
   assert.match(shown.text, /data-tprm-exit-plans-required/);
   assert.match(shown.text, new RegExp(`data-tprm-material-service="${sid}" data-tprm-material="no"`));
-  await consultant.session.get(tpBase(rbi.id, tp));
+  await consultant.session.get(`${tpBase(rbi.id, tp)}?tab=exit-plans`);
   const noReason = await consultant.session.post(`${tpBase(rbi.id, tp)}/services/${sid}/material`, { material: '1', reason: '', row_version: String((await serviceRow(sid)).row_version) });
   assert.match(toast(noReason), /Say why the service is material/);
   const stale = await consultant.session.post(`${tpBase(rbi.id, tp)}/services/${sid}/material`, { material: '1', reason: 'x', row_version: '99' });
@@ -232,7 +231,7 @@ test('material flag: hidden for an unregulated client, shown and changed (tp.man
   assert.equal(row.material, true);
   assert.equal(Number(row.material_by), consultant.id);
   assert.match(row.material_reason, /critical function/);
-  const marked = (await consultant.session.get(tpBase(rbi.id, tp))).text;
+  const marked = (await consultant.session.get(`${tpBase(rbi.id, tp)}?tab=exit-plans`)).text;
   assert.match(marked, new RegExp(`data-tprm-material-service="${sid}" data-tprm-material="yes"`));
   assert.doesNotMatch(marked, /data-tprm-unmark-material/, 'a consultant is not offered "Mark not material"');
   assert.match(marked, /data-tprm-unmark-manager-only/);
@@ -244,7 +243,7 @@ test('material flag: hidden for an unregulated client, shown and changed (tp.man
     .run(consultant.id, sid), /only a manager/);
   await assert.rejects(db.prepare(`UPDATE tp_services SET material = false WHERE id = ?`).run(sid), /only a manager/);
   assert.equal((await serviceRow(sid)).material, true);
-  assert.match((await client.get(tpBase(rbi.id, tp))).text, /data-tprm-unmark-material/, 'the manager is offered it');
+  assert.match((await client.get(`${tpBase(rbi.id, tp)}?tab=exit-plans`)).text, /data-tprm-unmark-material/, 'the manager is offered it');
   const noUnmarkReason = await client.post(`${tpBase(rbi.id, tp)}/services/${sid}/material`, { reason: '', row_version: String((await serviceRow(sid)).row_version) });
   assert.match(toast(noUnmarkReason), /Say why the service is no longer material/);
   assert.equal((await markMaterial(rbi.id, tp, sid, false, client)).status, 302);
@@ -367,39 +366,36 @@ test('approve is refused by the domain and the database while a material service
   const rbac = require('../lib/rbac');
   const actor = { user: { id: consultant.id, user_type: 'firm', firm_id: firmId, firm_role: 'consultant' },
     perms: new Set(rbac.rolePermissions('consultant')), ws: await wsRow(rbi.id) };
-  await assert.rejects(R.submit(db, actor, ctx.tp, ctx.a, ctx.rid, { row_version: (await recRow(ctx.rid)).row_version }), e => e.status === 409 && /out of date/.test(e.message));
-  assert.equal((await autoOf(ctx.rid)).length, 0, 'the refused submit changed nothing');
+  await assert.rejects(R.issue(db, actor, ctx.tp, ctx.a, ctx.rid, { row_version: (await recRow(ctx.rid)).row_version }), e => e.status === 409 && /out of date/.test(e.message));
+  assert.equal((await autoOf(ctx.rid)).length, 0, 'the refused issue changed nothing');
   assert.match((await EP.gateProblems(db, rbi.id, ctx.a, { ...(await recRow(ctx.rid)), conditions: [] }))[0], /must be "with conditions"/);
   assert.equal((await recRow(ctx.rid)).status, 'draft');
-  await assert.rejects(db.prepare(`UPDATE tp_recommendations SET status = 'in_review', submitted_at = now() WHERE id = ?`).run(ctx.rid), /"with conditions" outcome/);
+  const issueSql = `UPDATE tp_recommendations SET status = 'issued', submitted_at = now(), reviewer_id = author_id, reviewed_at = now(), issued_at = now() WHERE id = ?`;
+  await assert.rejects(db.prepare(issueSql).run(ctx.rid), /"with conditions" outcome/);
   await db.prepare(`UPDATE tp_recommendations SET outcome = 'approve_with_conditions' WHERE id = ?`).run(ctx.rid);
   await db.prepare(`INSERT INTO tp_conditions (workspace_id, recommendation_id, position, description, owner, due_date) VALUES (?, ?, 5, 'Other', 'vendor', '2099-01-01')`).run(rbi.id, ctx.rid);
-  await assert.rejects(db.prepare(`UPDATE tp_recommendations SET status = 'in_review', submitted_at = now() WHERE id = ?`).run(ctx.rid), /needs its automatic condition/);
-  const fixed = await saveDraft(ctx, 'approve_with_conditions', { 'conditions[0][description]': 'Other', 'conditions[0][owner]': 'vendor', 'conditions[0][due_date]': '2099-01-01' }, { intent: 'submit' });
+  await assert.rejects(db.prepare(issueSql).run(ctx.rid), /needs its automatic condition/);
+  const OTHER = { 'conditions[0][description]': 'Other', 'conditions[0][owner]': 'vendor', 'conditions[0][due_date]': '2099-01-01' };
+  const fixed = await saveDraft(ctx, 'approve_with_conditions', OTHER);
   assert.equal(fixed.status, 302, toast(fixed));
-  assert.match(toast(fixed), /conditions were updated\. Check it, then submit/, 'a changed draft is shown again before it is submitted');
+  assert.match(toast(fixed), /conditions were updated\./, 'a changed draft is shown again before it is issued');
   assert.equal((await autoOf(ctx.rid)).length, 1);
   assert.equal((await recRow(ctx.rid)).status, 'draft');
-  const OTHER = { 'conditions[0][description]': 'Other', 'conditions[0][owner]': 'vendor', 'conditions[0][due_date]': '2099-01-01' };
-  assert.equal((await saveDraft(ctx, 'approve_with_conditions', OTHER, { intent: 'submit' })).status, 302);
-  assert.equal((await recRow(ctx.rid)).status, 'in_review');
 
   const other = await db.prepare(`INSERT INTO tp_services (workspace_id, third_party_id, description) VALUES (?, ?, 'Payments switch') RETURNING id`).get(rbi.id, ctx.tp);
   await db.prepare(`UPDATE tp_assessments SET services_in_scope = services_in_scope || ?::jsonb WHERE id = ?`).run(JSON.stringify([{ id: Number(other.id), description: 'Payments switch' }]), ctx.a);
   assert.equal((await markMaterial(rbi.id, ctx.tp, Number(other.id))).status, 302);
-  const refused = await issue(ctx);
-  assert.equal(refused.status, 409);
-  assert.match(refused.text, /cannot be issued/);
-  await assert.rejects(db.prepare(`UPDATE tp_recommendations SET status = 'issued', reviewer_id = ?, reviewed_at = now(), issued_at = now() WHERE id = ?`).run(senior.id, ctx.rid), /automatic condition/);
-  assert.equal((await recRow(ctx.rid)).status, 'in_review');
-  await allSteps(senior.session, aBase(ctx));
-  assert.equal((await senior.session.post(`${rBase(ctx)}/${ctx.rid}/request-changes`, { comment: 'Second material service', row_version: String((await recRow(ctx.rid)).row_version) })).status, 302);
-  assert.equal((await autoOf(ctx.rid)).length, 1, 'changes requested: recomputed on the next save');
-  await saveDraft(ctx, 'approve_with_conditions', OTHER, { intent: 'submit' });
+  assert.equal((await autoOf(ctx.rid)).length, 2, 'a draft follows a newly material service at once');
+  const second = (await autoOf(ctx.rid)).find(c => Number(c.auto_service_id) === Number(other.id));
+  await withDisabled('tp_conditions', 'tp_conditions_automatic', () => db.prepare('DELETE FROM tp_conditions WHERE id=?').run(second.id));
+  await assert.rejects(db.prepare(issueSql).run(ctx.rid), /automatic condition/, 'the database re-checks at issue');
+  const stale = await issue(ctx);
+  assert.equal(stale.status, 409);
+  assert.match(stale.text, /out of date/);
+  assert.equal((await recRow(ctx.rid)).status, 'draft');
+  await saveDraft(ctx, 'approve_with_conditions', OTHER);
   assert.equal((await autoOf(ctx.rid)).length, 2);
-  assert.equal((await recRow(ctx.rid)).status, 'changes_requested', 'the new condition is shown before submitting');
-  await saveDraft(ctx, 'approve_with_conditions', OTHER, { intent: 'submit' });
-  assert.equal((await recRow(ctx.rid)).status, 'in_review');
+  assert.equal((await recRow(ctx.rid)).status, 'draft', 'the new condition is shown before issuing');
   assert.equal((await issue(ctx)).status, 302);
   assert.equal((await recRow(ctx.rid)).status, 'issued');
 });
@@ -460,8 +456,9 @@ test('manager override: only a manager removes an automatic condition, with a re
   assert.match(toast(await client.post(outcomeUrl, { outcome: 'approve', outcome_reason: '', row_version: String((await recRow(ctx.rid)).row_version) })),
     /reason for changing the outcome/);
   assert.equal((await conditionsOf(ctx.rid)).length, 0);
-  const submitEmpty = await saveDraft(ctx, 'approve_with_conditions', {}, { intent: 'submit' });
-  assert.match(toast(submitEmpty), /at least one condition/);
+  await saveDraft(ctx, 'approve_with_conditions', {});
+  const issueEmpty = await issue(ctx);
+  assert.match(toast(issueEmpty), /at least one condition/);
   const changed = await client.post(outcomeUrl, { outcome: 'approve', outcome_reason: 'The service ends before the plan would be due',
     row_version: String((await recRow(ctx.rid)).row_version) });
   assert.equal(changed.status, 302, toast(changed));
@@ -495,8 +492,7 @@ test('recompute while the draft is editable: material flag, exit plan and rulebo
   assert.equal((await tick(rbi.id, ['rbi_commercial_banks'])).status, 302);
   assert.equal((await autoOf(ctx.rid)).length, 1);
 
-  assert.equal((await saveDraft(ctx, 'approve_with_conditions', {}, { intent: 'submit' })).status, 302);
-  assert.equal((await recRow(ctx.rid)).status, 'in_review');
+  assert.equal((await saveDraft(ctx, 'approve_with_conditions', {})).status, 302);
   assert.equal((await issue(ctx)).status, 302);
   const issued = await autoOf(ctx.rid);
   assert.equal(issued.length, 1);
@@ -550,7 +546,7 @@ test('migration 112: draft automatic conditions are recomputed with the clean te
   const c = await tprmClient('EP Migration Text Client', ['rbi_commercial_banks']);
   const draft = await confirmed(c, 'Draft Text Vendor Ltd', { material: true });
   const done = await confirmed(c, 'Issued Text Vendor Ltd', { material: true });
-  assert.equal((await saveDraft(done, 'approve_with_conditions', {}, { intent: 'submit' })).status, 302);
+  assert.equal((await saveDraft(done, 'approve_with_conditions', {})).status, 302);
   assert.equal((await issue(done)).status, 302);
   const legacy = 'RBI Managing Risks in Outsourcing Directions, 28 Nov 2025 (Commercial Banks: https://rbi.org.in/x; NBFCs: id=12941) - para refs to verify';
   const old = d => `Document a complete exit plan for "${d}": the alternative provider, how data is returned and deleted, the time to switch, and the date it was last tested or reviewed. Required by RBI - Commercial Banks: ${legacy}.`;
@@ -579,7 +575,7 @@ test('the firm-only research note never reaches the client portal or the report'
   try {
     const c = await tprmClient('EP Note Client', ['rbi_commercial_banks']);
     const ctx = await confirmed(c, 'Note Vendor Ltd', { material: true });
-    assert.equal((await saveDraft(ctx, 'approve_with_conditions', {}, { intent: 'submit' })).status, 302);
+    assert.equal((await saveDraft(ctx, 'approve_with_conditions', {})).status, 302);
     assert.equal((await issue(ctx)).status, 302);
     await decideOn(ctx, 'approve_with_conditions');
     const owner = await sessionFor(ctx.c.owner);
@@ -607,8 +603,7 @@ test('the firm-only research note never reaches the client portal or the report'
 test('lifecycle (5A): the client uploads the exit plan as proof on the automatic condition; the firm verifies it', async () => {
   const rbi = await tprmClient('EP Lifecycle Client', ['rbi_commercial_banks']);
   const ctx = await confirmed(rbi, 'Lifecycle Vendor Ltd', { material: true });
-  assert.equal((await saveDraft(ctx, 'approve_with_conditions', {}, { intent: 'submit' })).status, 302);
-  assert.equal((await recRow(ctx.rid)).status, 'in_review');
+  assert.equal((await saveDraft(ctx, 'approve_with_conditions', {})).status, 302);
   assert.equal((await issue(ctx)).status, 302);
   const auto = (await autoOf(ctx.rid))[0];
   await decideOn(ctx, 'approve_with_conditions');
@@ -633,8 +628,7 @@ test('report snapshot: exit plan lines per material service and the automatic co
   const rbi = await tprmClient('EP Report Client', ['rbi_commercial_banks']);
   const ctx = await confirmed(rbi, 'Report Vendor Ltd', { material: true, services: [{ description: 'Core banking hosting' }, { description: 'Print services' }] });
   assert.equal((await markMaterial(rbi.id, ctx.tp, ctx.sids[1], false, client)).status, 302);
-  assert.equal((await saveDraft(ctx, 'approve_with_conditions', {}, { intent: 'submit' })).status, 302);
-  assert.equal((await recRow(ctx.rid)).status, 'in_review');
+  assert.equal((await saveDraft(ctx, 'approve_with_conditions', {})).status, 302);
   assert.equal((await issue(ctx)).status, 302);
   const snap = await db.prepare('SELECT content FROM tp_recommendation_snapshots WHERE recommendation_id=?').get(ctx.rid);
   const content = JSON.parse(snap.content);
@@ -651,7 +645,7 @@ test('report snapshot: exit plan lines per material service and the automatic co
 
   const plain = await tprmClient('EP Report Plain Client');
   const p = await confirmed(plain, 'Plain Report Vendor');
-  assert.equal((await saveDraft(p, 'approve', {}, { intent: 'submit' })).status, 302);
+  assert.equal((await saveDraft(p, 'approve', {})).status, 302);
   assert.equal((await issue(p)).status, 302);
   const pc = JSON.parse((await db.prepare('SELECT content FROM tp_recommendation_snapshots WHERE recommendation_id=?').get(p.rid)).content);
   assert.equal('exitPlans' in pc, false);
@@ -675,7 +669,8 @@ test('reassessment: Continue becomes "Continue with conditions"; Exit raises non
   await saveDraft(ctx, 'approve_with_conditions');
   const auto = (await autoOf(ctx.rid))[0];
   await db.prepare(`UPDATE tp_conditions SET due_date = '2020-01-01' WHERE id = ?`).run(auto.id);
-  const late = await saveDraft(ctx, 'approve_with_conditions', {}, { intent: 'submit' });
+  await saveDraft(ctx, 'approve_with_conditions', {});
+  const late = await issue(ctx);
   assert.match(toast(late), /The automatic exit plan condition: the due date is in the past/);
   assert.equal((await consultant.session.post(`${tpBase(rbi.id, ctx.tp)}/services/${ctx.sids[0]}/exit-plan`, { ...FULL_PLAN, row_version: '0' }, { csrf: false })).status, 403);
   assert.equal((await client.post(`${rBase(ctx)}/${ctx.rid}/auto-conditions/${auto.id}/remove`, { reason: 'x', row_version: String((await recRow(ctx.rid)).row_version) }, { csrf: false })).status, 403);
@@ -686,20 +681,19 @@ test('reassessment: Continue becomes "Continue with conditions"; Exit raises non
 test('PHASE 6 GATE: an RBI-regulated client\'s material service with no exit plan cannot reach a plain Onboard; an unregulated client sees none of it', async () => {
   const rbi = await tprmClient('EP Gate RBI Bank', ['rbi_commercial_banks']);
   const ctx = await confirmed(rbi, 'Gate Core Hosting Ltd', { material: true });
-  const tried = await saveDraft(ctx, 'approve', {}, { intent: 'submit' });
+  const tried = await saveDraft(ctx, 'approve', {});
   assert.equal(tried.status, 302);
   assert.match(toast(tried), /now "with conditions"/);
   let rec = await recRow(ctx.rid);
   assert.equal(rec.outcome, 'approve_with_conditions');
-  assert.equal(rec.status, 'draft', 'a converted draft is shown again before it is submitted');
+  assert.equal(rec.status, 'draft', 'a converted draft is shown again before it is issued');
   await assert.rejects(withDisabled('tp_conditions', 'tp_conditions_automatic', async () => {
     await db.prepare(`UPDATE tp_recommendations SET outcome = 'approve' WHERE id = ?`).run(ctx.rid);
     await db.prepare('DELETE FROM tp_conditions WHERE recommendation_id = ?').run(ctx.rid);
-    await db.prepare(`UPDATE tp_recommendations SET status = 'in_review', submitted_at = now() WHERE id = ?`).run(ctx.rid);
+    await db.prepare(`UPDATE tp_recommendations SET status = 'issued', submitted_at = now(), reviewer_id = author_id, reviewed_at = now(), issued_at = now() WHERE id = ?`).run(ctx.rid);
   }), /"with conditions" outcome/);
   await saveDraft(ctx, 'approve');
-  assert.equal((await saveDraft(ctx, 'approve_with_conditions', {}, { intent: 'submit' })).status, 302);
-  assert.equal((await recRow(ctx.rid)).status, 'in_review');
+  assert.equal((await saveDraft(ctx, 'approve_with_conditions', {})).status, 302);
   assert.equal((await issue(ctx)).status, 302);
   rec = await recRow(ctx.rid);
   assert.deepEqual([rec.status, rec.outcome], ['issued', 'approve_with_conditions']);
@@ -711,12 +705,12 @@ test('PHASE 6 GATE: an RBI-regulated client\'s material service with no exit pla
 
   const plain = await tprmClient('EP Gate Unregulated Co');
   const p = await confirmed(plain, 'Gate Plain Vendor');
-  const tpPage = await consultant.session.get(tpBase(plain.id, p.tp));
+  const tpPage = await consultant.session.get(`${tpBase(plain.id, p.tp)}?tab=exit-plans`);
   assert.doesNotMatch(tpPage.text, /data-tprm-exit-plans|Mark material|Exit plan/);
   assert.equal((await markMaterial(plain.id, p.tp, p.sids[0])).status, 404);
   const aPage = await allSteps(consultant.session, aBase(p));
   assert.doesNotMatch(aPage.text, /data-tprm-rec-auto|exit plan/i);
-  assert.equal((await saveDraft(p, 'approve', {}, { intent: 'submit' })).status, 302);
+  assert.equal((await saveDraft(p, 'approve', {})).status, 302);
   assert.equal((await issue(p)).status, 302);
   assert.deepEqual([(await recRow(p.rid)).status, (await recRow(p.rid)).outcome], ['issued', 'approve']);
   assert.equal((await conditionsOf(p.rid)).length, 0);

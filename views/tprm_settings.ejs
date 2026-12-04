@@ -1,20 +1,101 @@
-<%- include('partials/header', { title: 'Settings · ' + tpClient.name + ' · Third-party risk', user, active }) %>
+<%- include('partials/header', { title: 'Client settings · ' + tpClient.name + ' · Third-party risk', user, active }) %>
 <%
-  const rows = labels.concat([{ label: '', tier: '' }, { label: '', tier: '' }, { label: '', tier: '' }]);
+  const csrf = typeof csrfToken !== 'undefined' ? csrfToken : '';
+  const shown = labels.filter(l => l.label);
+  const blanks = [{ label: '', tier: '' }, { label: '', tier: '' }, { label: '', tier: '' }];
   const iv = t => { const x = intervalValues['interval_months_' + t]; return x == null ? '' : x; };
+  const colours = { critical: '#c62828', high: '#ef6c00', medium: '#f2b200', low: '#2e9d4e' };
+  const lg = locals.clientLogo || null; const lgUpload = !!(lg && lg.source === 'upload'); const kb = n => Math.max(1, Math.round(n / 1024)) + ' KB';
+  const rb = typeof rulebooksTicked !== 'undefined' ? rulebooksTicked : [];
+  const av = intervalValues && intervalValues.auto_reassess_shown === '1' ? intervalValues : null;
+  const autoOn = av ? av.auto_reassess === '1' : settings.auto_reassess_days != null;
+  const autoDays = av ? (av.auto_reassess_days || '') : (settings.auto_reassess_days || 30);
+  const remindOn = intervalValues && intervalValues.vendor_reminders_shown === '1' ? intervalValues.vendor_reminders === '1' : settings.vendor_reminders !== false;
+  const labelRow = (r, i) => '<div class="rg-label-row"><label class="sr-only" for="lbl-' + i + '">Client label ' + (i + 1) + '</label><input class="fh-input" id="lbl-' + i + '" form="tp-settings" name="label" maxlength="100" value="' + escapeHtml(r.label) + '" placeholder="For example Tier 1"><span class="fh-muted">means</span><label class="sr-only" for="lbl-tier-' + i + '">Criticality for label ' + (i + 1) + '</label><select class="fh-input" id="lbl-tier-' + i + '" form="tp-settings" name="tier"><option value="">-</option>' + tp.TIERS.map(t => '<option value="' + t + '"' + (r.tier === t ? ' selected' : '') + '>' + tp.TIER_LABELS[t] + '</option>').join('') + '</select></div>';
 %>
-<%- include('tprm_client_nav', { tpClient, section: 'settings', canManage, canSettings }) %>
-<% const lg = locals.clientLogo || null; const lgUpload = !!(lg && lg.source === 'upload'); const kb = n => Math.max(1, Math.round(n / 1024)) + ' KB'; %>
-<div class="panel tpu-narrow tpu-mb-14" id="logo" data-tprm-client-logo>
-  <div class="panel-head"><h2>Logo</h2></div>
-  <div class="panel-pad meta tpu-rule-bottom">The large logo at the top of this client's supplier portal and questionnaire. Without one, the client's name shows there instead. The preview updates as soon as you choose a file; check it before you save.</div>
-  <% if (locals.logoErrors && logoErrors.length) { %>
-    <div class="panel-pad"><div class="callout tpu-problem-edge" role="alert" data-tprm-logo-errors>
-      <div class="callout-title tpu-problem-text">The logo was not saved</div>
-      <ul class="tpu-list"><% logoErrors.forEach(e => { %><li><%= e %></li><% }) %></ul>
-    </div></div>
-  <% } %>
-  <form method="POST" action="/tprm/clients/<%= tpClient.id %>/settings/logo" enctype="multipart/form-data" class="panel-pad tprm-logo-grid" data-tprm-logo-form>
+<div class="fh rg" data-tprm-area data-tprm-client-settings>
+<%- include('tprm_client_head', { clientHead, tab }) %>
+<p class="rg-lede fh-muted">Only a manager can change these. Changes apply to this client only.</p>
+
+<form method="POST" action="/tprm/clients/<%= tpClient.id %>/settings" id="tp-settings" data-tprm-settings>
+  <input type="hidden" name="_csrf" value="<%= csrf %>">
+  <input type="hidden" name="row_version" value="<%= rowVersion %>">
+  <input type="hidden" name="vendor_reminders_shown" value="1">
+  <input type="hidden" name="auto_reassess_shown" value="1">
+</form>
+<% if (errors && errors.length) { %>
+  <section class="fh-box fh-pad" role="alert" data-tprm-form-errors>
+    <h2 class="fh-h2 fh-late">Nothing was saved</h2>
+    <ul class="rg-bullets"><% errors.forEach(e => { %><li><%= e %></li><% }) %></ul>
+  </section>
+<% } %>
+
+<div class="rg-settings">
+<div class="rg-settings-col">
+  <section class="fh-box fh-pad" aria-labelledby="rg-service-title" data-tprm-service-summary>
+    <h2 class="fh-h2" id="rg-service-title">The service</h2>
+    <dl class="rg-kv rg-kv--wide">
+      <div><dt>Third-party risk</dt><dd data-tprm-service-on><%= settings.enabled_at ? 'On since ' + tpf.day(settings.enabled_at) : 'On' %></dd></div>
+      <div><dt>Client portal</dt><dd>On. The client's people see their third parties in their Supplier assurance portal.</dd></div>
+      <div><dt>Rulebooks</dt><dd data-tprm-rulebooks-line data-tprm-rulebooks-count="<%= rb.length %>"><% if (rb.length) { %><span class="tprm-rulebook-names"><% rb.forEach((r, i) => { %><%= i ? ', ' : '' %><span data-tprm-rulebook-chip="<%= r.key %>"><%= r.name %></span><% }) %></span><% } else { %><span data-tprm-rulebooks-none>None ticked</span><% } %> · <a href="/tprm/clients/<%= tpClient.id %>/settings#rulebooks" data-tprm-rulebooks-change><%= rb.length ? 'Change' : 'Choose rulebooks' %></a></dd></div>
+      <% if (typeof hasIsoProgramme !== 'undefined' && !hasIsoProgramme) { %><div><dt>Other services</dt><dd>None. An ISO programme can be added on the <a href="/workspaces/<%= tpClient.id %>" data-tprm-client-setup>client setup page</a>.</dd></div><% } %>
+    </dl>
+  </section>
+
+  <section class="fh-box fh-pad" aria-labelledby="rg-often-title" data-tprm-intervals>
+    <h2 class="fh-h2" id="rg-often-title">How often to reassess</h2>
+    <p class="fh-cap">Leave blank to use the firm default. The next review date of a third party in use is its last assessment date plus this.</p>
+    <div class="rg-iv">
+      <% tp.TIERS.forEach(t => { %>
+        <div class="rg-iv-row">
+          <label for="iv-<%= t %>"><i class="fh-sq" style="background:<%= colours[t] %>"></i><%= tp.TIER_LABELS[t] %></label>
+          <span><input class="fh-input rg-num" id="iv-<%= t %>" form="tp-settings" name="interval_months_<%= t %>" inputmode="numeric" value="<%= iv(t) %>" placeholder="<%= defaults[t] %>" aria-describedby="iv-<%= t %>-d"> months</span>
+          <span class="fh-muted" id="iv-<%= t %>-d">Firm default <%= defaults[t] %> months</span>
+        </div>
+      <% }) %>
+    </div>
+    <div class="rg-actions"><button class="fh-btn" type="submit" form="tp-settings">Save</button></div>
+  </section>
+
+  <section class="fh-box fh-pad" id="reminders" aria-labelledby="rg-remind-title" data-tprm-vendor-reminders data-tprm-auto-reassess>
+    <h2 class="fh-h2" id="rg-remind-title">Reminders and automatic starts</h2>
+    <div class="rg-checks">
+      <label class="rg-check"><input type="checkbox" form="tp-settings" name="vendor_reminders" value="1"<%= remindOn ? ' checked' : '' %>> <span><b class="rg-strong">Remind suppliers</b><span class="fh-s">By email 7 days and 1 day before a questionnaire link ends, and once if it ends unanswered</span></span></label>
+      <label class="rg-check"><input type="checkbox" form="tp-settings" name="auto_reassess" value="1"<%= autoOn ? ' checked' : '' %>> <span><b class="rg-strong">Start reassessments automatically</b><span class="fh-s">Checked every hour. The lead of the last review leads the new one. Third parties with a review open are skipped.</span></span></label>
+      <div class="rg-days"><label for="auto-days">Days before the due date</label> <input class="fh-input rg-num" id="auto-days" form="tp-settings" name="auto_reassess_days" inputmode="numeric" value="<%= autoDays %>"></div>
+      <input type="hidden" form="tp-settings" name="client_mfa_shown" value="1">
+      <label class="rg-check"><input type="checkbox" form="tp-settings" name="client_mfa_required" value="1"<%= settings.client_mfa_required ? ' checked' : '' %> data-tprm-client-mfa> <span><b class="rg-strong">Require email code for client sign-in</b><span class="fh-s">Client users enter a one-time 6-digit code sent to their email after their password.</span></span></label>
+    </div>
+    <div class="rg-actions"><button class="fh-btn" type="submit" form="tp-settings">Save</button></div>
+  </section>
+</div>
+
+<div class="rg-settings-col">
+  <section class="fh-box fh-pad" aria-labelledby="rg-labels-title" data-tprm-label-map>
+    <h2 class="fh-h2" id="rg-labels-title">The client's own labels</h2>
+    <p class="fh-cap">Match the client's names for how critical a supplier is to a criticality, so an import or a request can suggest it. Third parties not assessed yet take the criticality and next review date from their label.</p>
+    <% if (!shown.length) { %><p class="rg-p fh-muted" data-tprm-labels-none>None yet. Example: "Tier 1" means Critical.</p><% } else { %>
+      <div class="rg-labels"><% shown.forEach((r, i) => { %><%- labelRow(r, i) %><% }) %></div>
+      <p class="fh-cap">Clear a label to remove it.</p>
+    <% } %>
+    <details class="rg-details"<%= errors && errors.length ? ' open' : '' %>>
+      <summary class="fh-btn">Add a label</summary>
+      <div class="rg-labels"><% blanks.forEach((r, i) => { %><%- labelRow(r, shown.length + i) %><% }) %></div>
+      <div class="rg-actions"><button class="fh-btn" type="submit" form="tp-settings">Save labels</button></div>
+    </details>
+    <% if (shown.length) { %><div class="rg-actions"><button class="fh-btn" type="submit" form="tp-settings">Save</button></div><% } %>
+  </section>
+
+  <section class="fh-box fh-pad" aria-labelledby="rg-see-title" data-tprm-what-they-see>
+    <h2 class="fh-h2" id="rg-see-title">What suppliers and the client see</h2>
+    <div id="logo" data-tprm-client-logo>
+      <details class="rg-details rg-details--row"<%= locals.logoErrors && logoErrors.length ? ' open' : '' %>>
+        <summary><span class="rg-k">Client logo</span><span><%= lg ? lg.name : 'None uploaded' %> · <span class="rg-link"><%= lg ? 'Change' : 'Upload' %></span></span></summary>
+        <p class="fh-cap">The large logo at the top of this client's supplier portal and questionnaire. Without one, the client's name shows there instead. Check the preview before you save.</p>
+        <% if (locals.logoErrors && logoErrors.length) { %>
+          <div role="alert" data-tprm-logo-errors><p class="fh-late rg-p">The logo was not saved</p><ul class="rg-bullets"><% logoErrors.forEach(e => { %><li><%= e %></li><% }) %></ul></div>
+        <% } %>
+  <form method="POST" action="/tprm/clients/<%= tpClient.id %>/settings/logo" enctype="multipart/form-data" class="tprm-logo-grid rg-inner" data-tprm-logo-form>
     <input type="hidden" name="_csrf" value="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
     <div>
       <div class="tprm-logo-bar" data-tprm-logo-preview>
@@ -34,21 +115,19 @@
       </div>
       <div class="meta text-xs">PNG, JPEG or SVG, at most 1 MB.</div>
       <% if (lgUpload && lg.updatedAt) { %><div class="meta text-xs" data-tprm-logo-changed>Changed <%= tpf.dayTime(lg.updatedAt) %><%= lg.updatedBy ? ' by ' + lg.updatedBy : '' %></div><% } %>
-      <div><button class="btn btn-primary btn-sm" type="submit" data-tprm-logo-save>Save logo</button></div>
+      <div><button class="fh-btn" type="submit" data-tprm-logo-save>Save logo</button></div>
     </div>
   </form>
-</div>
-
-<div class="panel tpu-narrow tpu-mb-14" id="welcome" data-tprm-welcome-client="<%= welcome.source || 'none' %>">
-  <div class="panel-head"><h2>Welcome message</h2><% if (welcome.own.text && welcome.own.updatedAt) { %><span class="meta text-xs" data-tprm-welcome-changed>Changed <%= tpf.dayTime(welcome.own.updatedAt) %><%= welcome.own.updatedBy ? ' by ' + welcome.own.updatedBy : '' %></span><% } %></div>
-  <div class="panel-pad meta tpu-rule-bottom">Shown to this client's suppliers at the top of the questionnaire Overview, before the questions.</div>
-  <% if (welcomeErrors && welcomeErrors.length) { %>
-    <div class="panel-pad"><div class="callout tpu-problem-edge" role="alert" data-tprm-welcome-errors>
-      <div class="callout-title tpu-problem-text">The welcome message was not saved</div>
-      <ul class="tpu-list"><% welcomeErrors.forEach(e => { %><li><%= e %></li><% }) %></ul>
-    </div></div>
-  <% } %>
-  <form method="POST" action="/tprm/clients/<%= tpClient.id %>/settings/welcome" class="panel-pad tpu-form" data-tprm-welcome-form>
+      </details>
+    </div>
+    <div id="welcome" data-tprm-welcome-client="<%= welcome.source || 'none' %>">
+      <details class="rg-details rg-details--row"<%= welcomeErrors && welcomeErrors.length ? ' open' : '' %>>
+        <summary><span class="rg-k">Welcome for suppliers</span><span><%= welcome.own.text ? 'Its own message' : "The firm's standard message" %> · <span class="rg-link"><%= welcome.own.text ? 'Change' : 'Write one for this client' %></span></span></summary>
+        <p class="fh-cap">Shown to this client's suppliers at the top of the questionnaire Overview, before the questions.<% if (welcome.own.text && welcome.own.updatedAt) { %> <span data-tprm-welcome-changed>Changed <%= tpf.dayTime(welcome.own.updatedAt) %><%= welcome.own.updatedBy ? ' by ' + welcome.own.updatedBy : '' %></span><% } %></p>
+        <% if (welcomeErrors && welcomeErrors.length) { %>
+          <div role="alert" data-tprm-welcome-errors><p class="fh-late rg-p">The welcome message was not saved</p><ul class="rg-bullets"><% welcomeErrors.forEach(e => { %><li><%= e %></li><% }) %></ul></div>
+        <% } %>
+  <form method="POST" action="/tprm/clients/<%= tpClient.id %>/settings/welcome" class="tpu-form rg-inner" data-tprm-welcome-form>
     <input type="hidden" name="_csrf" value="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
     <input type="hidden" name="welcome_version" value="<%= welcome.own.version %>">
     <div class="tprm-welcome-modes" role="radiogroup" aria-label="Welcome message">
@@ -66,102 +145,38 @@
       <div data-tprm-welcome-live hidden></div>
       <div data-tprm-welcome-saved><% if (welcomePreview && welcome.source === 'client') { %><%- include('partials/tprm_welcome', { welcome: welcomePreview, attr: 'data-tprm-welcome-preview="client"' }) %><% } else if (welcomePreview) { %><p class="meta" data-tprm-welcome-preview="firm">The firm's default message, shown above.</p><% } else { %><p class="meta" data-tprm-welcome-none>No message: suppliers see the Overview without one.</p><% } %></div>
     </div>
-    <div><button class="btn btn-primary btn-sm" type="submit" data-tprm-welcome-save>Save welcome message</button></div>
+    <div><button class="fh-btn" type="submit" data-tprm-welcome-save>Save welcome message</button></div>
   </form>
+      </details>
+    </div>
+  </section>
+</div>
 </div>
 
-<form method="POST" action="/tprm/clients/<%= tpClient.id %>/settings" data-tprm-settings class="tpu-narrow">
-  <input type="hidden" name="_csrf" value="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
-  <input type="hidden" name="row_version" value="<%= rowVersion %>">
-  <% if (errors && errors.length) { %>
-    <div class="callout tpu-problem-edge tpu-mb-14" role="alert" data-tprm-form-errors>
-      <div class="callout-title tpu-problem-text">Nothing was saved</div>
-      <ul class="tpu-list"><% errors.forEach(e => { %><li><%= e %></li><% }) %></ul>
-    </div>
-  <% } %>
-
-  <div class="panel tpu-mb-14">
-    <div class="panel-head"><h2>Client labels</h2><span class="meta"><%= labels.filter(l => l.label).length %> mapped</span></div>
-    <div class="panel-pad meta tpu-rule-bottom">
-      Map each of the client's own criticality labels (for example "Tier 1" or "Business critical") to a tier.
-      <details class="tprm-how"><summary>How this works</summary>
-        <p>The label's tier is the tier a third party has until it is assessed. Matching ignores case and extra spaces. Imported or added third parties with an unmapped label show "Tier needed".</p>
-        <p>Saving a change to the mapping or the intervals recalculates the provisional tier and next due date of this client's third parties that are not assessed yet; assessed third parties keep theirs.</p>
-      </details>
-    </div>
-    <div class="panel-pad tprm-settings-labels" data-tprm-label-map>
-      <div class="label">Client label</div><div class="label">Tier</div>
-      <% rows.forEach((r, i) => { %>
-        <input class="input" name="label" maxlength="100" value="<%= r.label %>" aria-label="Client label <%= i + 1 %>">
-        <select class="select" name="tier" aria-label="Tier for label <%= i + 1 %>">
-          <option value="">-</option>
-          <% tp.TIERS.forEach(t => { %><option value="<%= t %>" <%= r.tier === t ? 'selected' : '' %>><%= tp.TIER_LABELS[t] %></option><% }) %>
-        </select>
-      <% }) %>
-    </div>
-    <div class="panel-pad meta text-xs tpu-rule-top">Clear a label to remove it. Save to get more empty rows.</div>
-  </div>
-
-  <div class="panel tpu-mb-14">
-    <div class="panel-head"><h2>Reassessment intervals</h2></div>
-    <div class="panel-pad meta tpu-rule-bottom">
-      Enter the months between assessments for each tier, or leave a tier blank to use the firm default.
-      <details class="tprm-how"><summary>How this works</summary>
-        <p>The next due date of an in-use third party is its last assessment date plus the interval for its tier.</p>
-      </details>
-    </div>
-    <div class="panel-pad tprm-settings-intervals" data-tprm-intervals>
-      <% tp.TIERS.forEach(t => { %>
-        <div><label class="label" for="iv-<%= t %>"><%= tp.TIER_LABELS[t] %></label>
-          <input class="input" id="iv-<%= t %>" name="interval_months_<%= t %>" inputmode="numeric" value="<%= iv(t) %>" placeholder="<%= defaults[t] %> (firm default)">
-          <div class="meta text-xs tpu-mt-4">Firm default <%= defaults[t] %> months</div></div>
-      <% }) %>
-    </div>
-  </div>
-  <div class="panel tpu-mb-14" data-tprm-vendor-reminders>
-    <div class="panel-head"><h2>Reminders to third parties</h2></div>
-    <div class="panel-pad">
-      <input type="hidden" name="vendor_reminders_shown" value="1">
-      <label class="tprm-check"><input type="checkbox" name="vendor_reminders" value="1"<%= (intervalValues && intervalValues.vendor_reminders_shown === '1' ? intervalValues.vendor_reminders === '1' : settings.vendor_reminders !== false) ? ' checked' : '' %>> <span>Remind third parties by email 7 days and 1 day before their questionnaire link stops working, and once if it stops unanswered</span></label>
-    </div>
-  </div>
-  <div class="panel tpu-mb-14" data-tprm-auto-reassess>
-    <div class="panel-head"><h2>Start reassessments automatically</h2></div>
-    <div class="panel-pad">
-      <% const av = intervalValues && intervalValues.auto_reassess_shown === '1' ? intervalValues : null;
-         const autoOn = av ? av.auto_reassess === '1' : settings.auto_reassess_days != null;
-         const autoDays = av ? (av.auto_reassess_days || '') : (settings.auto_reassess_days || 30); %>
-      <input type="hidden" name="auto_reassess_shown" value="1">
-      <label class="tprm-check"><input type="checkbox" name="auto_reassess" value="1"<%= autoOn ? ' checked' : '' %>> Start each reassessment automatically before it is due</label>
-      <div class="tpu-mt-10"><label class="label" for="auto-days">Days before the due date</label>
-        <input class="input fx-select-s" id="auto-days" name="auto_reassess_days" inputmode="numeric" value="<%= autoDays %>"></div>
-      <div class="meta text-xs tpu-mt-4">Checked every hour. The lead of the last review leads the new one, and the scoping starts from the last review's answers. Third parties with a review already open are skipped.</div>
-    </div>
-  </div>
-  <div class="tpu-end"><button class="btn btn-primary" type="submit">Save settings</button></div>
-</form>
 <% if (typeof rulebooksPanel !== 'undefined' && rulebooksPanel) { %><%- include('tprm_client_rulebooks') %><% } %>
 
-<div class="panel tpu-narrow tpu-mt-18" data-tprm-service-switch>
-  <div class="panel-head"><h2>Third-party risk service</h2><%- include('partials/tprm_status', { text: 'On', tone: 'good' }) %></div>
+<div class="fh-box fh-pad rg-switch-off" data-tprm-service-switch>
+  <h2 class="fh-h2">Switching third-party risk off</h2>
   <% if (typeof hasIsoProgramme !== 'undefined' && !hasIsoProgramme) { %>
-    <div class="panel-pad meta" data-tprm-switch-off-no-iso>
+    <div class="fh-cap" data-tprm-switch-off-no-iso>
       To switch third-party risk off, enable an ISO programme for the client first, or delete the client if the engagement has ended.
       <details class="tprm-how"><summary>How this works</summary>
         <p>Third-party risk cannot be switched off for this client: it has no ISO programme, so it would be left with no service.</p>
       </details>
     </div>
   <% } else if (thirdPartyCount > 0) { %>
-    <div class="panel-pad meta" data-tprm-switch-off-blocked>
+    <div class="fh-cap" data-tprm-switch-off-blocked>
       Third-party risk cannot be switched off for this client while it has third parties recorded
       (<%= thirdPartyCount %>, exited ones included): their register and history must stay available.
     </div>
   <% } else { %>
-    <form method="POST" action="/tprm/clients/<%= tpClient.id %>/disable" class="panel-pad tprm-settings-switch">
+    <form method="POST" action="/tprm/clients/<%= tpClient.id %>/disable" class="tprm-settings-switch rg-inner">
       <input type="hidden" name="_csrf" value="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>"><%- include('partials/tprm_confirm_fields', { title: 'Switch third-party risk off for this client?', body: 'The client leaves the third-party risk area. A manager can switch it on again.', action: 'Switch off' }) %>
       <span class="meta">No third parties are recorded, so the service can be switched off: this removes the client from the third-party risk area, and a manager can switch it on again from there.</span>
-      <button class="btn btn-secondary" type="submit" data-tprm-switch-off>Switch off</button>
+      <button class="fh-btn" type="submit" data-tprm-switch-off>Switch off</button>
     </form>
   <% } %>
+</div>
+
 </div>
 <%- include('partials/footer') %>

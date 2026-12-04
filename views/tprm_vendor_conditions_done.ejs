@@ -22,8 +22,8 @@
             titleHtml: 'Conditions', metaHtml: p.closedAt ? ['<span>All met on <strong>' + esc(fmtDay(p.closedAt)) + '</strong></span>'] : [] } }) %>
       <div class="vq-card vq-card--start">
         <section class="vq-start">
-          <header class="vq-card-head"><p class="vq-section-where">Proof</p><h2 class="vq-section-title">Nothing more is needed</h2></header>
-          <p class="vq-start-lead" data-vendor-conditions-met><%= p.anyVerified ? 'Your proof was accepted.' : 'The reviewer closed these conditions.' %> Every condition for you is met, so nothing more is needed. You can close this page.</p>
+          <header class="vq-card-head"><p class="vq-section-where">Evidence</p><h2 class="vq-section-title">Nothing more is needed</h2></header>
+          <p class="vq-start-lead" data-vendor-conditions-met><%= p.anyVerified ? 'Your evidence was accepted.' : 'The reviewer closed these conditions.' %> Every condition for you is met, so nothing more is needed. You can close this page.</p>
         </section>
       </div>
       <% p.conditions.forEach(c => { %>

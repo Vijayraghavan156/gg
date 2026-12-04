@@ -1,0 +1,77 @@
+<%- include('partials/header', { title: 'Reports · ' + tpClient.name + ' · Third-party risk', user, active }) %>
+<%
+  const x = rp;
+  const C = x.colours;
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
+  const s = x.services;
+  const recs = x.recommendations;
+%>
+<div class="fh rg" data-tprm-area data-tprm-reports>
+<%- include('tprm_client_head', { clientHead, tab }) %>
+
+<div class="rg-charts rg-charts--reports">
+  <section class="fh-box fh-pad" aria-labelledby="rg-cov-title" data-tprm-coverage-by-tier>
+    <h2 class="fh-h2" id="rg-cov-title">Coverage by criticality</h2>
+    <p class="fh-cap">Assessed means a recommendation was issued or an earlier assessment is recorded</p>
+    <div class="rg-cov">
+    <% x.coverage.forEach(c => { %>
+      <div class="rg-cov-row" data-tprm-coverage-row="<%= c.key %>" data-tprm-coverage-total="<%= c.total %>">
+        <span class="rg-cov-name"><i class="fh-sq" style="background:<%= C.tiers[c.key] %>"></i><%= c.label %></span>
+        <% if (c.total) { %>
+          <span class="fh-bar rg-bar" role="img" aria-label="<%= c.label %>: <%= c.assessed %> of <%= c.total %> assessed, <%= c.assessing %> being assessed"><% [['assessed', c.assessed], ['assessing', c.assessing], ['not_assessed', c.not_assessed]].filter(p => p[1] > 0).forEach(([k, n]) => { %><span style="flex:<%= n %>;background:<%= C.coverage[k] %>"></span><% }) %></span>
+          <span class="rg-cov-n"><%= c.assessed %> of <%= c.total %> assessed</span>
+        <% } else { %><span class="fh-muted">none</span><span></span><% } %>
+      </div>
+    <% }) %>
+    </div>
+    <div class="fh-legend rg-legend" aria-hidden="true">
+      <span><i style="background:<%= C.coverage.assessed %>"></i>Assessed</span>
+      <span><i style="background:<%= C.coverage.assessing %>"></i>Being assessed</span>
+      <span><i style="background:<%= C.coverage.not_assessed %>"></i>Not assessed</span>
+    </div>
+  </section>
+
+  <section class="fh-box fh-pad" aria-labelledby="rg-sit-title" data-tprm-services-sit>
+    <h2 class="fh-h2" id="rg-sit-title">Where the services sit</h2>
+    <% if (!s || !s.total) { %>
+      <p class="fh-cap" data-tprm-concentration-empty>No services recorded yet for the third parties in use.</p>
+      <p class="rg-p">Add services to the third parties in use to see where the client depends on them.</p>
+    <% } else { %>
+      <p class="fh-cap"><%= plural(s.total, 'service') %> from <%= plural(s.thirdParties, 'third party', 'third parties') %> in use<% if (s.withoutServices) { %>; <%= plural(s.withoutServices, 'third party', 'third parties') %> in use <%= s.withoutServices === 1 ? 'has' : 'have' %> no service recorded<% } %></p>
+      <ul class="rg-bullets">
+        <% s.headlines.forEach(h => { %><li data-tprm-headline="<%= h.key %>"><%= h.text %></li><% }) %>
+      </ul>
+    <% } %>
+    <p class="fh-cap"><a href="/tprm/clients/<%= tpClient.id %>/concentration" data-tprm-concentration-link>See the full breakdown</a> by criticality, hosting country, category and sole source</p>
+  </section>
+</div>
+
+<section class="fh-box" aria-labelledby="rg-dl-title" data-tprm-downloads>
+  <div class="fh-box-head">
+    <h2 class="fh-h2" id="rg-dl-title">Downloads</h2>
+    <p class="fh-cap">Always up to date when you download</p>
+  </div>
+  <div class="fh-scroll"><table class="rg-table rg-narrow">
+    <caption class="sr-only">Reports to download</caption>
+    <thead><tr><th scope="col">Report</th><th scope="col">What is in it</th><th scope="col">Format</th><th scope="col"><span class="sr-only">Download</span></th></tr></thead>
+    <tbody>
+      <tr data-tprm-download="register">
+        <td class="rg-strong">Third-party register</td>
+        <td>All <%= plural(x.current, 'third party', 'third parties') %> in use or not in use yet, with status, criticality, next review, where each stands, open findings, owner and services</td>
+        <td>CSV</td>
+        <td class="fh-r"><a class="fh-btn" href="/tprm/clients/<%= tpClient.id %>/register.csv" data-tprm-download-register>Download</a></td>
+      </tr>
+      <tr data-tprm-download="recommendations">
+        <td class="rg-strong">Recommendation reports</td>
+        <td>Each issued recommendation as a report. <%= recs.length ? recs.length + ' so far:' : 'None issued yet.' %>
+          <% if (recs.length) { %><ul class="rg-files"><% recs.slice(0, 25).forEach(r => { %><li><%= r.name %>, version <%= r.version %>, <%= r.issued %> <a href="<%= r.href %>" data-tprm-report-pdf="<%= r.id %>">Download</a></li><% }) %></ul>
+          <% if (recs.length > 25) { %><span class="fh-s">The others are on each third party's page.</span><% } %><% } %></td>
+        <td>PDF</td>
+        <td></td>
+      </tr>
+    </tbody>
+  </table></div>
+  <p class="fh-foot fh-muted">The client downloads the same recommendation reports from the Reports page of their Supplier assurance portal.</p>
+</section>
+</div>
+<%- include('partials/footer') %>

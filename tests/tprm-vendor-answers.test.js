@@ -44,6 +44,7 @@ test.before(async () => {
   events = require('../lib/tprm/events');
   vendorRoute = require('../routes/tprm-vendor');
   firmId = (await db.prepare('SELECT id FROM firms ORDER BY id LIMIT 1').get()).id;
+  await db.prepare("UPDATE firms SET name = 'Test Advisory Partners' WHERE id = ?").run(firmId);
   consultant = await makeUser('va-consultant@test.local', { role: 'consultant' });
   senior = await makeUser('va-senior@test.local', { role: 'senior_consultant' });
   for (const u of [consultant, senior]) u.session = await signIn(u.email, u.password);
@@ -118,11 +119,9 @@ async function startAssessment(ws, tp, answers) {
   assert.equal(started.status, 302, toast(started));
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(answers)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ws, tp, a)}/scope`, body)).status, 302);
-  const res = await senior.session.post(`${aBase(ws, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) });
-  assert.equal(res.status, 302);
   assert.equal((await assessmentRow(a)).status, 'tier_confirmed');
   return a;
 }
@@ -209,12 +208,29 @@ async function postForm(token, suffix, fields, { aft, headers = {} } = {}) {
 
 const submitLink = (token, opts) => postForm(token, '/submit', [], opts);
 
+async function addDocForTest(token, name = 'evidence-pack.txt', content = 'supporting evidence document') {
+  const value = aftOf((await vget(token, '?view=documents')).text);
+  const form = multipart([['_aft', value], ['desc_1', '']], [{ field: 'doc_file_1', filename: name, content, type: 'text/plain' }]);
+  const res = await request('POST', `/vendor/q/${token}/documents`, { body: form.body, headers: form.headers });
+  assert.equal(res.status, 303, res.text.slice(0, 300));
+  for (const r of await db.prepare('SELECT stored_path FROM tp_evidence').all()) createdPaths.add(r.stored_path);
+  return Number((await db.prepare('SELECT id FROM tp_evidence WHERE original_name = ? ORDER BY id DESC LIMIT 1').get(name)).id);
+}
+
 async function answerAll(ctx, overrides = {}) {
   const q = await qRow(ctx.a);
+  const docId = await addDocForTest(ctx.token);
   const answers = {};
-  for (const id of idsOf(q)) answers[id] = good(id);
+  for (const id of idsOf(q)) {
+    const row = BANK_BY_ID.get(id) || {};
+    answers[id] = good(id, row.evidence_mandatory ? { pick: [docId] } : { ref: '' });
+  }
   answers['AIS-01'] = { r: 'no', d: 'No AI is used to provide the service.' };
-  Object.assign(answers, overrides);
+  for (const [id, val] of Object.entries(overrides)) {
+    const row = BANK_BY_ID.get(id) || {};
+    const needsDoc = row.evidence_mandatory && (row.evidence_on === 'no' ? val && val.r === 'no' : val && val.r !== 'no' && val.r !== 'na');
+    answers[id] = needsDoc && !val.pick && !val.noFile ? { ...val, pick: [docId] } : val;
+  }
   const res = await save(ctx.token, answers);
   assert.equal(res.status, 303, `saved (${res.status}: ${res.text.slice(0, 300)})`);
   return answers;
@@ -231,23 +247,27 @@ async function submitted(name, opts) {
 
 const firmPage = ctx => allSteps(consultant.session, aBase(ctx.ws, ctx.tp, ctx.a));
 
-async function legacyInReview(ctx) {
+async function legacyFrozen(ctx) {
   const rec = await consultant.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/recommendations`, { row_version: String((await assessmentRow(ctx.a)).row_version) });
   assert.equal(rec.status, 302);
   const rid = Number((await db.prepare('SELECT id FROM tp_recommendations WHERE assessment_id=?').get(ctx.a)).id);
   const rv = String((await db.prepare('SELECT row_version FROM tp_recommendations WHERE id=?').get(rid)).row_version);
-  const refused = await consultant.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/recommendations/${rid}`, {
-    outcome: 'approve', residual_rating: 'low', rationale: 'Fine.', valid_until: '2099-12-31', intent: 'submit', row_version: rv,
+  const saved = await consultant.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/recommendations/${rid}`, {
+    outcome: 'approve', residual_rating: 'low', rationale: 'Fine.', valid_until: '2099-12-31', row_version: rv,
   });
-  assert.equal(refused.status, 409, 'an open questionnaire blocks the submission');
+  assert.equal(saved.status, 302);
+  const refused = await consultant.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/recommendations/${rid}/issue`, {
+    row_version: String((await db.prepare('SELECT row_version FROM tp_recommendations WHERE id=?').get(rid)).row_version) });
+  assert.equal(refused.status, 409, 'an open questionnaire blocks issuing');
   assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_draft');
   await db.transaction(async () => {
-    await db.exec('ALTER TABLE tp_assessments DISABLE TRIGGER tp_assessments_review_questionnaire');
-    await db.prepare(`UPDATE tp_recommendations SET status='in_review', submitted_at=now(), row_version=row_version+1 WHERE id=?`).run(rid);
-    await db.prepare(`UPDATE tp_assessments SET status='recommendation_in_review', row_version=row_version+1 WHERE id=?`).run(ctx.a);
-    await db.exec('ALTER TABLE tp_assessments ENABLE TRIGGER tp_assessments_review_questionnaire');
+    await db.exec('ALTER TABLE tp_recommendations DISABLE TRIGGER tp_recommendations_issue_questionnaire');
+    await db.prepare(`UPDATE tp_recommendations SET status='issued', submitted_at=now(), reviewer_id=author_id, reviewed_at=now(), issued_at=now(),
+      row_version=row_version+1 WHERE id=?`).run(rid);
+    await db.prepare(`UPDATE tp_assessments SET status='recommendation_issued', row_version=row_version+1 WHERE id=?`).run(ctx.a);
+    await db.exec('ALTER TABLE tp_recommendations ENABLE TRIGGER tp_recommendations_issue_questionnaire');
   })();
-  assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_in_review');
+  assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_issued');
   return rid;
 }
 
@@ -359,7 +379,7 @@ test('saving: a missing explanation does not block saving, Partially and bad dat
   });
   assert.equal(refused.status, 400);
   assert.match(refused.text, /Nothing was saved/);
-  assert.match(refused.text, /ORG-02<\/a>: Partially is not an answer to this question/);
+  assert.match(refused.text, /ORG-02[^"]*">Question \d+<\/a>: Partially is not an answer to this question/);
   assert.doesNotMatch(refused.text, /Explain your answer/, 'a missing explanation is not a reason to refuse');
   assert.match(refused.text, /The evidence date must be a real date/);
   assert.match(refused.text, /data-vendor-question="ORG-02"[^>]*aria-invalid="true"/);
@@ -379,7 +399,7 @@ test('saving: a missing explanation does not block saving, Partially and bad dat
 
   const ok = await save(ctx.token, {
     'GOV-01': { t: 'Approved, review overdue', ref: 'ISP v3', date: '2026-03-01' }, 'GOV-02': { r: 'yes' }, 'IAM-01': { d: '' },
-  });
+  }, { files: [{ field: 'file__GOV-01', filename: 'isp-v3.txt', content: 'Information security policy v3' }] });
   assert.equal(ok.status, 303);
   assert.match(ok.location, /\/vendor\/q\/[A-Za-z0-9_-]+\?notice=saved$/);
   const rows = await answersOf(ctx.a);
@@ -399,7 +419,7 @@ test('saving: a missing explanation does not block saving, Partially and bad dat
   await db.prepare("UPDATE tp_answers SET detail = NULL WHERE assessment_id=? AND question_id='GOV-01'").run(ctx.a);
   await assert.rejects(db.prepare("UPDATE tp_answers SET submitted_at = now() WHERE assessment_id=? AND question_id='GOV-01'").run(ctx.a), /tp_answers_detail/, 'a submitted answer still needs its detail');
   const actions = (await chain(ctx.ws, ctx.a)).map(e => e.action);
-  assert.deepEqual(actions.slice(-3), ['questionnaire.answering_started', 'questionnaire.answers_saved', 'questionnaire.answers_saved']);
+  assert.deepEqual(actions.slice(-4), ['questionnaire.answering_started', 'questionnaire.answers_saved', 'evidence.uploaded', 'questionnaire.answers_saved']);
 });
 
 test('the third party touches only its own questionnaire: unknown question ids and other links\' files are refused', async () => {
@@ -472,7 +492,7 @@ test('files: attached to the question, checked like firm uploads, names only, ne
   const stray = await save(ctx.token, { 'ORG-02': { r: 'yes' } }, { files: [{ field: 'file__ACC-99', filename: 'x.txt', content: `x ${mark}` }] });
   assert.equal(stray.status, 400);
   assert.equal(await count(), 2);
-  assert.equal(await answerOf(ctx.a, 'ORG-02'), undefined, 'nothing of a refused save is kept');
+  assert.ok(await answerOf(ctx.a, 'ORG-02'), 'typed answers survive a rejected file upload');
   const leftovers = fs.readdirSync(dir).filter(name => !filesBefore.has(name)).filter(name => {
     const file = path.join(dir, name);
     const size = fs.statSync(file).size;
@@ -523,10 +543,10 @@ test('AIS-01 Yes adds the AI Services module; No removes it again, or keeps and 
   assert.equal(entry.changed_by, null);
   assert.ok(!q.dynamic_modules.some(d => d.module === 'AI Services'));
   const page = await vget(ctx.token);
-  assert.match(page.text, /id="ai-services"[\s\S]*?added because you answered Yes to AIS-01/i);
+  assert.match(page.text, /id="ai-services"[\s\S]*?added because you answered Yes to question \d+ \(&#34;[^&]+&#34;\)\./i);
   assert.match(page.text, /data-vendor-section-link="AI Services"/);
   const aiPage = await vsection(ctx.token, ctx.a, 'AIM-01');
-  assert.match(aiPage.text, /data-vendor-section="AI Services"[\s\S]*?Added because you answered Yes to AIS-01/);
+  assert.match(aiPage.text, /data-vendor-section="AI Services"[\s\S]*?Added because you answered Yes to question \d+ \(&#34;[^&]+&#34;\)\./);
   assert.match(aiPage.text, /data-vendor-question="AIM-01"/);
   const firm = await firmPage(ctx);
   assert.match(firm.text, /data-tprm-module="AI Services" data-tprm-module-included="1"[\s\S]*?data-tprm-module-by-answer/);
@@ -718,10 +738,10 @@ test('the link that submitted shows only "Submitted on <date and time, zone>." u
   assert.equal(gone.text, invalid.text);
 });
 
-test('a frozen assessment (recommendation in review) closes the link with the generic page, GET and POST', async () => {
+test('a frozen assessment (recommendation issued) closes the link with the generic page, GET and POST', async () => {
   const ctx = await linked('Frozen Link Co');
   const aft = aftOf((await vget(ctx.token)).text);
-  await legacyInReview(ctx);
+  await legacyFrozen(ctx);
   const invalid = await vget(crypto.randomBytes(32).toString('base64url'));
   const get = await vget(ctx.token);
   assert.equal(get.status, 404);
@@ -768,10 +788,11 @@ test('the firm reviews the answers: what needs judgement, in questionnaire order
   assert.deepEqual(shown.map(([id]) => id), [...shown.map(([id]) => id)].sort((x, y) => order.indexOf(x) - order.indexOf(y)));
   assert.deepEqual(shown.slice(0, 3), [['GOV-01', 'text'], ['GOV-02', 'no'], ['GOV-03', 'na']]);
   assert.ok(shown.some(([id, r]) => id === 'AIS-01' && r === 'no'));
-  assert.ok(shown.every(([id, r]) => r !== 'yes' || BANK_BY_ID.get(id).fields_on === 'yes' || BANK_BY_ID.get(id).details_on_yes), 'a bare Yes is plain');
+  assert.ok(shown.some(([, r]) => r === 'yes'), 'plain answers are in the table too, in questionnaire order');
+  assert.match((await reviewPage(ctx)).text, /data-tprm-plain-line>\d+ plain answers?, a Yes with its evidence in order and nothing flagged/);
   assert.ok(shown.some(([id, r]) => id === 'GOV-03' && r === 'na'));
-  assert.ok(shown.some(([id, r]) => id === 'GOV-01' && r === 'text'), 'written answers show in the first filter');
-  const all = await consultant.session.get(`${aBase(ctx.ws, ctx.tp, ctx.a)}?answers=all`);
+  assert.ok(shown.some(([id, r]) => id === 'GOV-01' && r === 'text'), 'written answers are listed');
+  const all = await consultant.session.get(`${aBase(ctx.ws, ctx.tp, ctx.a)}?answers=all&more=5`);
   const q = await qRow(ctx.a);
   assert.equal([...all.text.matchAll(/data-tprm-answer-row=/g)].length, q.vendor_question_count);
   assert.match(page.text, /data-tprm-answer-row="GOV-02"[\s\S]*?No named security officer[\s\S]*?org-chart\.txt/);
@@ -781,7 +802,7 @@ test('the firm reviews the answers: what needs judgement, in questionnaire order
   assert.match(toast(bad), /Choose a conclusion/);
   const set = await consultant.session.post(`${qBase(ctx)}/answers/${gov2.id}/review`, { conclusion: 'unsatisfactory', comment: 'No owner', row_version: String(gov2.row_version), answers_filter: 'all' });
   assert.equal(set.status, 302);
-  assert.match(set.location, /\?step=review&answers=all&toast=[^#]*#answer-\d+$/);
+  assert.match(set.location, /\?step=review&answers=all&open=(\d+)&toast=[^#]*#answer-\1$/);
   const reviewed = await answerOf(ctx.a, 'GOV-02');
   assert.equal(reviewed.review_conclusion, 'unsatisfactory');
   assert.equal(Number(reviewed.reviewed_by), consultant.id);
@@ -789,8 +810,8 @@ test('the firm reviews the answers: what needs judgement, in questionnaire order
   const stale = await consultant.session.post(`${qBase(ctx)}/answers/${gov2.id}/review`, { conclusion: 'satisfactory', row_version: String(gov2.row_version) });
   assert.match(toast(stale), /Someone else changed/);
 
-  page = await firmPage(ctx);
-  assert.match(page.text, new RegExp(`findings/new\\?answer=${gov2.id}`));
+  page = await consultant.session.get(`${aBase(ctx.ws, ctx.tp, ctx.a)}?step=review&open=${gov2.id}`);
+  assert.match(page.text, new RegExp(`<details class="sp-at-item" data-tprm-answer-pane="${gov2.id}" open>[\\s\\S]*?findings/new\\?answer=${gov2.id}`), 'a concluded answer moves down the table and opens from its address');
   const form = await consultant.session.get(`${aBase(ctx.ws, ctx.tp, ctx.a)}/findings/new?answer=${gov2.id}`);
   assert.equal(form.status, 200);
   const bank = BANK_BY_ID.get('GOV-02');
@@ -903,9 +924,8 @@ test('submitted questionnaires appear in the firm review queue with their open c
   assert.match(queue.text, /data-tprm-review-questionnaires/);
   assert.match(queue.text, row);
   assert.match(queue.text, new RegExp(`href="${aBase(ctx.ws, ctx.tp, ctx.a)}\\?step=review#questionnaire-answers"`));
-  const home = await senior.session.get('/tprm');
-  const count = Number((home.text.match(/data-tprm-review-link>Review queue \((\d+)\)/) || [])[1]);
-  assert.ok(count >= 1);
+  const home = await senior.session.get(`/tprm?client=${ctx.ws}`);
+  assert.match(home.text, new RegExp(`data-tprm-waiting-row="team" data-tprm-waiting-party="${ctx.tp}"[\\s\\S]*?Review the answers`), 'the home shows the answers waiting on the team');
   await consultant.session.post(`${qBase(ctx)}/clarifications`, { question_id: 'GOV-01', body: 'Which policy?' });
   await consultant.session.post(`${qBase(ctx)}/clarifications/send`, {});
   queue = await senior.session.get('/tprm/review');
@@ -934,7 +954,7 @@ test('submitted questionnaires appear in the firm review queue with their open c
 
 test('clarifications and conclusions follow the evidence freeze', async () => {
   const ctx = await submitted('Freeze Review Co');
-  await legacyInReview(ctx);
+  await legacyFrozen(ctx);
   const a = await answerOf(ctx.a, 'GOV-01');
   assert.match(toast(await consultant.session.post(`${qBase(ctx)}/answers/${a.id}/review`, { conclusion: 'satisfactory', row_version: String(a.row_version) })), /frozen/);
   assert.match(toast(await consultant.session.post(`${qBase(ctx)}/clarifications`, { question_id: 'GOV-01', body: 'x' })), /frozen/);
@@ -984,19 +1004,23 @@ test('a reassessment is prefilled from the last submitted questionnaire; the thi
   assert.doesNotMatch(page.text, /name="confirm\[GOV-01\]"/);
   page = await vsection(token, a, 'ORG-02');
   assert.match(page.text, /name="confirm\[ORG-02\]"/);
+  const docId = await addDocForTest(token, 'reassessment-evidence.txt', 'current evidence');
   const all = {};
   for (const r of await answersOf(a)) {
     if (r.prefill_confirmed_at) continue;
-    all[r.question_id] = asPosted(r);
+    const row = BANK_BY_ID.get(r.question_id) || {};
+    const posted = asPosted(r);
+    if (row.evidence_mandatory && posted.r !== 'no' && posted.r !== 'na') posted.pick = [docId];
+    all[r.question_id] = posted;
   }
-  await save(token, all);
+  await save(token, { 'GOV-01': { f: gov1.fields, ref: gov1.evidence_ref, date: '2026-01-15', confirm: true, pick: [docId] }, ...all });
   assert.equal((await submitLink(token)).status, 303);
   assert.equal((await qRow(a)).status, 'submitted');
 });
 
 test('the firm review writes the client\'s name in a question\'s title, as in its text (High tier: IAM-07, LOG-07)', async () => {
   const ctx = await submitted('Titles Co', { answers: { ...LOW, data_handled: 'personal', service_stops: 'slows', system_access: 'user', replaceability: 'with_effort' } });
-  const page = await consultant.session.get(`${aBase(ctx.ws, ctx.tp, ctx.a)}?step=review&answers=all`);
+  const page = await consultant.session.get(`${aBase(ctx.ws, ctx.tp, ctx.a)}?step=review&more=5`);
   assert.equal(page.status, 200);
   assert.match(page.text, /data-tprm-answer-row="IAM-07"[\s\S]*?data-tprm-answer-theme>Named access to Titles Co Client</);
   assert.match(page.text, /data-tprm-answer-row="LOG-07"[\s\S]*?data-tprm-answer-theme>Titles Co Client log access</);
@@ -1011,39 +1035,37 @@ const reviewPage = (ctx, filter = '') => consultant.session.get(`${aBase(ctx.ws,
 const jsonPost = (session, url, body) => session.post(url, body, { json: true, csrf: true });
 const acceptIdsOf = (text, which = 'all') => ((text.match(new RegExp(`data-tprm-accept-plain-form="${which}"[\\s\\S]*?name="ids" value="([\\d,]+)"`)) || [])[1] || '');
 
-test('the workbench: plain answers are hidden and counted; the list, the panes and the accept button agree', async () => {
+test('the answers table: every answer is a row, plain answers are counted and the accept button takes exactly them', async () => {
   const ctx = await submitted('Bench Co');
   const page = await reviewPage(ctx);
   assert.equal(page.status, 200);
-  const items = [...page.text.matchAll(/data-tprm-answer-item="([A-Z]+-\d+)"/g)].map(m => m[1]);
-  const panes = [...page.text.matchAll(/data-tprm-answer-row="([A-Z]+-\d+)"/g)].map(m => m[1]);
-  assert.deepEqual(items, panes, 'one list item per answer shown, in the same order');
+  const rowsShown = [...page.text.matchAll(/data-tprm-answer-row="([A-Z]+-\d+)"/g)].map(m => m[1]);
+  const panes = [...page.text.matchAll(/data-tprm-answer-pane="(\d+)"/g)].map(m => m[1]);
+  assert.equal(rowsShown.length, panes.length, 'each row opens in place');
   const rows = await answersOf(ctx.a);
   const plain = rows.filter(r => plainOnBank(r.question_id, r.response)).map(r => r.question_id);
   assert.ok(plain.length >= 1, 'on bank version 5 most Yes questions have boxes; a bare Yes is plain');
-  for (const id of plain) assert.ok(!items.includes(id), `${id} is plain: hidden by default`);
-  assert.deepEqual(items.sort(), rows.filter(r => !plain.includes(r.question_id)).map(r => r.question_id).sort());
+  assert.deepEqual([...rowsShown].sort(), rows.map(r => r.question_id).sort(), 'plain answers are rows too');
   assert.match(page.text, /data-tprm-answer-row="GOV-02"[\s\S]*?data-tprm-answer-reasons>Needs judgement: yes with details to read\./);
   assert.match(page.text, /data-tprm-answer-row="AIS-01"[\s\S]*?data-tprm-answer-reasons>Needs judgement: answered no\./);
-  assert.match(page.text, new RegExp(`data-tprm-plain-line>[\\s\\S]*?${plain.length} plain answers hidden`));
+  assert.match(page.text, new RegExp(`data-tprm-plain-line>${plain.length} plain answers?, a Yes with its evidence in order`));
   const ids = acceptIdsOf(page.text).split(',').map(Number).sort((a, b) => a - b);
   assert.deepEqual(ids, rows.filter(r => plain.includes(r.question_id)).map(r => Number(r.id)).sort((a, b) => a - b), 'the button accepts exactly the plain ones');
   assert.match(page.text, /data-tprm-accept-plain-form="all"[\s\S]*?name="_tp_confirm_title" value="Accept \d+ plain answers as Satisfactory\?"/);
-  assert.match(page.text, /<p class="tpa-meta tpw-keys" hidden data-tprm-keys>/, 'the keys are mentioned only once the script runs');
+  assert.match(page.text, /<span class="sp-push" hidden data-tprm-keys>/, 'the keys are mentioned only once the script runs');
   assert.match(page.text, /data-tprm-answer-row="GOV-02"[\s\S]*?type="radio" name="conclusion" value="satisfactory" data-tprm-key="1"[\s\S]*?value="partially_satisfactory" data-tprm-key="2"[\s\S]*?value="unsatisfactory" data-tprm-key="3"[\s\S]*?data-tprm-save-conclusion/);
   const all = await reviewPage(ctx, 'all');
-  assert.equal([...all.text.matchAll(/data-tprm-answer-pane=/g)].length, (await qRow(ctx.a)).vendor_question_count);
+  assert.equal([...all.text.matchAll(/data-tprm-answer-pane=/g)].length, Math.min(50, (await qRow(ctx.a)).vendor_question_count));
 });
 
 test('conclusion.json returns the counts the step menu and the filters show, so they can follow an in-place save', async () => {
   const ctx = await submitted('Bench Counts Co');
   const before = (await reviewPage(ctx, 'all')).text;
   const noteOf = text => Number(((text.match(/data-tprm-unreviewed-note>(\d+) answers? without a conclusion</) || [])[1]));
-  const filterOf = (text, f) => Number(((text.match(new RegExp(`data-tprm-answer-filter(?:-current)?="${f}"[^>]*>[^<]*<span class="tpa-filter-n"> (\\d+)</span>`)) || [])[1]));
+  const optionOf = text => Number(((text.match(/<option value="not_reviewed"[^>]*>No conclusion yet \((\d+)\)</) || [])[1]));
   const startNote = noteOf(before);
   assert.ok(startNote > 0, 'the step menu counts the answers without a conclusion in its own element');
-  const startOpen = filterOf(before, 'not_reviewed');
-  assert.ok(startOpen > 0);
+  assert.equal(optionOf(before), startNote, 'the conclusion filter counts the same');
   const gov2 = await answerOf(ctx.a, 'GOV-02');
   const body = JSON.parse((await jsonPost(consultant.session, `${qBase(ctx)}/answers/${gov2.id}/conclusion.json`,
     { conclusion: 'satisfactory', row_version: String(gov2.row_version) })).text);
@@ -1051,9 +1073,9 @@ test('conclusion.json returns the counts the step menu and the filters show, so 
   const after = (await reviewPage(ctx, 'all')).text;
   assert.equal(body.blockers.unreviewed, noteOf(after), 'the step menu count after the save');
   assert.equal(noteOf(after), startNote - 1);
+  assert.equal(optionOf(after), startNote - 1);
   assert.ok(body.filterCounts, 'the save returns the filter counts');
-  for (const f of ['all', 'unexpected', 'not_reviewed']) assert.equal(body.filterCounts[f], filterOf(after, f), `the ${f} filter count`);
-  assert.equal(body.filterCounts.not_reviewed, startOpen - 1);
+  assert.equal(body.filterCounts.not_reviewed, startNote - 1);
 });
 
 test('conclusion.json: saves with the versions the page needs; stale, unsigned, outsiders and client users are refused', async () => {
@@ -1144,9 +1166,15 @@ test('accept-plain as a form: confirmed once (without the script, a confirmation
   await answerAll(ctx);
   assert.equal((await submitLink(ctx.token)).status, 303);
   const page = await reviewPage(ctx);
-  const section = (page.text.match(/data-tprm-accept-plain-form="(\d+)"/) || [])[1];
-  assert.ok(section !== undefined, 'a section with plain answers has its own button');
-  const ids = acceptIdsOf(page.text, section);
+  assert.ok(acceptIdsOf(page.text), 'every section together');
+  let section;
+  let ids = '';
+  for (let i = 0; i < 12 && !ids; i += 1) {
+    const one = await consultant.session.get(`${aBase(ctx.ws, ctx.tp, ctx.a)}?step=review&sec=${i}`);
+    ids = acceptIdsOf(one.text, String(i));
+    if (ids) section = String(i);
+  }
+  assert.ok(section !== undefined, 'a section with plain answers has its own button once the table shows that section');
   const fields = { section, ids, answers_filter: 'unexpected', _tp_confirm_title: 'Accept?', _tp_confirm_body: 'x', _tp_confirm_action: 'Accept' };
   const ask = await consultant.session.post(`${qBase(ctx)}/accept-plain`, { ...fields });
   assert.equal(ask.status, 200, 'without the script the server asks first');
@@ -1166,12 +1194,13 @@ test('raise a finding without leaving the review: the form opens under the answe
   assert.equal(page.status, 200);
   assert.match(page.text, new RegExp(`data-tprm-answer-row="AIS-01"[\\s\\S]*?data-tprm-inline-finding="AIS-01"[\\s\\S]*?name="return_answer" value="${ais.id}"[\\s\\S]*?name="title" value="${BANK_BY_ID.get('AIS-01').theme}"`));
   assert.equal([...page.text.matchAll(/data-tprm-inline-finding=/g)].length, 1, 'one form, for the answer asked for');
-  assert.match(page.text, new RegExp(`href="[^"]*\\?step=review&amp;answers=unexpected&amp;raise=${ais.id}#answer-${ais.id}" data-tprm-raise-finding`));
+  assert.match(page.text, /href="[^"]*\?tab=answers&amp;raise=(\d+)#answer-\1" data-tprm-raise-finding/, 'the other rows link to their own finding form');
+  assert.match(page.text, new RegExp(`<details class="sp-at-item" data-tprm-answer-pane="${ais.id}" open>`), 'the row with the form is open');
   const add = await consultant.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/findings`, {
     control_ref: 'A.5.23', severity: 'low', title: 'AI screening not evidenced', description: 'From AIS-01', return_to: 'review', return_answer: String(ais.id), answers_filter: 'unexpected',
   });
   assert.equal(add.status, 302);
-  assert.match(add.location, new RegExp(`\\?step=review&answers=unexpected&toast=[^#]*#answer-${ais.id}$`));
+  assert.match(add.location, new RegExp(`\\?step=review&answers=unexpected&open=${ais.id}&toast=[^#]*#answer-${ais.id}$`));
   assert.equal((await db.prepare('SELECT title FROM tp_findings WHERE assessment_id=?').get(ctx.a)).title, 'AI screening not evidenced');
   const plain = await consultant.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/findings`, { severity: 'low', title: 'Second', return_to: 'https://example.com', return_answer: 'x' });
   assert.match(plain.location, /\?step=evidence&toast=[^#]*#findings$/);
@@ -1199,27 +1228,31 @@ test('the evidence of an answer previews in place: a PDF or image inline, a text
   assert.equal((await consultant.session.get(`${aBase(other.ws, other.tp, other.a)}/evidence/${file.id}/text`)).status, 404);
 });
 
-test('the TPRM home leads with the pipeline: step, who it waits on, late; filters in the address; the queues are tabs', async () => {
+test('the TPRM home: late reviews under Needs you, the supplier under Waiting on others, a kind filter in the address, no tabs', async () => {
   const sent = await linked('Pipeline Sent Co');
   const done = await submitted('Pipeline Done Co');
   await db.prepare("UPDATE tp_assessments SET due_date = CURRENT_DATE - 3 WHERE id = ?").run(done.a);
   const home = await consultant.session.get('/tprm');
   assert.equal(home.status, 200);
-  assert.match(home.text, /data-tprm-pipeline[\s\S]*data-tprm-client-list[\s\S]*data-tprm-firm-settings|data-tprm-pipeline[\s\S]*data-tprm-client-list/, 'the pipeline comes before the clients');
-  assert.match(home.text, new RegExp(`data-tprm-pipeline-row="${sent.a}" data-tprm-waiting="third_party"`));
-  assert.match(home.text, new RegExp(`data-tprm-pipeline-row="${done.a}" data-tprm-waiting="consultant" data-tprm-late`));
-  assert.match(home.text, new RegExp(`data-tprm-pipeline-row="${done.a}"[\\s\\S]*?Review of answers[\\s\\S]*?late`));
-  assert.match(home.text, /data-tprm-home-tabs[\s\S]*href="\/tprm\/review" data-tprm-review-link>Review queue \(\d+\)[\s\S]*href="\/tprm\/due" data-tprm-due-link[\s\S]*href="\/tprm\/conditions" data-tprm-conditions-link/);
-  const waitingVendor = await consultant.session.get('/tprm?waiting=third_party');
-  assert.match(waitingVendor.text, new RegExp(`data-tprm-pipeline-row="${sent.a}"`));
-  assert.doesNotMatch(waitingVendor.text, new RegExp(`data-tprm-pipeline-row="${done.a}"`));
-  const late = await consultant.session.get('/tprm?late=1');
-  assert.match(late.text, new RegExp(`data-tprm-pipeline-row="${done.a}"`));
-  assert.doesNotMatch(late.text, new RegExp(`data-tprm-pipeline-row="${sent.a}"`));
-  for (const [path, current] of [['/tprm/due', 'Reassessments due'], ['/tprm/conditions', 'Conditions due']]) {
+  assert.match(home.text, /data-tprm-client-list[\s\S]*data-tprm-my-work[\s\S]*data-tprm-waiting-others/, 'the clients come first');
+  assert.match(home.text, new RegExp(`data-tprm-needs-group="late"[\\s\\S]*?data-tprm-work-item="answers" data-tprm-work-party="${done.tp}" data-tprm-late[\\s\\S]*?Review the answers`));
+  assert.match(home.text, new RegExp(`data-tprm-waiting-group="supplier"[\\s\\S]*?data-tprm-waiting-party="${sent.tp}"`));
+  assert.doesNotMatch(home.text, new RegExp(`data-tprm-work-party="${sent.tp}"`), 'a questionnaire with the supplier is not waiting on the lead');
+  assert.doesNotMatch(home.text, /data-tprm-home-tabs/);
+  const answers = await consultant.session.get('/tprm?kind=answers');
+  assert.match(answers.text, new RegExp(`data-tprm-work-party="${done.tp}"`));
+  assert.match(answers.text, /<option value="answers" selected>/);
+  const scoping = await consultant.session.get('/tprm?kind=scope');
+  assert.doesNotMatch(scoping.text, new RegExp(`data-tprm-work-party="${done.tp}"`));
+  assert.equal((await consultant.session.get('/tprm?waiting=third_party&late=1&who=me&sort=days')).status, 200, 'old pipeline addresses still open the home');
+  const conditionsPage = await consultant.session.get('/tprm/conditions');
+  assert.equal(conditionsPage.status, 200);
+  assert.match(conditionsPage.text, /<a href="\/tprm">Third-party risk<\/a>/, 'the conditions page links back to the home');
+  for (const [path, current] of [['/tprm/due', 'Reassessments due'], ['/tprm/questionnaires', 'Questionnaires out'], ['/tprm/review', 'Review queue']]) {
     const page = await consultant.session.get(path);
     assert.equal(page.status, 200, path);
-    assert.match(page.text, new RegExp(`data-tprm-home-tabs[\\s\\S]*is-current" aria-current="page"[^>]*>${current}<`));
+    assert.match(page.text, new RegExp(`data-tprm-home-tabs[\\s\\S]*is-current" aria-current="page"[^>]*>${current}`));
+    assert.match(page.text, /data-tprm-home-tabs[\s\S]*?href="\/tprm">Home</, `${path} links back to the home`);
   }
 });
 
@@ -1343,8 +1376,8 @@ test('Your documents: upload once with a description, choose on several question
 test('the firm enters answers for the third party: each is marked as entered by the firm, the third party can still change it, and the firm can submit', async () => {
   const ctx = await linked('Firm Entry Co');
   const base = `${aBase(ctx.ws, ctx.tp, ctx.a)}/answer-for-supplier`;
-  const firmPost = async (suffix, fields) => {
-    const form = multipart(fields, []);
+  const firmPost = async (suffix, fields, files = []) => {
+    const form = multipart(fields, files);
     const res = await fetch(`${await consultant.session.baseUrl()}${base}${suffix}`, { method: 'POST', body: form.body, redirect: 'manual',
       headers: { ...form.headers, cookie: consultant.session.getCookies() } });
     return { status: res.status, location: res.headers.get('location'), text: await res.text() };
@@ -1363,7 +1396,8 @@ test('the firm enters answers for the third party: each is marked as entered by 
 
   let res = await firmPost('/save', [['_aft', aftOf((await vget(ctx.token)).text)], ...answerFields({ 'GOV-01': good('GOV-01') }), ['intent', 'save']]);
   assert.equal(res.status, 403, 'the third party\'s form token does not work on the firm page');
-  res = await firmPost('/save', [['_aft', aft], ...answerFields({ 'GOV-01': good('GOV-01') }), ['intent', 'save']]);
+  res = await firmPost('/save', [['_aft', aft], ...answerFields({ 'GOV-01': good('GOV-01') }), ['intent', 'save']],
+    [{ field: 'file__GOV-01', filename: 'firm-gov1.txt', content: 'policy uploaded by firm' }]);
   assert.equal(res.status, 303, res.text.slice(0, 200));
   assert.ok(res.location.startsWith(base));
   let gov1 = await answerOf(ctx.a, 'GOV-01');
@@ -1533,17 +1567,68 @@ test('a reviewer question shows under the answer it is about, in its own box wit
   await consultant.session.post(`${qBase(ctx)}/clarifications/send`, {});
   const { token } = await createLink(ctx);
   const page = (await vget(token)).text;
+  const firm = (await require('../lib/tprm/vendor-portal').firmBrand(db, firmId)).name;
+  const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   assert.match(page, /data-vendor-mode="clarifying"/);
-  assert.match(page, /data-vendor-asked-banner>va-consultant@test\.local, [^<]+ asked about GOV-01\. Reply below\.</, 'the reviewer is named with the firm');
-  assert.match(page, /<p class="vq-thread-head"><strong>va-consultant@test\.local, [^<]+<\/strong> <span class="vq-thread-when">asked on /);
+  assert.match(page, new RegExp(`data-vendor-asked-banner>${esc(firm)} asked about question 1 in [^<.]+\\. Reply below\\.<`), 'a name that is an email address is left out: the firm alone');
+  assert.match(page, new RegExp(`<p class="vq-thread-head"><strong>${esc(firm)}</strong> <span class="vq-thread-when">asked on `));
+  const thread = page.slice(page.indexOf('data-vendor-clarifications'), page.indexOf('</section>', page.indexOf('data-vendor-clarifications')));
+  assert.doesNotMatch(thread, /@/, 'no email address in the thread');
   assert.doesNotMatch(page, /The reviewers asked|reviewer · asked/);
-  const item = (page.match(/<form[^>]*data-vendor-clarification="\d+">[\s\S]*?<\/form>/) || [''])[0];
-  const order = ['Question GOV-01', 'data-vendor-clarify-answer>Your answer: ', '<div class="vq-thread">', 'va-consultant@test.local', 'Awaiting your reply', 'Please send the approval minutes.', 'name="response"'];
+  const item = (page.match(/<div[^>]*data-vendor-clarification="\d+"[\s\S]*?<\/div>\s*<\/div>/) || [''])[0];
+  assert.match(thread, /<p class="vq-item-ref">Question 1 in [^<.]+<\/p>/, 'the supplier sees the question number, not its code');
+  const order = ['Question 1 in ', 'data-vendor-clarify-answer>Your answer: ', '<div class="vq-thread">', `<strong>${firm}</strong>`, 'Awaiting your reply', 'Please send the approval minutes.', 'name="responses['];
   let at = -1;
   for (const bit of order) {
     const next = item.indexOf(bit, at + 1);
     assert.ok(next > at, `${bit} comes next`);
     at = next;
+  }
+});
+
+test('reviewer questions are signed with the name the firm user shows suppliers and the firm, never an email address, and fall back only when no one is recorded', async () => {
+  const firm = (await require('../lib/tprm/vendor-portal').firmBrand(db, firmId)).name;
+  const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const ctx = await submitted('Signed Thread Co');
+  for (const [qid, body] of [['GOV-01', 'Please send the approval minutes.'], ['GOV-02', 'Who is the named executive?']]) {
+    assert.equal((await consultant.session.post(`${qBase(ctx)}/clarifications`, { question_id: qid, body })).status, 302);
+  }
+  await consultant.session.post(`${qBase(ctx)}/clarifications/send`, {});
+  const { token } = await createLink(ctx);
+  const heads = page => [...page.matchAll(/<p class="vq-thread-head"><strong>([^<]+)<\/strong>/g)].map(m => m[1]);
+  const banner = page => (page.match(/data-vendor-asked-banner>([^<]+)</) || [])[1];
+  try {
+    await db.prepare('UPDATE users SET name = ? WHERE id = ?').run('Meera Iyer', consultant.id);
+    let page = (await vget(token)).text;
+    assert.deepEqual(heads(page), [`Meera Iyer, ${firm}`, `Meera Iyer, ${firm}`], 'each message is signed with its writer and the firm');
+    assert.equal(banner(page), `Meera Iyer, ${firm} asked about 2 answers. Reply below.`);
+    assert.match(page, /placeholder="Reply to Meera"/);
+    const thread = page.slice(page.indexOf('data-vendor-clarifications'), page.indexOf('</section>', page.indexOf('data-vendor-clarifications')));
+    assert.doesNotMatch(thread, /@|The reviewers asked|<strong>The reviewers<\/strong>/);
+    const firmSide = (await consultant.session.get(`/tprm/clients/${ctx.ws}/third-parties/${ctx.tp}?tab=answers`)).text;
+    assert.match(firmSide, /Clarification, asked by Meera Iyer, /, 'the firm side still names the person, without the firm');
+
+    await db.prepare(`INSERT INTO tp_user_signatures (user_id, display_name, updated_at) VALUES (?, ?, now())`).run(consultant.id, 'Dr Meera Iyer');
+    page = (await vget(token)).text;
+    assert.deepEqual(heads(page), [`Dr Meera Iyer, ${firm}`, `Dr Meera Iyer, ${firm}`], 'the name from the signature that suppliers see in emails');
+
+    await db.prepare('UPDATE tp_user_signatures SET display_name = ? WHERE user_id = ?').run('meera@review.example.com', consultant.id);
+    page = (await vget(token)).text;
+    assert.deepEqual(heads(page), [`Meera Iyer, ${firm}`, `Meera Iyer, ${firm}`], 'an address in the signature name is skipped');
+    await db.prepare('DELETE FROM tp_user_signatures WHERE user_id = ?').run(consultant.id);
+
+    const first = await db.prepare(`SELECT id FROM tp_clarifications WHERE questionnaire_id = (SELECT id FROM tp_questionnaires WHERE assessment_id = ?) AND question_id = 'GOV-01'`).get(ctx.a);
+    await db.transaction(async () => {
+      await db.exec('ALTER TABLE tp_clarifications DISABLE TRIGGER USER');
+      await db.prepare('UPDATE tp_clarifications SET asked_by = NULL WHERE id = ?').run(first.id);
+      await db.exec('ALTER TABLE tp_clarifications ENABLE TRIGGER USER');
+    })();
+    page = (await vget(token)).text;
+    assert.deepEqual(heads(page), [firm, `Meera Iyer, ${firm}`], 'an old row with no author recorded: the firm alone');
+    assert.equal(banner(page), 'The reviewers asked about 2 answers. Reply below.', 'the old wording only when an author is missing');
+  } finally {
+    await db.prepare('DELETE FROM tp_user_signatures WHERE user_id = ?').run(consultant.id);
+    await db.prepare('UPDATE users SET name = email WHERE id = ?').run(consultant.id);
   }
 });
 
@@ -1674,4 +1759,51 @@ test('the document line tells the supplier what to upload, and the guidance says
   assert.doesNotMatch(docPage, /Document for this answer|Document, if you have one/);
   const expected = wording.evidenceAsk(BANK_BY_ID.get(withDoc).evidence).required.replace(/&/g, '&amp;').replace(/'/g, '&#39;').replace(/"/g, '&#34;');
   assert.ok(docPage.includes(`data-vendor-evidence-required>${expected}</p>`), `the document line reads ${expected}`);
+});
+
+test('answered means complete: the firm pages, the third-party page and the reminder count the same answers', async () => {
+  const ctx = await linked('Count Agree Co');
+  const ok = await save(ctx.token, {
+    'GOV-01': { t: 'Approved, review overdue', ref: 'ISP v3', date: '2026-03-01' }, 'GOV-02': { r: 'yes' },
+  }, { files: [{ field: 'file__GOV-01', filename: 'isp-v3.txt', content: 'Information security policy v3' }] });
+  assert.equal(ok.status, 303);
+  assert.equal((await answersOf(ctx.a)).length, 2, 'two questions have a response');
+  const vendorPage = (await request('GET', ok.location)).text;
+  assert.match(vendorPage, /data-vendor-progress>1 of 36 questions answered/);
+
+  const q = await qRow(ctx.a);
+  const counts = await require('../lib/tprm/vendor-answers').progressCounts(db, { workspaceId: ctx.ws, questionnaireId: Number(q.id) });
+  assert.deepEqual([counts.answered, counts.responded, counts.attention, counts.total], [1, 2, 1, 36]);
+  assert.deepEqual(await require('../lib/tprm/messages').answeredCount(db, ctx.ws, q.id, 36), { answered: 1, total: 36 });
+
+  const firm = (await allSteps(consultant.session, aBase(ctx.ws, ctx.tp, ctx.a))).text;
+  const tpPage = (await consultant.session.get(`/tprm/clients/${ctx.ws}/third-parties/${ctx.tp}`)).text;
+  for (const page of [firm, tpPage]) {
+    assert.doesNotMatch(page, /2 of 36( questions)? answered/, 'a response that still needs something is not counted as answered');
+    assert.match(page, /1 of 36( questions)? answered, 1 needs attention/);
+  }
+  assert.match(firm, /data-tprm-questionnaire-progress>1 of 36</);
+});
+
+test('the question number in a clarification email is the number the supplier sees on that question, with a follow-up asked before it', async () => {
+  const QL = require('../lib/tprm/question-labels');
+  const ctx = await linked('Numbered Co');
+  const row = await qRow(ctx.a);
+  const sec = row.sections.find(s => (s.followups || []).some(f => s.ids.indexOf(f.parent) >= 0 && s.ids.indexOf(f.parent) < s.ids.length - 1));
+  assert.ok(sec, 'the published bank asks a follow-up under a question that has another question after it');
+  const fu = sec.followups.find(f => sec.ids.indexOf(f.parent) >= 0 && sec.ids.indexOf(f.parent) < sec.ids.length - 1);
+  const target = sec.ids[sec.ids.indexOf(fu.parent) + 1];
+  const ws = await db.prepare('SELECT * FROM workspaces WHERE id = ?').get(ctx.ws);
+  const mail = await QL.clarificationEmailData(db, ws, [{ questionnaire_id: row.id, question_id: target, body: 'Who signs it off?' }]);
+  const emailNumber = Number((mail.questionLabel.match(/^question (\d+) \(/) || [])[1]);
+  const page = (await vsection(ctx.token, ctx.a, target)).text;
+  const numberOn = id => Number((page.slice(page.indexOf(`data-vendor-question="${id}"`)).match(/<span class="vq-q-num" aria-hidden="true">(\d+)<\/span>/) || [])[1]);
+  assert.ok(emailNumber > 0, mail.questionLabel);
+  assert.equal(numberOn(target), emailNumber, 'the supplier questionnaire shows the same number as the email');
+  assert.equal(numberOn(fu.id), numberOn(fu.parent) + 1, 'the follow-up is numbered right after its parent');
+  assert.equal(emailNumber, numberOn(fu.parent) + 2, 'so the next question comes after the follow-up, in page order');
+  assert.match(page, new RegExp(`<span class="sr-only">Question ${emailNumber}: </span>`));
+  assert.doesNotMatch(page, new RegExp(`<span class="vq-q-num" aria-hidden="true">${target}</span>`), 'the code is no longer shown as the number');
+  const numbers = [...page.matchAll(/<span class="vq-q-num" aria-hidden="true">(\d+)<\/span>/g)].map(m => Number(m[1]));
+  assert.deepEqual(numbers, [...numbers].sort((x, y) => x - y), 'numbers run in page order');
 });

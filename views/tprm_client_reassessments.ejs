@@ -1,0 +1,108 @@
+<%- include('partials/header', { title: 'Reassessments · ' + tpClient.name + ' · Third-party risk', user, active }) %>
+<%
+  const x = re;
+  const C = x.colours;
+  const csrf = typeof csrfToken !== 'undefined' ? csrfToken : '';
+  const sq = k => '<i class="fh-sq" style="background:' + C.tiers[k] + '"></i>';
+  const tierCell = r => '<td class="rg-tier">' + sq(r.tier) + r.tierLabel + '</td>';
+%>
+<div class="fh rg" data-tprm-area data-tprm-reassessments>
+<%- include('tprm_client_head', { clientHead, tab }) %>
+
+<p class="rg-lede" data-tprm-reassess-summary><%= x.summary.start %><b class="rg-strong"><%= x.summary.strong %></b><%= x.summary.rest %></p>
+
+<div class="rg-split">
+<div class="rg-main">
+  <section class="fh-box" aria-labelledby="rg-needs-title" data-tprm-reassess-needs="<%= x.needs.length %>">
+    <div class="fh-box-head">
+      <h2 class="fh-h2" id="rg-needs-title">Needs starting<%= x.needs.length ? ' · ' + x.needs.length : '' %></h2>
+      <p class="fh-cap">In use, due or overdue, no review open</p>
+    </div>
+    <% if (!x.needs.length) { %>
+      <p class="fh-empty">None. When one falls due, it shows here with Start the reassessment.</p>
+    <% } else { %>
+    <div class="fh-scroll"><table class="rg-table rg-narrow">
+      <caption class="sr-only">Third parties that need a reassessment started</caption>
+      <thead><tr><th scope="col">Third party</th><th scope="col">Criticality</th><th scope="col">How often</th><th scope="col">Was due</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
+      <tbody>
+      <% x.needs.forEach(r => { %>
+        <tr data-tprm-reassess-row="<%= r.id %>" data-tprm-reassess-group="needs">
+          <td class="rg-party"><a href="<%= r.href %>"><%= r.name %></a><% if (r.trigger) { %><span class="fh-s"><%= r.trigger %></span><% } %></td>
+          <%- tierCell(r) %>
+          <td class="fh-muted fh-nowrap"><%= r.every %></td>
+          <td class="fh-nowrap"><% if (r.due.date) { %><span class="<%= r.due.late ? 'fh-late' : '' %>"><%= r.due.date %></span><% } else { %><span class="fh-muted"><%= r.due.note %></span><% } %></td>
+          <td class="fh-r fh-nowrap"><% if (x.canStart) { %><form method="POST" action="<%= r.href %>/assessments" class="fh-inline">
+            <input type="hidden" name="_csrf" value="<%= csrf %>">
+            <button class="fh-btn" type="submit" data-tprm-reassess-start="<%= r.id %>">Start the reassessment</button></form><% } %></td>
+        </tr>
+      <% }) %>
+      </tbody>
+    </table></div>
+    <% } %>
+  </section>
+
+  <section class="fh-box" aria-labelledby="rg-being-title" data-tprm-reassess-being="<%= x.being.length %>">
+    <div class="fh-box-head">
+      <h2 class="fh-h2" id="rg-being-title">Being reassessed · <%= x.being.length %></h2>
+      <p class="fh-cap">In use, with a review already open</p>
+    </div>
+    <% if (!x.being.length) { %>
+      <p class="fh-empty">No third party in use is being reassessed now.</p>
+    <% } else { %>
+    <div class="fh-scroll"><table class="rg-table rg-narrow">
+      <caption class="sr-only">Third parties being reassessed</caption>
+      <thead><tr><th scope="col">Third party</th><th scope="col">Criticality</th><th scope="col">How often</th><th scope="col">Was due</th><th scope="col">Where it is</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
+      <tbody>
+      <% x.being.forEach(r => { %>
+        <tr data-tprm-reassess-row="<%= r.id %>" data-tprm-reassess-group="being">
+          <td class="rg-party"><a href="<%= r.href %>"><%= r.name %></a></td>
+          <%- tierCell(r) %>
+          <td class="fh-muted fh-nowrap"><%= r.every %></td>
+          <td class="fh-nowrap"><% if (r.due.date) { %><%= r.due.date %><% } else { %><span class="fh-muted"><%= r.due.note %></span><% } %></td>
+          <td class="rg-where"><%= r.where %><% if (r.detail) { %><span class="fh-s"><%= r.detail %></span><% } %><% if (r.late) { %><span class="fh-s fh-late">Review past its due date</span><% } %></td>
+          <td class="fh-r"><a href="<%= r.open %>">Open</a></td>
+        </tr>
+      <% }) %>
+      </tbody>
+    </table></div>
+    <% } %>
+  </section>
+
+  <section class="fh-box" aria-labelledby="rg-coming-title" data-tprm-reassess-coming="<%= x.coming.length %>">
+    <div class="fh-box-head">
+      <h2 class="fh-h2" id="rg-coming-title">Coming up · <%= x.coming.length %></h2>
+      <p class="fh-cap">Next reassessment dates</p>
+    </div>
+    <% if (!x.coming.length) { %>
+      <p class="fh-empty">No reassessment date is set yet.</p>
+    <% } else { %>
+    <div class="fh-scroll"><table class="rg-table rg-narrow">
+      <caption class="sr-only">Next reassessment dates</caption>
+      <thead><tr><th scope="col">Third party</th><th scope="col">Criticality</th><th scope="col">How often</th><th scope="col">Due</th><th scope="col">Decision</th></tr></thead>
+      <tbody>
+      <% x.coming.forEach(r => { %>
+        <tr data-tprm-reassess-row="<%= r.id %>" data-tprm-reassess-group="coming">
+          <td class="rg-party"><a href="<%= r.href %>"><%= r.name %></a></td>
+          <%- tierCell(r) %>
+          <td class="fh-muted fh-nowrap"><%= r.every %></td>
+          <td class="fh-nowrap"><%= r.due.date %></td>
+          <td class="fh-muted"><%= r.approval || '-' %></td>
+        </tr>
+      <% }) %>
+      </tbody>
+    </table></div>
+    <% } %>
+  </section>
+</div>
+
+<aside class="fh-box fh-pad rg-side" aria-labelledby="rg-often-title" data-tprm-reassess-intervals>
+  <h2 class="fh-h2" id="rg-often-title">How often</h2>
+  <p class="fh-cap"><%= x.intervalsNote %></p>
+  <dl class="rg-kv">
+    <% x.intervals.forEach(i => { %><div><dt><%= i.label %></dt><dd data-tprm-interval="<%= i.key %>">Every <%= i.months %> months<%= i.own ? ' (this client)' : '' %></dd></div><% }) %>
+  </dl>
+  <p class="fh-cap" data-tprm-reassess-auto="<%= x.autoDays == null ? 'off' : x.autoDays %>"><% if (x.autoDays == null) { %>Reassessments are started by hand for this client.<% if (canSettings) { %> <a href="/tprm/clients/<%= tpClient.id %>/settings#reminders">Start them automatically</a> in Client settings.<% } %><% } else { %>Each reassessment starts by itself <%= x.autoDays %> day<%= x.autoDays === 1 ? '' : 's' %> before it is due.<% if (canSettings) { %> <a href="/tprm/clients/<%= tpClient.id %>/settings#reminders">Change this</a> in Client settings.<% } %><% } %></p>
+</aside>
+</div>
+</div>
+<%- include('partials/footer') %>

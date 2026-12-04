@@ -88,7 +88,7 @@ test('the page lists the published bank; only a manager can start a draft', asyn
   const home = await m.get('/tprm');
   assert.match(home.text, /href="\/tprm\/settings" data-tprm-settings-button>Settings</);
   assert.match((await m.get('/tprm/settings')).text, /data-tprm-question-bank-link/);
-  for (const tab of ['/tprm/review', '/tprm/questionnaires', '/tprm/due', '/tprm/conditions']) {
+  for (const tab of ['/tprm/review', '/tprm/questionnaires', '/tprm/due']) {
     assert.match((await m.get(tab)).text, /href="\/tprm\/settings" data-tprm-settings-button>Settings</, `${tab} has the Settings button`);
   }
   assert.doesNotMatch(home.text, /data-tprm-question-bank-link/, 'the settings no longer sit at the bottom of the home page');

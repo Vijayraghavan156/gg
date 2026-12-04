@@ -1,0 +1,48 @@
+<%- include('partials/header', { title: 'Your profile · Third-party risk', user, active }) %>
+<% const csrf = typeof csrfToken !== 'undefined' ? csrfToken : ''; %>
+<div class="fh pf" data-tprm-profile>
+<div class="rg-head">
+  <nav class="rg-crumbs" aria-label="Breadcrumb"><a href="/tprm">Third-party risk</a><span aria-hidden="true"> / </span><a href="/tprm/settings">Settings</a><span aria-hidden="true"> / </span><span aria-current="page">Your profile</span></nav>
+  <h1 class="page-title fh-title">Your profile</h1>
+  <p class="fh-sub"><%= accountName %>, <%= user.email %></p>
+</div>
+
+<% if (errors && errors.length) { %>
+<div class="em-note em-note--error" role="alert" data-tprm-profile-errors><p>Your signature was not saved. Please fix:</p><ul><% errors.forEach(x => { %><li><%= x %></li><% }) %></ul></div>
+<% } %>
+
+<section class="fh-box pf-box" aria-labelledby="pf-sig-h">
+  <h2 class="fh-h2 pf-box-h" id="pf-sig-h">Email signature</h2>
+  <p class="pf-about">Emails you send yourself to clients and suppliers end with it: a questionnaire, a Remind, clarification questions and an evidence link. Automatic emails end with the review lead's signature. Emails to your own team have none.</p>
+  <div class="pf-cols">
+    <form method="POST" action="/tprm/profile" class="pf-form" data-tprm-profile-form>
+      <input type="hidden" name="_csrf" value="<%= csrf %>">
+      <div class="pf-field">
+        <label class="em-label" for="pf-name">Name as it should appear</label>
+        <input class="fh-input pf-input" id="pf-name" type="text" name="name" value="<%= form.name %>" maxlength="<%= limits.name %>" autocomplete="name" placeholder="<%= accountName %>" data-tprm-profile-name>
+        <span class="fh-s">Left empty, your account name is used.</span>
+      </div>
+      <div class="pf-field">
+        <label class="em-label" for="pf-title">Job title</label>
+        <input class="fh-input pf-input" id="pf-title" type="text" name="title" value="<%= form.title %>" maxlength="<%= limits.title %>" autocomplete="organization-title" data-tprm-profile-title>
+      </div>
+      <div class="pf-field">
+        <label class="em-label" for="pf-phone">Phone</label>
+        <input class="fh-input pf-input" id="pf-phone" name="phone" value="<%= form.phone %>" maxlength="<%= limits.phone %>" type="tel" autocomplete="tel" data-tprm-profile-phone>
+        <span class="fh-s">For example +91 22 4000 1234.</span>
+      </div>
+      <p class="fh-s pf-empty-note">Leave all three empty to send emails without a signature.</p>
+      <div><button class="fh-btn fh-btn--accent" type="submit" data-tprm-profile-save>Save</button></div>
+    </form>
+    <div class="pf-preview" role="group" aria-labelledby="pf-prev-h">
+      <h3 class="em-label" id="pf-prev-h">How your emails sign off</h3>
+      <div class="pf-sig" data-tprm-profile-preview data-account-name="<%= accountName %>">
+        <p class="pf-sig-lines" data-tprm-profile-lines<%- preview ? '' : ' hidden' %>><span data-tprm-profile-line="name"><%= preview ? preview.name : '' %></span><span class="pf-sig-soft" data-tprm-profile-line="title"<%- preview && preview.title ? '' : ' hidden' %>><%= preview ? preview.title : '' %></span><span class="pf-sig-soft" data-tprm-profile-line="phone"<%- preview && preview.phone ? '' : ' hidden' %>><%= preview ? preview.phone : '' %></span></p>
+        <p class="fh-s" data-tprm-profile-none<%- preview ? ' hidden' : '' %>>No signature: emails end after their last paragraph.</p>
+      </div>
+      <p class="fh-s pf-sig-foot"><span data-tprm-profile-state><%= unsaved ? 'Not saved yet.' : saved ? 'Saved: this is what clients and suppliers see.' : 'Nothing is saved yet.' %></span> Plain text only: no links or pictures.</p>
+    </div>
+  </div>
+</section>
+</div>
+<%- include('partials/footer') %>

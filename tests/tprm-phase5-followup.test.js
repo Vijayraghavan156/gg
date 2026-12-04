@@ -48,6 +48,7 @@ test.before(async () => {
     },
   });
   firmId = (await db.prepare('SELECT id FROM firms ORDER BY id LIMIT 1').get()).id;
+  await db.prepare("UPDATE firms SET name = 'P5F Advisory LLP' WHERE id = ?").run(firmId);
   consultant = await makeUser('p5f-consultant@test.local', { role: 'consultant', name: 'Casey Consultant' });
   consultant2 = await makeUser('p5f-consultant2@test.local', { role: 'consultant', name: 'Cory Consultant' });
   senior = await makeUser('p5f-senior@test.local', { role: 'senior_consultant', name: 'Sam Senior' });
@@ -148,10 +149,9 @@ async function withConditions(c, name, { decide = 'approve_with_conditions', fin
   assert.equal(started.status, 302);
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ws, tp, a)}/scope`, body)).status, 302);
-  assert.equal((await senior.session.post(`${aBase(ws, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   assert.equal((await consultant.session.post(`${aBase(ws, tp, a)}/details`, {
     client_decision_owner_id: String(c.owner.id), due_date: '', row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   if (finding) {
@@ -165,9 +165,9 @@ async function withConditions(c, name, { decide = 'approve_with_conditions', fin
     outcome: 'approve_with_conditions', residual_rating: 'medium', rationale: 'Adequate with two fixes.', valid_until: VALID_UNTIL,
     'conditions[0][description]': 'Enforce MFA for all admin accounts', 'conditions[0][owner]': 'vendor', 'conditions[0][due_date]': '2099-06-30',
     'conditions[1][description]': 'Sign the data processing agreement', 'conditions[1][owner]': 'client', 'conditions[1][due_date]': '2099-03-31',
-    intent: 'submit', row_version: String((await recRow(rid)).row_version) });
+    row_version: String((await recRow(rid)).row_version) });
   assert.equal(saved.status, 302);
-  assert.equal((await senior.session.post(`${rBase(ws, tp, a)}/${rid}/issue`, { row_version: String((await recRow(rid)).row_version) })).status, 302);
+  assert.equal((await consultant.session.post(`${rBase(ws, tp, a)}/${rid}/issue`, { row_version: String((await recRow(rid)).row_version) })).status, 302);
   assert.equal((await recRow(rid)).status, 'issued');
   const conds = await db.prepare('SELECT * FROM tp_conditions WHERE recommendation_id=? ORDER BY position').all(rid);
   const ctx = { ws, tp, a, rid, c, vendorId: Number(conds[0].id), clientId: Number(conds[1].id) };
@@ -257,7 +257,7 @@ test('1. overdue conditions never suspend approval: flagged on the register, the
   assert.deepEqual([approval.conditions.state, approval.conditions.label], ['overdue', 'Conditions overdue']);
 
   const register = await consultant.session.get(`/tprm/clients/${ctx.ws}`);
-  assert.match(register.text, /data-tprm-conditions-state="overdue">Conditions overdue</);
+  assert.match(register.text, /data-tprm-conditions-state="overdue">\d+ of \d+ conditions? met, \d+ overdue\./);
   const tpPage = await consultant.session.get(`/tprm/clients/${ctx.ws}/third-parties/${ctx.tp}`);
   assert.match(tpPage.text, /data-tprm-conditions-state="overdue"/);
 
@@ -426,8 +426,8 @@ test('4. the third party sends proof through the link; any firm user with tp.man
   assert.equal(ev.after_state.files[0].sha256, file.sha256);
 
   let open = await request('GET', res.location);
-  assert.match(open.text, /Thank you: your proof has been sent/);
-  assert.match(open.text, /Proof sent, the reviewer is checking it/);
+  assert.match(open.text, /Thank you: your evidence has been sent/);
+  assert.match(open.text, /Evidence sent, the reviewer is checking it/);
   assert.doesNotMatch(open.text, new RegExp(`data-vendor-condition-form="${ctx.vendorId}"`));
   assert.doesNotMatch(open.text, new RegExp(file.stored_path), 'no storage path');
   res = await vendorProof(token, ctx.vendorId, { aft, files: [{ filename: 'again.txt', content: 'again', type: 'text/plain' }] });
@@ -643,7 +643,7 @@ test('signed in to the portal, a person sends proof for a condition under their 
   const sid = await require('../lib/tprm/vendor-session').createSession(db, { firmId: Number(firm.firm_id), email: 'ivy@portalproof.example', workspaceId: ctx.ws });
   const cookie = `tpv_sid=${sid}`;
   const home = await request('GET', '/vendor/p/home', { headers: { cookie } });
-  assert.match(home.text, new RegExp(`href="/vendor/p/a/${ctx.a}/c">Send proof`));
+  assert.match(home.text, new RegExp(`href="/vendor/p/a/${ctx.a}/c">Send evidence`));
   const page = await request('GET', `/vendor/p/a/${ctx.a}/c`, { headers: { cookie } });
   assert.equal(page.status, 200);
   assert.match(page.text, /<aside class="vq-side"[^>]*>\s*<nav class="vq-menu"><p class="vq-menu-group">Your portal<\/p>/, 'signed in, the portal menu is beside the proof page');

@@ -67,8 +67,8 @@ test('ticked boxes arrive from a real multipart form as a list, with the empty m
 test('the third party sees one plain word for each stage, and never the client\'s decision', () => {
   const { reviewStatus } = require('../lib/tprm/vendor-portal');
   const expected = {
-    scoping: 'Under review', tier_proposed: 'Under review', tier_confirmed: 'Under review', recommendation_draft: 'Under review',
-    recommendation_in_review: 'Under review', information_requested: 'Under review', recommendation_issued: 'Closed', completed: 'Closed',
+    scoping: 'Under review', tier_confirmed: 'Under review', recommendation_draft: 'Under review',
+    information_requested: 'Under review', recommendation_issued: 'Closed', completed: 'Closed',
   };
   for (const [status, word] of Object.entries(expected)) assert.equal(reviewStatus(status, 'submitted', false), word, status);
   assert.equal(reviewStatus('tier_confirmed', 'in_progress', true), 'In progress');

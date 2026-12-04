@@ -1,0 +1,61 @@
+<%- include('partials/header', { title: 'Preview email · ' + (thirdParty ? thirdParty.name : tpClient.name), user, active: 'tprm-portfolio' }) %>
+<% const csrf = typeof csrfToken !== 'undefined' ? csrfToken : ''; %>
+<div class="fh em" data-tprm-area data-tprm-hand-email-preview>
+  <nav class="em-crumbs" aria-label="Breadcrumb">
+    <a href="/tprm">Third-party risk</a> /
+    <a href="/tprm/clients/<%= tpClient.id %>"><%= tpClient.name %></a> /
+    <% if (thirdParty) { %><a href="<%= backHref %>"><%= thirdParty.name %></a> /<% } %>
+    <span aria-current="page">Preview email</span>
+  </nav>
+  <div class="fh-head">
+    <div>
+      <h1 class="fh-title"><%= rendered ? 'Preview email before sending' : 'Check before going ahead' %></h1>
+      <p class="fh-sub"><%= rendered ? 'Check the recipient, subject and wording that will go out.' : 'Nothing is emailed when you go ahead.' %></p>
+    </div>
+  </div>
+  <% if (typeof note !== 'undefined' && note) { %>
+    <p class="fh-sub" data-tprm-preview-note><%= note %></p>
+  <% } %>
+  <% if (!rendered) { %>
+    <p class="fh-sub" role="status" data-tprm-preview-no-email>No email goes out: <%= noEmail %>.</p>
+  <% } %>
+  <% if (rendered && typeof recipients !== 'undefined' && recipients && recipients.length > 1) { %>
+    <p class="fh-sub" data-tprm-preview-bulk-note>This is the email for <%= recipients[0].thirdPartyName %>. Each of the other <%= recipients.length - 1 %> gets the same email with its own names, dates and link.</p>
+  <% } %>
+  <% if (differsFromStandard) { %>
+    <p class="fh-sub" role="status" data-tprm-preview-differs><strong>Saved wording differs from the standard.</strong> Your firm changed this email template. Review the preview below, or edit it in <a href="/tprm/settings/emails/<%= encodeURIComponent(kind) %>/edit">Email settings</a>.</p>
+  <% } %>
+  <div class="panel" style="max-width:760px">
+    <div class="panel-pad">
+      <% if (rendered) { %>
+      <dl class="tpr-summary">
+        <div><dt>To</dt><dd data-tprm-preview-to><%= recipientDisplay %></dd></div>
+        <% if (typeof recipients !== 'undefined' && recipients && recipients.length > 1) { %>
+        <div><dt>Also to</dt><dd data-tprm-preview-recipients><ul class="tprm-plain-list"><% recipients.slice(1).forEach(r => { %><li><%= r.thirdPartyName %>: <%= r.to %></li><% }) %></ul></dd></div>
+        <% } %>
+        <% if (typeof notSent !== 'undefined' && notSent && notSent.length) { %>
+        <div><dt><%= typeof notSentLabel !== 'undefined' && notSentLabel ? notSentLabel : 'Will not be sent' %></dt><dd data-tprm-preview-not-sent><ul class="tprm-plain-list"><% notSent.forEach(n => { %><li><%= n %></li><% }) %></ul></dd></div>
+        <% } %>
+        <div><dt>Subject</dt><dd data-tprm-preview-subject><strong><%= rendered.subject %></strong></dd></div>
+      </dl>
+      <div class="tpr-block" data-tprm-preview-body>
+        <p class="tpa-label">Email body</p>
+        <pre class="tpa-pre" style="white-space:pre-wrap;font-family:inherit;margin:0"><%= rendered.text %></pre>
+      </div>
+      <% } else if (typeof notSent !== 'undefined' && notSent && notSent.length) { %>
+      <dl class="tpr-summary">
+        <div><dt><%= typeof notSentLabel !== 'undefined' && notSentLabel ? notSentLabel : 'Will not be sent' %></dt><dd data-tprm-preview-not-sent><ul class="tprm-plain-list"><% notSent.forEach(n => { %><li><%= n %></li><% }) %></ul></dd></div>
+      </dl>
+      <% } %>
+      <form method="POST" action="<%= sendAction %>" class="tpr-actions tpr-actions--split tpr-block" data-tprm-preview-send-form>
+        <input type="hidden" name="_csrf" value="<%= csrf %>">
+        <% (fields || []).forEach(f => { %>
+          <input type="hidden" name="<%= f.name %>" value="<%= f.value %>">
+        <% }) %>
+        <a class="fh-btn" href="<%= backHref %>">Back</a>
+        <button class="fh-btn fh-btn--accent" type="submit" data-tprm-preview-confirm-send><%= sendLabel %></button>
+      </form>
+    </div>
+  </div>
+</div>
+<%- include('partials/footer') %>

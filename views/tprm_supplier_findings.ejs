@@ -1,0 +1,93 @@
+<%
+  const ep = typeof evidencePanel !== 'undefined' ? evidencePanel : null;
+  const dp = typeof decisionPanel !== 'undefined' ? decisionPanel : null;
+  const C = P.conditions;
+  const pendingEvidence = !!(dp && dp.conditions && dp.conditions.conditions.some(c => c.status === 'proof_submitted'));
+  const openManage = P.step === 'evidence' || P.part === 'manage';
+  const openFollow = P.step === 'decision' || P.part === 'conditions' || pendingEvidence;
+%>
+<% if (!a) { %>
+  <div class="fh-box"><div class="fh-box-head"><h2 class="fh-h2">Findings</h2></div><p class="fh-empty" data-tprm-findings-none>No review has started, so there are no findings or conditions.</p></div>
+<% } else { %>
+<div class="rg-split">
+  <div>
+    <div class="fh-box" data-tprm-findings-box>
+      <div class="fh-box-head sp-box-head">
+        <div><h2 class="fh-h2">Findings</h2><p class="fh-cap"><%= P.findingsSummary %></p></div>
+        <% if (ep && ep.canChange) { %><a class="fh-btn" href="<%= aHref %>/findings/new" data-tprm-raise-finding-top>Raise a finding</a><% } %>
+      </div>
+      <% if (!P.findings.length) { %><p class="fh-empty" data-tprm-findings-empty-new>No findings raised in this review.</p><% } else { %>
+      <table class="fh-table sp-findings">
+        <thead><tr><th scope="col">Severity</th><th scope="col">Finding</th><th scope="col">From</th><th scope="col">Raised</th><th scope="col">Supplier sees it</th><th scope="col"><span class="sr-only">Open</span></th></tr></thead>
+        <tbody>
+          <% P.findings.forEach(f => { %>
+            <tr data-tprm-party-finding="<%= f.id %>" data-tprm-finding-row-status="<%= f.status %>">
+              <td class="fh-nowrap"><%- sq(f.severity) %><%= f.severityLabel %></td>
+              <td><b class="sp-strong"><%= f.title %></b><% if (f.status !== 'open') { %> <span class="fh-muted">(closed)</span><% } %><% if (f.description) { %><span class="fh-s"><%= f.description.length > 220 ? f.description.slice(0, 219) + '…' : f.description %></span><% } %></td>
+              <td data-label="From" class="fh-muted"><%= f.from %></td>
+              <td data-label="Raised" class="fh-nowrap"><%= P.fmt.short(f.created_at) %><span class="fh-s"><%= f.by %></span></td>
+              <td data-label="Supplier sees it"><%= f.shared ? 'Shared' : 'Not shared' %></td>
+              <td class="fh-do"><a href="<%= P.base %>?tab=findings&amp;part=manage#finding-item-<%= f.id %>">View</a></td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+      <% } %>
+    </div>
+
+    <div class="fh-box" id="conditions-list" data-tprm-conditions-box>
+      <div class="fh-box-head"><h2 class="fh-h2">Conditions</h2>
+        <p class="fh-cap"><%= C ? (C.tracked ? C.met + ' of ' + C.total + ' met' : C.waiting ? 'In the issued recommendation, version ' + C.version + '; followed up once the client decides with conditions' : 'Not followed up: the client did not decide with conditions') : 'What the supplier or the client must do before or after onboarding' %></p></div>
+      <% if (!C) { %><p class="fh-empty" data-tprm-conditions-none>None yet. Conditions are written into the recommendation; each one can point at the finding it fixes.</p><% } else { %>
+      <table class="fh-table sp-conds">
+        <thead><tr><th scope="col">Condition</th><th scope="col">Who</th><th scope="col">Due</th><th scope="col">Linked finding</th><th scope="col">Now</th></tr></thead>
+        <tbody>
+          <% C.rows.forEach(c => { %>
+            <tr data-tprm-conditions-row="<%= c.id %>">
+              <td><%= c.description %></td>
+              <td data-label="Who"><%= c.who %></td>
+              <td data-label="Due" class="fh-nowrap<%= c.late ? ' fh-late' : '' %>"><%= c.due ? tpf.day(c.due) : 'No date' %></td>
+              <td data-label="Linked finding" class="fh-muted"><%= c.linked || 'Not linked' %></td>
+              <td data-label="Now"><%= c.status %><span class="fh-s"><%= c.evidence %></span><% if (C.tracked) { %><a class="fh-s" href="<%= P.base %>?tab=findings&amp;part=conditions#condition-<%= c.id %>">Follow up</a><% } %></td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+      <% } %>
+    </div>
+  </div>
+  <div>
+    <div class="fh-box rg-side" data-tprm-severity>
+      <div class="fh-box-head"><h2 class="fh-h2">By severity</h2><p class="fh-cap">Open findings</p>
+        <div class="sp-sev">
+          <% P.severity.rows.forEach(r => { %><div><span><%= r.label %></span><span class="sp-sev-bar"><% if (r.n) { %><i style="width:<%= Math.round(r.n / P.severity.max * 100) %>%;background:<%= P.tierColours[r.key] %>"></i><% } %></span><span class="fh-r"><%= r.n %></span></div><% }) %>
+        </div>
+      </div>
+    </div>
+    <div class="fh-box rg-side" data-tprm-still-to-decide>
+      <div class="fh-box-head"><h2 class="fh-h2">Still to decide</h2>
+        <% if (P.stillToDecide.findings) { %>
+          <p class="sp-p">Brevis suggested <%= P.stillToDecide.findings %> finding<%= P.stillToDecide.findings === 1 ? '' : 's' %><%= P.stillToDecide.unreviewed ? ' on the ' + P.stillToDecide.unreviewed + ' answers without a conclusion' : '' %>. They appear here only once you accept them on the Answers tab.</p>
+          <a href="<%= P.base %>?tab=answers#questionnaire-answers">Go to the answers</a>
+        <% } else { %><p class="fh-cap">No Brevis finding is waiting for your decision.</p><% } %>
+      </div>
+    </div>
+  </div>
+</div>
+
+<% if (ep) { %>
+<details class="fh-box sp-more" id="findings-manage"<%= openManage ? ' open' : '' %> data-tprm-findings-manage>
+  <summary class="fh-box-head"><h2 class="fh-h2">Files and findings in full</h2><p class="fh-cap">Upload files, add or change findings, share them with the supplier, share files with the client</p></summary>
+  <div class="fh-pad sp-stack">
+    <%- include('tprm_assessment_evidence', { actionLabels }) %>
+    <% if (typeof dataLocationPanel !== 'undefined' && dataLocationPanel) { %><%- include('tprm_data_location', { dataLocationBase: aHref }) %><% } %>
+  </div>
+</details>
+<% } %>
+<% if (dp && dp.conditions) { Object.assign(actionLabels, dp.conditions.eventLabels || {}); %>
+<details class="fh-box sp-more" id="conditions-follow"<%= openFollow ? ' open' : '' %> data-tprm-conditions-follow>
+  <summary class="fh-box-head"><h2 class="fh-h2">Follow up the conditions</h2><p class="fh-cap">Check the evidence sent, ask for changes, waive a condition, and the supplier's evidence link</p></summary>
+  <div class="fh-pad sp-stack"><%- include('tprm_assessment_conditions') %></div>
+</details>
+<% } %>
+<% } %>

@@ -11,12 +11,31 @@ const ORIGIN = 'http://tprm.fixture';
 const BASE = '/tprm/clients/1/third-parties/2/assessments/3';
 let browser;
 
-function bench(ids, { prefix = '' } = {}) {
-  const items = ids.map(id => `<li><a class="tpw-item" href="#answer-${id}" data-tprm-answer-item="Q-${id}" data-tprm-answer-id="${id}">${prefix}Q-${id}</a></li>`).join('');
-  const panes = ids.map(id => `<section data-tprm-answer-pane="${id}"><h3>${prefix}Answer ${id}</h3>
-    <a href="${BASE}?step=review&amp;answers=all&amp;raise=${id}#answer-${id}" data-tprm-raise-finding>Raise finding</a>
-    <a href="${BASE}?step=review#answer-${ids[0]}" data-tprm-jump>Back to first</a></section>`).join('');
-  return `<div data-tprm-workbench><ul>${items}</ul><div class="tpw-panes">${panes}</div></div><p hidden data-tprm-keys>Keys</p>`;
+function table(ids, { prefix = '', concluded = [] } = {}) {
+  const rows = ids.map(id => {
+    const done = concluded.includes(id);
+    return `<li class="sp-at-row" id="answer-${id}" data-tprm-answer-row="Q-${id}" data-tprm-answer-id="${id}" data-tprm-answer-conclusion="${done ? 'satisfactory' : 'not_reviewed'}">
+    <span class="sp-at-tick">${done ? '' : `<input type="checkbox" checked hidden data-tprm-bulk-tick="${id}">`}</span>
+    <details class="sp-at-item" data-tprm-answer-pane="${id}"><summary class="sp-at-sum"><span>${prefix}Q-${id}</span><span data-tprm-item-conclusion="${done ? 'satisfactory' : 'not_reviewed'}">${done ? 'Satisfactory' : 'No conclusion yet'}</span></summary>
+      <form method="POST" action="${BASE}/questionnaire/answers/${id}/review" data-tprm-conclusion-form data-tprm-json="${BASE}/questionnaire/answers/${id}/conclusion.json">
+        <input type="hidden" name="row_version" value="1">
+        <label><input type="radio" name="conclusion" value="satisfactory" data-tprm-key="1"> Satisfactory</label>
+        <label><input type="radio" name="conclusion" value="partially_satisfactory" data-tprm-key="2"> Partly satisfactory</label>
+        <label><input type="radio" name="conclusion" value="unsatisfactory" data-tprm-key="3"> Unsatisfactory</label>
+        <textarea name="comment"></textarea><span data-tprm-save-state></span></form>
+      <a href="${BASE}?step=review&amp;raise=${id}#answer-${id}" data-tprm-raise-finding>Raise a finding</a>
+    </details>
+    <div class="sp-at-do">${done ? `<a href="${BASE}?step=review&amp;open=${id}#answer-${id}" data-tprm-row-change>Change</a>`
+    : `<form method="POST" action="${BASE}/ai-suggestions/${id}/accept" data-tprm-row-accept="${id}"><button type="submit">Accept Brevis</button></form>`}</div></li>`;
+  }).join('');
+  const open = ids.filter(id => !concluded.includes(id));
+  return `<div data-tprm-answer-table>
+    ${open.length ? '' : '<!--'}<form method="POST" action="${BASE}/ai-suggestions/accept-many" data-tprm-bulk-accept-form>
+      <input type="hidden" name="_tp_confirm_title" value="Accept Brevis for ${open.length} answers?"><input type="hidden" name="_tp_confirm_action" value="Accept ${open.length}">
+      ${open.map(id => `<input type="hidden" name="ids" value="${id}" data-tprm-bulk-id="${id}">`).join('')}
+      <label hidden data-tprm-bulk-all><input type="checkbox" checked> <span data-tprm-bulk-count>${open.length} selected</span></label>
+      <button type="submit" data-tprm-bulk-accept>Accept Brevis for ${open.length}</button></form>${open.length ? '' : '-->'}
+    <ol>${rows}</ol><span hidden data-tprm-keys>Keys</span></div>`;
 }
 
 function page(main, { toast = false } = {}) {
@@ -41,7 +60,9 @@ async function fixture(routes) {
   return { p, seen, errors };
 }
 
-const current = p => p.evaluate(() => (document.querySelector('[data-tprm-answer-pane].is-current') || {}).getAttribute?.('data-tprm-answer-pane') || null);
+const current = p => p.evaluate(() => (document.querySelector('[data-tprm-answer-row].is-current') || {}).getAttribute?.('data-tprm-answer-id') || null);
+const isOpen = (p, id) => p.$eval(`[data-tprm-answer-pane="${id}"]`, el => el.open);
+const postedIds = p => p.$$eval('[data-tprm-bulk-accept-form] input[name="ids"]', els => els.map(e => e.value));
 
 test.before(async () => {
   const macChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -51,31 +72,58 @@ test.before(async () => {
 });
 test.after(async () => { await browser?.close(); });
 
-test('Raise finding on Review of answers opens the page with the finding form instead of only reselecting the answer', async () => {
-  const { p, seen } = await fixture(u => (u.searchParams.get('raise') ? page(`<form data-raise-form>Finding form for ${u.searchParams.get('raise')}</form>`) : page(bench(['5', '6']))));
+test('the answers table: the row in the address opens in place, and Raise a finding opens the page with the finding form', async () => {
+  const { p, seen } = await fixture(u => (u.searchParams.get('raise') ? page(`<form data-raise-form>Finding form for ${u.searchParams.get('raise')}</form>`) : page(table(['5', '6']))));
   try {
-    await p.goto(`${ORIGIN}${BASE}?step=review&answers=all#answer-6`, { waitUntil: 'load' });
+    await p.goto(`${ORIGIN}${BASE}?step=review#answer-6`, { waitUntil: 'load' });
     assert.equal(await current(p), '6');
+    assert.equal(await isOpen(p, '6'), true, 'the row in the address is open');
+    assert.equal(await isOpen(p, '5'), false);
     await Promise.all([p.waitForNavigation(), p.click('[data-tprm-answer-pane="6"] [data-tprm-raise-finding]')]);
-    assert.ok(seen.some(s => s.includes('raise=6')), 'the raise page is requested');
+    assert.ok(seen.some(x => x.includes('raise=6')), 'the raise page is requested');
     assert.ok(await p.$('[data-raise-form]'), 'the finding form is shown');
   } finally { await p.close(); }
 });
 
-test('an answer link on the same step and filter still just selects that answer', async () => {
-  const { p, seen } = await fixture(() => page(bench(['5', '6'])));
+test('the answers table: Change opens the row in place, and an answer address opens its row without a new page load', async () => {
+  const { p, seen } = await fixture(() => page(table(['5', '6'], { concluded: ['6'] })));
   try {
-    await p.goto(`${ORIGIN}${BASE}?step=review&answers=all#answer-6`, { waitUntil: 'load' });
-    await p.click('[data-tprm-answer-pane="6"] [data-tprm-jump]');
-    assert.equal(await current(p), '5');
+    await p.goto(`${ORIGIN}${BASE}?step=review`, { waitUntil: 'load' });
+    await p.click('[data-tprm-row-change]');
+    assert.equal(await isOpen(p, '6'), true);
+    assert.equal(await current(p), '6');
+    assert.equal(await p.evaluate(() => document.activeElement.getAttribute('value')), 'satisfactory', 'the conclusion is ready to change');
+    await p.evaluate(() => { location.hash = '#answer-5'; });
+    await p.waitForFunction(() => document.querySelector('[data-tprm-answer-pane="5"]').open);
     assert.equal(seen.length, 1, 'no new page load');
   } finally { await p.close(); }
 });
 
-test('after an in-app page swap the answer list responds again and the old page does not take the clicks', async () => {
-  const { p, errors } = await fixture(() => page(bench(['5', '6'])));
+test('the answers table: ticks choose what Accept Brevis for N sends, and the count follows', async () => {
+  const { p, errors } = await fixture(() => page(table(['5', '6', '7'], { concluded: ['7'] })));
   try {
-    await p.goto(`${ORIGIN}${BASE}?step=review&answers=all`, { waitUntil: 'load' });
+    await p.goto(`${ORIGIN}${BASE}?step=review`, { waitUntil: 'load' });
+    assert.equal(await p.$$eval('[data-tprm-bulk-tick]', els => els.filter(e => !e.hidden).length), 2, 'ticks show once the script runs');
+    assert.deepEqual(await postedIds(p), ['5', '6']);
+    await p.click('[data-tprm-bulk-tick="6"]');
+    assert.deepEqual(await postedIds(p), ['5']);
+    assert.equal(await p.$eval('[data-tprm-bulk-accept]', el => el.textContent), 'Accept Brevis for 1');
+    assert.equal(await p.$eval('input[name="_tp_confirm_title"]', el => el.value), 'Accept Brevis for 1 answer?');
+    assert.equal(await p.$eval('[data-tprm-bulk-all] input', el => el.indeterminate), true);
+    await p.click('[data-tprm-bulk-all] input');
+    assert.deepEqual(await postedIds(p), ['5', '6'], 'ticking all takes every row shown');
+    await p.click('[data-tprm-bulk-all] input');
+    assert.deepEqual(await postedIds(p), []);
+    assert.equal(await p.$eval('[data-tprm-bulk-accept]', el => el.disabled), true, 'nothing to accept');
+    assert.deepEqual(errors, []);
+  } finally { await p.close(); }
+});
+
+test('after an in-app page swap the answers table responds again: J and K move, the keys hint shows, and the old page does not take the keys', async () => {
+  const { p, errors } = await fixture(() => page(table(['5', '6'])));
+  try {
+    await p.goto(`${ORIGIN}${BASE}?step=review`, { waitUntil: 'load' });
+    await p.keyboard.press('j');
     assert.equal(await current(p), '5');
     await p.evaluate(html => {
       const main = document.querySelector('.main');
@@ -83,16 +131,16 @@ test('after an in-app page swap the answer list responds again and the old page 
       next.className = 'main';
       next.innerHTML = html;
       main.replaceWith(next);
-      history.pushState({}, '', location.pathname + '?step=review&answers=all&raise=6#answer-6');
+      history.pushState({}, '', location.pathname + '?step=review#answer-6');
       document.dispatchEvent(new CustomEvent('app:page-swapped'));
-    }, bench(['5', '6', '7'], { prefix: 'New ' }));
-    assert.equal(await current(p), '6', 'the swapped page selects the answer in the address');
+    }, table(['5', '6', '7'], { prefix: 'New ' }));
+    assert.equal(await current(p), '6', 'the swapped page opens the answer in the address');
     assert.equal(await p.$eval('[data-tprm-keys]', el => el.hidden), false, 'the keyboard hint is shown again');
-    await p.click('[data-tprm-answer-item][data-tprm-answer-id="7"]');
+    await p.keyboard.press('j');
     assert.equal(await current(p), '7');
     await p.keyboard.press('k');
     assert.equal(await current(p), '6');
-    assert.equal(await p.$$eval('[data-tprm-answer-pane].is-current', els => els.length), 1);
+    assert.equal(await p.$$eval('[data-tprm-answer-row].is-current', els => els.length), 1);
     assert.deepEqual(errors, []);
   } finally { await p.close(); }
 });
@@ -120,35 +168,55 @@ test('the live list filter ignores accents in the words typed and in the rows', 
   } finally { await p.close(); }
 });
 
-test('saving a conclusion in place updates the step menu count and the filter counts', async () => {
+test('keys on the answers table: 2 saves Partly satisfactory in place, the row and the step line follow; A accepts Brevis on the row', async () => {
   const p = await browser.newPage();
   const errors = [];
+  const posts = [];
   p.on('pageerror', e => errors.push(e.message));
   await p.setRequestInterception(true);
-  const pane = `<section data-tprm-answer-pane="5"><form data-tprm-conclusion-form data-tprm-json="${BASE}/answers/5/conclusion.json">
-    <input type="hidden" name="row_version" value="1"><label><input type="radio" name="conclusion" value="satisfactory"> Satisfactory</label>
-    <span data-tprm-save-state></span></form></section>`;
-  const main = `<nav data-tprm-steps><a data-tprm-step="review"><span class="tprm-rail-state"><span class="sr-only">In progress: </span><span data-tprm-unreviewed-note>3 answers without a conclusion</span>, 1 Brevis suggestion to decide</span></a></nav>
-    <nav data-tprm-answer-filters><a data-tprm-answer-filter="unexpected">Needs judgement<span class="tpa-filter-n"> 3</span></a><strong data-tprm-answer-filter-current="all">All<span class="tpa-filter-n"> 4</span></strong><a data-tprm-answer-filter="not_reviewed">No conclusion<span class="tpa-filter-n"> 3</span></a></nav>
-    <div data-tprm-workbench><ul><li><a data-tprm-answer-item="Q-5" data-tprm-answer-id="5" href="#answer-5"><span data-tprm-item-conclusion>Not reviewed</span></a></li></ul><div class="tpw-panes">${pane}</div></div>`;
+  const done = [];
+  const main = () => `<nav data-tprm-steps><a data-tprm-step="review"><span class="sp-step-fact"><span data-tprm-unreviewed-note>${3 - done.length} answers without a conclusion</span></span></a></nav>${table(['5', '6'], { concluded: done })}`;
+  let loads = 0;
   p.on('request', r => {
     const u = new URL(r.url());
     if (u.pathname === '/tprm.js') return r.respond({ status: 200, contentType: 'text/javascript', body: script });
     if (r.method() === 'POST') {
-      return r.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, message: 'Saved: Satisfactory',
-        answer: { id: 5, row_version: 2, conclusion: 'satisfactory', conclusion_label: 'Satisfactory', reviewed_line: null },
-        questionnaire: { id: 1, status: 'under_review', row_version: 4 }, blockers: { unreviewed: 2, unclosed: 0, unchecked: 0, unsent: 0 },
-        filterCounts: { unexpected: 3, ai: 0, all: 4, not_reviewed: 2 } }) });
+      posts.push(u.pathname);
+      if (u.pathname.endsWith('/accept')) {
+        done.push('6');
+        return r.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, message: 'Reviewer conclusion set from Brevis\'s suggestion: Satisfactory' }) });
+      }
+      if (u.pathname.endsWith('.json')) {
+        done.push('5');
+        return r.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, message: 'Saved: Partially satisfactory',
+          answer: { id: 5, row_version: 2, conclusion: 'partially_satisfactory', conclusion_label: 'Partially satisfactory', reviewed_line: 'A reviewer, 1 Jan 2030' },
+          questionnaire: { id: 1, status: 'under_review', row_version: 4 }, blockers: { unreviewed: 2, unclosed: 0, unchecked: 0, unsent: 0 } }) });
+      }
+      return r.respond({ status: 200, contentType: 'text/html', body: page('<p data-accepted>Accepted</p>') });
     }
-    return r.respond({ status: 200, contentType: 'text/html', body: page(main) });
+    if (r.isNavigationRequest()) loads += 1;
+    return r.respond({ status: 200, contentType: 'text/html', body: page(main()) });
   });
   try {
-    await p.goto(`${ORIGIN}${BASE}?step=review&answers=all`, { waitUntil: 'load' });
-    await p.click('[data-tprm-answer-pane="5"] input[value="satisfactory"]');
+    await p.goto(`${ORIGIN}${BASE}?step=review`, { waitUntil: 'load' });
+    await p.keyboard.press('j');
+    await p.keyboard.press('2');
     await p.waitForFunction(() => document.querySelector('[data-tprm-unreviewed-note]').textContent.startsWith('2 '), { timeout: 5000 });
-    assert.equal(await p.$eval('[data-tprm-steps] .tprm-rail-state', el => el.textContent), 'In progress: 2 answers without a conclusion, 1 Brevis suggestion to decide');
-    assert.equal(await p.$eval('[data-tprm-answer-filter="not_reviewed"] .tpa-filter-n', el => el.textContent), ' 2');
-    assert.equal(await p.$eval('[data-tprm-answer-filter-current="all"] .tpa-filter-n', el => el.textContent), ' 4');
+    assert.equal(await isOpen(p, '5'), true, 'the row opens to show the saved conclusion');
+    assert.equal(await p.$eval('[data-tprm-answer-row="Q-5"] [data-tprm-item-conclusion]', el => el.textContent), 'Conclusion: Partly satisfactory');
+    assert.equal(await p.$eval('[data-tprm-answer-row="Q-5"]', el => el.getAttribute('data-tprm-answer-conclusion')), 'partially_satisfactory');
+    assert.equal(await p.$('[data-tprm-row-accept="5"]'), null, 'a concluded row has no Accept Brevis');
+    assert.deepEqual(await postedIds(p), ['6'], 'nor is it in Accept Brevis for N');
+    assert.equal(await p.$eval('[data-tprm-bulk-accept]', el => el.textContent), 'Accept Brevis for 1');
+    assert.match(await p.$eval('[data-tprm-answer-row="Q-5"] [data-tprm-save-state]', el => el.textContent), /Partly satisfactory, by A reviewer, 1 Jan 2030\. Saved\./);
+    await p.keyboard.press('j');
+    await p.keyboard.press('a');
+    await p.waitForFunction(() => document.querySelector('[data-tprm-answer-row="Q-6"]').getAttribute('data-tprm-answer-conclusion') === 'satisfactory', { timeout: 5000 });
+    assert.ok(posts.includes(`${BASE}/ai-suggestions/6/accept`), 'A sends the row\'s Accept Brevis');
+    assert.equal(loads, 1, 'accepted in place, the reviewer stays where they were');
+    assert.equal(await current(p), '6');
+    assert.equal(await p.$('[data-tprm-bulk-accept-form]'), null, 'nothing left for Accept Brevis for N');
+    assert.equal(await p.$eval('[data-tprm-unreviewed-note]', el => el.textContent), '1 answers without a conclusion');
     assert.deepEqual(errors, []);
   } finally { await p.close(); }
 });

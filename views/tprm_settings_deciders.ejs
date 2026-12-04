@@ -1,0 +1,30 @@
+<%- include('partials/header', { title: 'Who confirms and issues · Third-party risk', user, active }) %>
+<% const csrf = typeof csrfToken !== 'undefined' ? csrfToken : ''; %>
+<div class="page-head" data-tprm-deciders-settings>
+  <div>
+    <a class="text-xs tpu-back" href="/tprm/settings">← Settings</a>
+    <h1 class="page-title tpu-mt-6">Who confirms and issues</h1>
+    <div class="page-subtitle">Choose who can confirm a third party's criticality and issue its recommendation.</div>
+    <details class="tprm-how"><summary>How this works</summary>
+      <p>The lead is the review lead named in the assessment details. A manager can always confirm the criticality and issue a recommendation.</p>
+      <p>When this is on, a consultant who is not the lead can still scope the assessment and write the recommendation draft. The lead or a manager confirms the criticality and issues the draft. If no lead is set, only a manager can.</p>
+    </details>
+  </div>
+</div>
+
+<div class="panel tpu-narrow">
+  <div class="panel-head"><h2>Criticality and recommendations</h2></div>
+  <form method="POST" action="/tprm/settings/confirm-and-issue" class="panel-pad tpu-form" data-tprm-deciders-form>
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <input type="hidden" name="row_version" value="<%= setting.rowVersion %>">
+    <div>
+      <label class="tpu-row">
+        <input type="checkbox" name="lead_or_manager_decides" value="1" <%= setting.enabled ? 'checked' : '' %> data-tprm-lead-or-manager>
+        <%= label %>
+      </label>
+      <div class="meta text-xs">Off by default: anyone who can manage third parties confirms the criticality, and the author issues the recommendation. On: only the assessment's lead or a manager can do either.</div>
+    </div>
+    <div class="tpu-end"><button class="btn btn-primary" type="submit" data-tprm-deciders-save>Save</button></div>
+  </form>
+</div>
+<%- include('partials/footer') %>

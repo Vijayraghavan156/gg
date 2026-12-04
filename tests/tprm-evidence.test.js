@@ -236,8 +236,10 @@ test('download: firm users with access only; another client, firm or a client us
   const page = await client.get(aBase(ws, target.tp, target.a) + '?step=evidence');
   assert.match(page.text, new RegExp(`data-tp-preview="[^"]*/evidence/${pdfRow.id}/download\\?inline=1"`));
   assert.doesNotMatch(page.text, new RegExp(`data-tp-preview="[^"]*/evidence/${row.id}/download`), 'no preview link for a text file');
-  assert.match(page.text, /The client can open it in the portal once the recommendation is issued\. A released file can no longer be deleted\./, 'the release question says when the client sees the file');
+  assert.match(page.text, /The client can open it in the portal once the recommendation is issued\. A file shared with the client can no longer be deleted\./, 'the release question says when the client sees the file');
   assert.doesNotMatch(page.text, /will see it in the portal/);
+  assert.match(page.text, /data-tprm-release>Share with the client<\/button>/);
+  assert.doesNotMatch(page.text, /[Rr]eleased? to (the )?client|released file/, 'files the client can see are called shared with the client');
 
   for (const wrong of [
     `${aBase(otherWs, target.tp, target.a)}/evidence/${row.id}/download`,
@@ -296,12 +298,14 @@ test('release is file by file and one-way; a released file cannot be deleted (ro
 
   const page = await client.get(`${base}?step=evidence`);
   assert.match(page.text, new RegExp(`data-tprm-evidence-row="${keep.id}"[\\s\\S]*?data-tprm-released`));
+  assert.match(page.text, /data-tprm-evidence-count>[^<]*1 shared with the client/);
+  assert.match(decodeURIComponent(released.location).replace(/\+/g, " "), /shared with the client/);
   assert.doesNotMatch(page.text.slice(page.text.indexOf(`data-tprm-evidence-row="${keep.id}"`), page.text.indexOf(`data-tprm-evidence-row="${internal.id}"`)),
     /data-tprm-delete/, 'no delete button on a released file');
 
   const refused = await client.post(`${base}/evidence/${keep.id}/delete`, { row_version: String(row.row_version) });
   assert.equal(refused.status, 409);
-  assert.match(refused.text, /released to the client, so it cannot be deleted/);
+  assert.match(refused.text, /is shared with the client, so it cannot be deleted/);
   assert.ok(await evidenceRow(keep.id), 'the row stays');
   assert.ok(fs.existsSync(storedFile(row)), 'and so does the file');
   await assert.rejects(ev.deleteEvidence(db, await managerActor(ws), target.tp, target.a, keep.id, { row_version: String(row.row_version) }),
@@ -393,7 +397,7 @@ test('findings: add, edit and remove, citing files of the same assessment only',
 
   const page = await allSteps(client, base);
   assert.match(page.text, /No supplier access review/);
-  assert.match(page.text, /A\.5\.20/);
+  assert.doesNotMatch(page.text, /A\.5\.20/, 'no ISO control reference on the firm pages');
   assert.match(page.text, /data-tprm-history-action="finding.added"/, 'History shows the event');
   assert.equal((await client.get(`${base}/findings/${finding.id}/edit`)).status, 200);
   assert.equal((await client.get(`${aBase(otherWs, elsewhere.tp, elsewhere.a)}/findings/${finding.id}/edit`)).status, 404, 'another client\'s URL');
@@ -556,7 +560,7 @@ test('one confirmation: a confirmable form posted unconfirmed changes nothing an
 test('an ISO certificate uploaded as evidence counts in the Assurance panel with its expiry; insurance with no answer says Not answered yet', async () => {
   const ws = await tprmClient('Evidence Certificate Client');
   const target = await assessmentFor(ws);
-  const tpUrl = `/tprm/clients/${ws}/third-parties/${target.tp}`;
+  const tpUrl = `/tprm/clients/${ws}/third-parties/${target.tp}?tab=documents`;
   let page = await client.get(tpUrl);
   assert.match(page.text, /data-tprm-assurance-iso><dt>ISO 27001<\/dt><dd>Not provided</);
   assert.match(page.text, /data-tprm-assurance-insurance="not_answered"><dt>Cyber insurance<\/dt><dd>Not answered yet</, 'no questionnaire yet: not answered, not "not asked"');
@@ -578,9 +582,7 @@ test('an ISO certificate uploaded as evidence counts in the Assurance panel with
 
   page = await client.get(tpUrl);
   assert.match(page.text, /data-tprm-assurance-iso><dt>ISO 27001<\/dt><dd>Valid to [^<]*, uploaded as evidence</);
-  assert.match(page.text, /data-tprm-party-next[\s\S]*?ISO 27001 certificate expires/);
-  const register = await client.get(`/tprm/clients/${ws}`);
-  assert.match(register.text, /<b>1<\/b><span>Third parties with a document expiring<\/span>/, (register.text.match(/.{0,200}document expiring/) || [''])[0]);
+  assert.match((await client.get(tpUrl.replace('?tab=documents', ''))).text, /data-tprm-todo[\s\S]*?ISO 27001 certificate expires/);
   const evidence = await client.get(`${aBase(ws, target.tp, target.a)}?step=evidence`);
   assert.match(evidence.text, /data-tprm-evidence-kind="iso27001_certificate">ISO 27001 certificate, expires /);
 });

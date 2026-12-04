@@ -111,10 +111,10 @@ test('add, view and edit a third party; every change writes an event in its chai
   assert.equal(stored.next_due_date, null, 'in use and never assessed: no due date is invented, it is not assessed yet');
   assert.equal(stored.row_version, 1);
 
-  const detail = await client.get(`/tprm/clients/${ws}/third-parties/${id}`);
+  const detail = await client.get(`/tprm/clients/${ws}/third-parties/${id}?tab=services`);
   assert.equal(detail.status, 200);
   assert.match(detail.text, /Acme Cloud/);
-  assert.match(detail.text, /Tier needed/);
+  assert.match(detail.text, /data-tprm-tier="none">[\s\S]*?Not set</);
   assert.match(detail.text, /data-tprm-services-empty/);
 
   const edit = await client.get(`/tprm/clients/${ws}/third-parties/${id}/edit`);
@@ -149,10 +149,10 @@ test('invalid input is refused with the reasons and nothing is saved', async () 
   });
   assert.equal(bad.status, 400);
   assert.match(bad.text, /data-tprm-form-errors/);
-  assert.match(bad.text, /Name is required/);
-  assert.match(bad.text, /Status must be Proposed, In use or Exited/);
-  assert.match(bad.text, /Last assessment date must be a date written YYYY-MM-DD/);
-  assert.match(bad.text, /Contact email is not a valid email address/);
+  assert.match(bad.text, /Give their name\./);
+  assert.match(bad.text, /Choose Not in use yet or Already in use\./);
+  assert.match(bad.text, /Last assessed must be a date written YYYY-MM-DD/);
+  assert.match(bad.text, /Their email is not a valid email address/);
   const future = await client.post(`/tprm/clients/${ws}/third-parties`, { name: 'Future Co', status: 'in_use', last_assessment_date: '2999-01-01' });
   assert.equal(future.status, 400);
   assert.match(future.text, /cannot be in the future/);
@@ -249,7 +249,7 @@ test('services: add, edit and remove, each recorded in the third party\'s chain;
   const staleRemove = await client.post(`/tprm/clients/${ws}/third-parties/${id}/services/${service.id}/remove`, { row_version: '1' });
   assert.equal(staleRemove.status, 409);
 
-  const detail = await client.get(`/tprm/clients/${ws}/third-parties/${id}`);
+  const detail = await client.get(`/tprm/clients/${ws}/third-parties/${id}?tab=services`);
   assert.match(detail.text, new RegExp(`data-tprm-service="${service.id}"`));
   assert.match(detail.text, /Monthly payroll and reimbursements/);
 
@@ -261,7 +261,7 @@ test('services: add, edit and remove, each recorded in the third party\'s chain;
   assert.deepEqual(history.map(e => e.action), ['third_party.created', 'service.added', 'service.updated', 'service.removed']);
   assert.equal(history[1].after_state.service_id, service.id);
   assert.deepEqual(history[2].after_state, { service_id: service.id, description: 'Monthly payroll and reimbursements', data_access: null,
-    hosting_countries: null, contract_start: null, contract_end: null, notice_period_days: 60, annual_spend: null, spend_currency: null, sole_source: false });
+    hosting_countries: null, contract_start: null, contract_end: null, notice_period_days: 60, sole_source: false });
   assert.equal(history[3].before_state.description, 'Monthly payroll and reimbursements');
   assert.deepEqual(await events.verifyChains(db, ws), []);
 });
@@ -431,7 +431,7 @@ test('client settings: label mapping and intervals drive the provisional tier an
   assert.equal((await db.prepare('SELECT row_version FROM tp_client_settings WHERE workspace_id=?').get(ws)).row_version, 2);
 });
 
-test('register filters and the "Due for reassessment" view', async () => {
+test('register filters, sorting and the old "Due for reassessment" address', async () => {
   const ws = await tprmClient('Register Filter Client');
   await client.post(`/tprm/clients/${ws}/settings`, { label: ['Gold', 'Bronze'], tier: ['high', 'low'], row_version: '1' });
   const now = await today(ws);
@@ -443,47 +443,44 @@ test('register filters and the "Due for reassessment" view', async () => {
   const exited = await addThirdParty(ws, { name: 'Exited Co', status: 'exited' });
   const ids = html => [...html.matchAll(/data-tprm-row="(\d+)"/g)].map(m => Number(m[1]));
 
-  const due = await client.get(`/tprm/clients/${ws}?view=due`);
+  for (const old of ['?view=due', '?due=due', '?due=upcoming']) {
+    const moved = await client.get(`/tprm/clients/${ws}${old}`);
+    assert.equal(moved.status, 302, old);
+    assert.equal(moved.location, `/tprm/clients/${ws}/reassessments`, old);
+  }
+  const due = await client.get(`/tprm/clients/${ws}/reassessments`);
   assert.equal(due.status, 200);
-  assert.match(due.text, /data-tprm-view="due"/);
-  assert.deepEqual(ids(due.text).sort(), [dueNoDate, overdue].sort(), 'in use, due today or earlier, or no date');
-  assert.match(due.text, /Due for reassessment \(2\)/);
+  const needs = [...due.text.matchAll(/data-tprm-reassess-row="(\d+)" data-tprm-reassess-group="needs"/g)].map(m => Number(m[1]));
+  assert.deepEqual(needs.sort(), [dueNoDate, overdue].sort(), 'in use, due today or earlier, or no date');
+  assert.match(due.text, /data-tprm-reassess-row="\d+" data-tprm-reassess-group="coming"/);
 
   const register = await client.get(`/tprm/clients/${ws}`);
-  assert.deepEqual(ids(register.text).sort(), [dueNoDate, overdue, notDue, proposed].sort(), 'exited third parties are hidden by default');
-  assert.match(register.text, /data-tprm-exited-hidden/);
-  assert.match(register.text, /1 exited third party is hidden/);
-  assert.match(register.text, /<option value="">Current \(not exited\)<\/option>/);
-  assert.deepEqual(ids((await client.get(`/tprm/clients/${ws}?status=all`)).text).sort(),
-    [dueNoDate, overdue, notDue, proposed, exited].sort(), '"All" shows them');
-  assert.deepEqual(ids((await client.get(`/tprm/clients/${ws}?status=proposed`)).text), [proposed]);
-  assert.deepEqual(ids((await client.get(`/tprm/clients/${ws}?status=exited`)).text), [exited]);
-  assert.deepEqual(ids((await client.get(`/tprm/clients/${ws}?tier=low`)).text), [notDue]);
-  assert.deepEqual(ids((await client.get(`/tprm/clients/${ws}?tier=none`)).text), [], 'the exited one is hidden by default');
-  assert.deepEqual(ids((await client.get(`/tprm/clients/${ws}?tier=none&status=all`)).text), [exited]);
-  assert.deepEqual(ids((await client.get(`/tprm/clients/${ws}?due=due`)).text).sort(), [dueNoDate, overdue].sort());
-  assert.deepEqual(ids((await client.get(`/tprm/clients/${ws}?due=not_due`)).text).sort(), [notDue, proposed].sort());
-  assert.deepEqual(ids((await client.get(`/tprm/clients/${ws}?due=not_due&status=all`)).text).sort(), [notDue, proposed, exited].sort());
-  assert.deepEqual(ids((await client.get(`/tprm/clients/${ws}?status=in_use&tier=high`)).text).sort(), [dueNoDate, overdue].sort());
-  assert.equal(ids((await client.get(`/tprm/clients/${ws}?status=bogus'--`)).text).length, 4, 'an unknown filter value is ignored (default view)');
-
-  assert.deepEqual(ids((await client.get(`/tprm/clients/${ws}?q=overdue`)).text), [overdue], 'search matches the name, case-insensitive');
-  assert.deepEqual(ids((await client.get(`/tprm/clients/${ws}?q=Bronze`)).text), [notDue], 'search matches the client label');
-  assert.deepEqual(ids((await client.get(`/tprm/clients/${ws}?q=${encodeURIComponent('100%_')}`)).text), [], 'LIKE wildcards in the search are literal');
+  assert.deepEqual(ids(register.text).sort(), [dueNoDate, overdue, notDue, proposed].sort(), 'ended third parties are hidden by default');
+  assert.match(register.text, /data-tprm-exited-hidden>1 ended third party not shown/);
+  assert.match(register.text, /<option value="" selected>In use and not yet<\/option>/);
+  for (const [q, want] of [['status=all', [dueNoDate, overdue, notDue, proposed, exited]], ['use=all', [dueNoDate, overdue, notDue, proposed, exited]],
+    ['status=proposed', [proposed]], ['use=proposed', [proposed]], ['use=exited', [exited]], ['tier=low', [notDue]], ['tier=none', []],
+    ['tier=none&use=all', [exited]], ['use=in_use&tier=high', [dueNoDate, overdue]], ["status=bogus'--", [dueNoDate, overdue, notDue, proposed]],
+    ['q=overdue', [overdue]], ['q=Bronze', [notDue]], [`q=${encodeURIComponent('100%_')}`, []], ['stage=not_started', [dueNoDate, overdue, notDue, proposed]],
+    ['stage=decided', []], ['lead=none', [dueNoDate, overdue, notDue, proposed]]]) {
+    assert.deepEqual(ids((await client.get(`/tprm/clients/${ws}?${q}`)).text).sort(), want.sort(), q);
+  }
   assert.deepEqual(ids((await client.get(`/tprm/clients/${ws}?sort=name&dir=desc`)).text), [notDue, proposed, overdue, dueNoDate], 'sorted by name, descending');
-  assert.deepEqual(ids((await client.get(`/tprm/clients/${ws}?sort=last_assessed&dir=asc`)).text).slice(-2), [overdue, notDue], 'never assessed first, then oldest');
+  assert.deepEqual(ids((await client.get(`/tprm/clients/${ws}?sort=tier`)).text).slice(-1), [notDue], 'Low last');
   assert.equal(ids((await client.get(`/tprm/clients/${ws}?sort=bogus;drop`)).text).length, 4, 'an unknown sort column is ignored');
   const sorted = (await client.get(`/tprm/clients/${ws}?sort=name&dir=asc&q=co`)).text;
-  assert.match(sorted, /data-tp-sort="name" aria-sort="ascending"/);
+  assert.match(sorted, /aria-sort="ascending" data-tprm-sort="name"/);
+  assert.match(sorted, /data-tprm-sorted-by>Sorted by third party, A to Z</);
   assert.match(sorted, /name="q" value="co"/);
-  assert.match(sorted, /data-tp-list-count data-tp-total="5">Showing 3 of 5</);
+  assert.match(sorted, /data-tprm-list-count data-tprm-total="3">Showing 1 to 3 of 3/);
+  assert.match(register.text, /data-tprm-sorted-by>Sorted by next date, soonest first</);
 });
 
 test('changing the label mapping or intervals recalculates third parties not yet assessed, never assessed ones', async () => {
   const ws = await tprmClient('Register Recalculation Client');
   let res = await client.post(`/tprm/clients/${ws}/settings`, { label: ['Gold'], tier: ['high'], row_version: '1' });
   assert.equal(res.status, 302);
-  assert.match(decodeURIComponent(res.location), /Settings saved · 0 third parties not yet assessed have a new tier or due date/);
+  assert.match(decodeURIComponent(res.location), /Settings saved · 0 third parties not yet assessed have a new criticality or due date/);
   const now = await today(ws);
   const last = placement.addMonths(now, -1);
   const gold = await addThirdParty(ws, { name: 'Gold Co', client_label: 'Gold', last_assessment_date: last });
@@ -499,7 +496,7 @@ test('changing the label mapping or intervals recalculates third parties not yet
     label: ['Gold', 'Silver'], tier: ['low', 'medium'], interval_months_low: '2', row_version: '2',
   });
   assert.equal(res.status, 302);
-  assert.match(decodeURIComponent(res.location), /Settings saved · 3 third parties not yet assessed have a new tier or due date/,
+  assert.match(decodeURIComponent(res.location), /Settings saved · 3 third parties not yet assessed have a new criticality or due date/,
     'the count updated is shown after saving');
 
   const g = await row(gold);
@@ -522,8 +519,8 @@ test('changing the label mapping or intervals recalculates third parties not yet
   assert.equal(event.after_state.current_tier, 'low');
   assert.equal(event.after_state.next_due_date, placement.addMonths(last, 2));
   assert.equal((await chain(ws, silver)).slice(-1)[0].action, 'third_party.placement_recalculated');
-  const page = await client.get(`/tprm/clients/${ws}/third-parties/${gold}`);
-  assert.match(page.text, /Tier or due date recalculated after a client settings change<\/strong>\s*<span class="meta"> · current tier, next due date<\/span>/,
+  const page = await client.get(`/tprm/clients/${ws}/third-parties/${gold}?tab=history`);
+  assert.match(page.text, /The criticality and next review date were worked out again after the client settings changed/,
     'the history names the recalculation and the fields it changed');
   assert.deepEqual(await events.verifyChains(db, ws), [], 'the event chains still verify');
 
@@ -556,7 +553,7 @@ test('CSV import: template, preview with mapped tiers and due dates, one commit,
   assert.equal(preview.status, 200);
   assert.match(preview.text, /data-tprm-import-ok="1"/);
   assert.match(preview.text, /Ignored columns: Notes/);
-  assert.match(preview.text, /Tier needed: the label &#34;Gold&#34; is not mapped|Tier needed: the label "Gold" is not mapped/);
+  assert.match(preview.text, /Criticality not set: the label (&#34;|")Gold(&#34;|") is not matched/);
   assert.match(preview.text, /A third party with this name is already in the register/);
   assert.match(preview.text, /data-tprm-import-row="2"(?:(?!<\/tr>)[^])*data-tprm-import-due="overdue">Due 1 Mar 2025, \d+ days overdue</, 'a lapsed review (Core Banking Co) shows its real due date as overdue');
   assert.match(preview.text, /data-tprm-import-row="5"(?:(?!<\/tr>)[^])*data-tprm-import-due="not_assessed">Not assessed yet</, 'in use, never assessed');
@@ -565,7 +562,7 @@ test('CSV import: template, preview with mapped tiers and due dates, one commit,
 
   const commit = await client.post(`/tprm/clients/${ws}/import/commit`, fields);
   assert.equal(commit.status, 302);
-  assert.match(decodeURIComponent(commit.location), /Imported 5 third parties/);
+  assert.match(decodeURIComponent(commit.location), /Imported 4 third parties/);
   const rows = await db.prepare(`SELECT name, status, client_label, current_tier, tier_source, client_designated_critical,
       last_assessment_date::text AS last, next_due_date::text AS due, import_batch_id FROM tp_third_parties
     WHERE workspace_id=? AND import_batch_id IS NOT NULL ORDER BY id`).all(ws);
@@ -574,7 +571,6 @@ test('CSV import: template, preview with mapped tiers and due dates, one commit,
     ['Office Snacks', 'in_use', 'low', placement.addMonths(recent, 36)],
     ['New Analytics', 'proposed', 'critical', null],
     ['Comma, Quote "Ltd"', 'in_use', null, null],
-    ['Already Here Ltd', 'exited', null, null],
   ]);
   assert.equal(rows[0].tier_source, 'provisional_from_client_label');
   assert.equal(rows[0].client_designated_critical, true, 'a label mapped to Critical records the client designation');
@@ -582,21 +578,21 @@ test('CSV import: template, preview with mapped tiers and due dates, one commit,
   assert.equal(rows[0].last, '2024-03-01');
   const batch = await db.prepare('SELECT * FROM tp_import_batches WHERE id=?').get(Number(fields.batch_id));
   assert.equal(batch.status, 'committed');
-  assert.equal(batch.imported_count, 5);
+  assert.equal(batch.imported_count, 4);
   assert.ok(rows.every(r => r.import_batch_id === batch.id));
   const imported = await db.prepare(`SELECT action, after_state FROM tp_events WHERE workspace_id=? AND action='third_party.imported' ORDER BY id`).all(ws);
-  assert.equal(imported.length, 5, 'one event per imported third party');
+  assert.equal(imported.length, 4, 'one event per imported third party');
   assert.equal(imported[0].after_state.import_batch_id, batch.id);
   assert.equal(imported[0].after_state.file_line, 2);
   assert.deepEqual(await events.verifyChains(db, ws), []);
   assert.ok(await db.prepare(`SELECT 1 FROM audit_log WHERE action='tprm_third_parties_imported' AND workspace_id=?`).get(ws));
-  assert.equal(await count('SELECT COUNT(*) c FROM tp_third_parties WHERE workspace_id=?', ws), 6, 'duplicates are imported, not merged');
+  assert.equal(await count('SELECT COUNT(*) c FROM tp_third_parties WHERE workspace_id=?', ws), 5, 'duplicates are skipped by default');
 
   const again = await client.post(`/tprm/clients/${ws}/import/commit`, fields);
   assert.equal(again.status, 302);
   assert.match(decodeURIComponent(again.location), /already imported/);
-  assert.equal(await count('SELECT COUNT(*) c FROM tp_third_parties WHERE workspace_id=?', ws), 6, 're-committing the same preview adds nothing');
-  assert.equal(await count("SELECT COUNT(*) c FROM tp_events WHERE workspace_id=? AND action='third_party.imported'", ws), 5);
+  assert.equal(await count('SELECT COUNT(*) c FROM tp_third_parties WHERE workspace_id=?', ws), 5, 're-committing the same preview adds nothing');
+  assert.equal(await count("SELECT COUNT(*) c FROM tp_events WHERE workspace_id=? AND action='third_party.imported'", ws), 4);
 
   const lfVersion = csv.replace(/^﻿/, '').replace(/\r\n/g, '\n');
   const repeat = await previewCsv(ws, lfVersion, { filename: 'same-file-again.csv' });
@@ -676,9 +672,6 @@ test('CSV import: one bad row blocks the whole file; missing columns and empty f
   assert.match(bad.text, /data-tprm-import-row="2" data-tprm-row-state="warning"/, "a valid row with no label is only flagged: tier needed");
   assert.doesNotMatch(bad.text, /data-tprm-import-commit/, 'no commit is offered');
 
-  const noStatus = await previewCsv(ws, 'name,category\nNo Status Column Co,IT\n');
-  assert.equal(noStatus.status, 422);
-  assert.match(noStatus.text, /The file has no &#34;status&#34; column|The file has no "status" column/);
   const empty = await previewCsv(ws, 'name,status\n');
   assert.equal(empty.status, 422);
   assert.match(empty.text, /header row but no third parties/);
@@ -686,6 +679,19 @@ test('CSV import: one bad row blocks the whole file; missing columns and empty f
   assert.equal(notCsv.status, 400, 'the upload validation refuses a non-CSV file');
   assert.equal(await count('SELECT COUNT(*) c FROM tp_third_parties WHERE workspace_id=?', ws), 0);
   assert.equal(await count('SELECT COUNT(*) c FROM tp_import_batches WHERE workspace_id=?', ws), 0, 'a file that cannot be imported records no preview');
+
+  const noStatus = await previewCsv(ws, 'name,category\nNo Status Column Co,IT\n');
+  assert.equal(noStatus.status, 200, 'a missing status column is not an error');
+  assert.doesNotMatch(noStatus.text, /The file has no (&#34;|")status(&#34;|") column/);
+  assert.match(noStatus.text, /data-tprm-import-status-default>The file has no status column, so every row is set to In use/);
+  assert.match(noStatus.text, /<option value="in_use" selected>In use<\/option>/);
+  assert.doesNotMatch(noStatus.text, /Use status column in file/);
+  const asProposed = await client.post(`/tprm/clients/${ws}/import/preview`, { csv_b64: (noStatus.text.match(/name="csv_b64" value="([A-Za-z0-9_-]+)"/) || [])[1], filename: 'x.csv', default_status: 'proposed' });
+  assert.equal(asProposed.status, 200);
+  assert.match(asProposed.text, /every row is set to Not in use yet/);
+  const noStatusDone = await client.post(`/tprm/clients/${ws}/import/commit`, commitFields(asProposed.text));
+  assert.equal(noStatusDone.status, 302);
+  assert.equal((await db.prepare("SELECT status FROM tp_third_parties WHERE workspace_id=? AND name='No Status Column Co'").get(ws)).status, 'proposed');
 
   const forged = await client.post(`/tprm/clients/${ws}/import/commit`, { batch_id: '999999999', csv: 'name,status\nX,in_use' });
   assert.equal(forged.status, 404);
@@ -714,7 +720,7 @@ test('CSV import commit is atomic: a failure on any row leaves nothing behind', 
   assert.equal(await count('SELECT COUNT(*) c FROM tp_third_parties WHERE workspace_id=?', ws), 3);
 });
 
-test('a client with third-party risk and no ISO programme: the client menus open its third-party risk page, with Client setup one tab away', async () => {
+test('a client with third-party risk and no ISO programme: the client menus open its third-party risk page, with the client setup page linked from Client settings', async () => {
   const ws = await tprmClient('Only Third Party Risk Client');
   const iso = Number((await db.prepare(`INSERT INTO workspaces (firm_id,client_name,frameworks,engagement_outcome)
     VALUES (?,?,'["iso27001"]','certification_support')`).run(firmId, 'ISO And Third Party Risk Client')).lastInsertRowid);
@@ -725,11 +731,19 @@ test('a client with third-party risk and no ISO programme: the client menus open
   assert.doesNotMatch(page, new RegExp(`href="/workspaces/${ws}"`));
   assert.match(page, new RegExp(`href="/workspaces/${iso}"`), 'a client with ISO still opens on its client overview');
 
-  const register = await client.get(`/tprm/clients/${ws}`);
-  assert.equal(register.status, 200);
-  assert.match(register.text, new RegExp(`href="/workspaces/${ws}"[^>]*data-tprm-client-setup`));
-  assert.equal((await client.get(`/workspaces/${ws}`)).status, 200, 'Client setup opens the services page, where ISO can be switched on');
-  assert.doesNotMatch((await client.get(`/tprm/clients/${iso}`)).text, /data-tprm-client-setup/);
+  assert.equal((await client.get(`/tprm/clients/${ws}`)).status, 200);
+  const settings = await client.get(`/tprm/clients/${ws}/settings`);
+  assert.equal(settings.status, 200);
+  assert.match(settings.text, new RegExp(`href="/workspaces/${ws}" data-tprm-client-setup`));
+  assert.equal((await client.get(`/workspaces/${ws}`)).status, 200, 'the client setup page opens the services page, where ISO can be switched on');
+  assert.doesNotMatch((await client.get(`/tprm/clients/${iso}/settings`)).text, /data-tprm-client-setup/);
+  const consultant = await makeUser('register-setup-consultant@test.local', { role: 'consultant', workspaceId: ws });
+  const session = await signIn(consultant.email, consultant.password);
+  try {
+    assert.match((await session.get(`/tprm/clients/${ws}`)).text, new RegExp(`href="/workspaces/${ws}" data-tprm-client-setup>Client setup page<`), 'someone without Client settings still reaches it');
+  } finally {
+    await session.close();
+  }
 });
 
 test('a lapsed supplier keeps its real due date and counts as overdue; a never-assessed one has no invented date', async () => {
@@ -743,14 +757,16 @@ test('a lapsed supplier keeps its real due date and counts as overdue; a never-a
   assert.equal((await row(fresh)).next_due_date, null);
 
   const register = await client.get(`/tprm/clients/${ws}`);
-  assert.match(register.text, /Reassessments overdue<b class="fx-bad">1</, 'the lapsed supplier is counted overdue; the never-assessed one is not');
+  const rowOf = id => (register.text.match(new RegExp(`<tr data-tprm-row="${id}"[\\s\\S]*?</tr>`)) || [''])[0];
+  assert.match(rowOf(lapsed), /<span class="fh-late">[^<]+<\/span><span class="fh-s">reassessment was due<\/span>/, 'the lapsed supplier shows its date as late');
+  assert.match(rowOf(fresh), /data-tprm-next="">-<span class="fh-s">none<\/span>/, 'the never-assessed one has no invented date');
   const party = await client.get(`/tprm/clients/${ws}/third-parties/${lapsed}`);
   assert.match(party.text, /data-tprm-due-state="overdue">Due [^<]*, \d+ days overdue</);
   assert.doesNotMatch(party.text, /Due today/);
-  assert.match(party.text, /data-tprm-party-next[\s\S]*?Reassessment due/, 'next steps prompt the reassessment');
+  assert.match(party.text, /data-tprm-todo[\s\S]*?Reassessment due/, 'what needs doing prompts the reassessment');
   const never = await client.get(`/tprm/clients/${ws}/third-parties/${fresh}`);
   assert.match(never.text, /data-tprm-due-state="not_assessed">Not assessed yet</);
-  assert.match(never.text, /data-tprm-party-next[\s\S]*?Assess this third party/);
+  assert.match(never.text, /data-tprm-todo[\s\S]*?Assess this third party/);
 
   const due = await client.get(`/tprm/due?client=${ws}`);
   assert.match(due.text, new RegExp(`data-tprm-due-bucket="overdue"(?:(?!data-tprm-due-bucket=)[^])*data-tprm-due-row="${lapsed}"`));
@@ -776,8 +792,8 @@ test('the data fix gives rows stamped "due today" on entry their real due date, 
   assert.deepEqual(last.before_state, { next_due_date: '2026-11-26' });
   assert.deepEqual(await require('../lib/tprm/events').verifyChains(db, ws), []);
   const page = await client.get(`/tprm/clients/${ws}/third-parties/${lapsed}?tab=history`);
-  assert.match(page.text, /Next review date corrected to the last assessment date plus the review interval/);
-  assert.doesNotMatch(page.text, /recalculated after a client settings change/);
+  assert.match(page.text, /The next review date was corrected to [^<]*: the last assessment date plus the review interval/);
+  assert.doesNotMatch(page.text, /worked out again after the client settings changed/);
 });
 
 test('marking a supplier Exited asks for the exit date and reason and cancels its open assessment with a history entry', async () => {
@@ -807,7 +823,7 @@ test('marking a supplier Exited asks for the exit date and reason and cancels it
   const history = await client.get(`/tprm/clients/${ws}/third-parties/${id}/assessments/${open.id}?step=history`);
   assert.match(history.text, /cancelled the assessment: The third party exited: Moved couriers to a national carrier/);
   const page = await client.get(`/tprm/clients/${ws}/third-parties/${id}`);
-  assert.match(page.text, /data-tprm-position>Exited on [^<]*: Moved couriers to a national carrier\./);
+  assert.match(page.text, /data-tprm-position>Now: <b>exited<\/b> on [^<]*: Moved couriers to a national carrier\./);
   assert.doesNotMatch(page.text, /data-tprm-open-assessment/);
 });
 
@@ -827,17 +843,572 @@ test('annual spend has a currency, defaulting to the one the firm last used or I
   assert.deepEqual(await svcOf('Deep cleaning'), { annual_spend: 1200000, spend_currency: 'GBP' }, 'no currency given: the one the firm last used');
   assert.notEqual(firmDefault, undefined);
   const page = await client.get(`/tprm/clients/${ws}/third-parties/${id}?tab=services`);
-  assert.match(page.text, /£1,200,000/);
-  assert.doesNotMatch(page.text, /12,00,000/, 'no Indian grouping for pounds');
+  assert.match(page.text, /Window cleaning/);
+  assert.doesNotMatch(page.text, /£1,200,000|12,00,000|<th[^>]*>Annual spend/, 'no annual spend in the services list on the firm\'s supplier page');
   const form = await client.get(`/tprm/clients/${ws}/third-parties/new`);
-  assert.match(form.text, /<option value="GBP" selected>GBP<\/option>/, 'the new-service form starts on the firm currency');
+  assert.doesNotMatch(form.text, /name="annual_spend"|name="spend_currency"|Annual spend/, 'no annual spend on the add form');
+  assert.doesNotMatch((await client.get(`/tprm/clients/${ws}/third-parties/${id}?tab=services`)).text, /name="annual_spend"|Annual spend/, 'no annual spend on the services form');
   await db.prepare("UPDATE tp_services SET spend_currency = NULL, annual_spend = 4321000 WHERE workspace_id=? AND description='Deep cleaning'").run(ws);
   const legacy = await client.get(`/tprm/clients/${ws}/third-parties/${id}?tab=services`);
-  assert.match(legacy.text, />43,21,000</, 'an amount saved before currencies keeps its plain number, with no symbol nobody chose');
+  assert.doesNotMatch(legacy.text, />43,21,000</, 'an amount saved before currencies is not shown on the supplier page either');
   const old = await db.prepare("SELECT id, row_version FROM tp_services WHERE workspace_id=? AND description='Deep cleaning'").get(ws);
   assert.equal((await client.post(`/tprm/clients/${ws}/third-parties/${id}/services/${old.id}`, {
     description: 'Deep cleaning, quarterly', annual_spend: '43,21,000', spend_currency: 'GBP', row_version: String(old.row_version) })).status, 302);
   assert.deepEqual(await svcOf('Deep cleaning, quarterly'), { annual_spend: 4321000, spend_currency: null }, 'editing another field does not stamp a currency on old spend');
   const bad = await client.post(`/tprm/clients/${ws}/third-parties/${id}/services`, { description: 'Bad', annual_spend: '10', spend_currency: 'XYZ' });
   assert.equal(bad.status, 400);
+});
+
+test('the add form: every field it shows is saved, errors keep what was typed, a duplicate asks first, no annual spend, no scripts needed', async () => {
+  const ws = await tprmClient('Add Form Client');
+  const form = await client.get(`/tprm/clients/${ws}/third-parties/new`);
+  assert.equal(form.status, 200);
+  assert.match(form.text, /data-tprm-add-form/);
+  assert.match(form.text, /Add a third party to Add Form Client/);
+  assert.match(form.text, /<form method="POST" action="\/tprm\/clients\/\d+\/third-parties"/, 'a plain form post, so it works with scripts off');
+  assert.match(form.text, /name="status" value="proposed" checked/, 'Not in use yet is picked to start with');
+  for (const name of ['name', 'status', 'description', 'data_access', 'hosting_countries', 'notice_period_days', 'contract_start', 'contract_end', 'sole_source',
+    'legal_name', 'registration_number', 'website', 'category', 'country', 'client_label', 'primary_contact_name', 'primary_contact_email', 'last_assessment_date']) {
+    assert.match(form.text, new RegExp(`name="${name}"`), name);
+  }
+  assert.doesNotMatch(form.text, /name="annual_spend"|Annual spend|spend_currency/);
+  const body = form.text.slice(form.text.indexOf('data-tprm-add-form'));
+  assert.doesNotMatch(body, /second person|>Proposed<|\btier\b/i, 'firm words only');
+  assert.match(form.text, /href="\/tprm\/clients\/\d+\/import" data-tprm-add-import>Import a list</);
+
+  const typed = { name: 'Orbit Payroll', status: 'in_use', description: '', hosting_countries: 'India', notice_period_days: 'ninety',
+    primary_contact_email: 'not-an-email', category: 'Payroll', sole_source: '1', contract_start: '2026-01-01', first_service: '1' };
+  const bad = await client.post(`/tprm/clients/${ws}/third-parties`, typed);
+  assert.equal(bad.status, 400);
+  assert.match(bad.text, /Nothing was added yet/);
+  assert.match(bad.text, /Say what they do\./);
+  assert.match(bad.text, /Their email is not a valid email address\./);
+  assert.match(bad.text, /Notice period must be a whole number of days/);
+  assert.match(bad.text, /id="tp-name" name="name"[^>]*value="Orbit Payroll"/);
+  assert.match(bad.text, /name="status" value="in_use" checked/);
+  assert.match(bad.text, /id="svc-host" name="hosting_countries"[^>]*value="India"/);
+  assert.match(bad.text, /id="svc-notice" name="notice_period_days"[^>]*value="ninety"/);
+  assert.match(bad.text, /id="tp-category" name="category"[^>]*value="Payroll"/);
+  assert.match(bad.text, /name="sole_source" value="1" checked/);
+  assert.match(bad.text, /id="svc-start" name="contract_start" type="date"[^>]*value="2026-01-01"/);
+  assert.equal(await count('SELECT COUNT(*) c FROM tp_third_parties WHERE workspace_id=?', ws), 0, 'nothing saved');
+
+  const full = { name: 'Orbit Payroll', status: 'in_use', first_service: '1', description: 'Monthly payroll for 240 staff',
+    data_access: 'Employee names and bank details', hosting_countries: 'India, Singapore', notice_period_days: '90',
+    contract_start: '2025-04-01', contract_end: '2028-03-31', sole_source: '1', legal_name: 'Orbit Payroll Pvt Ltd', registration_number: 'U72900',
+    website: 'orbitpayroll.example', category: 'Payroll', country: 'India', client_label: 'Gold', primary_contact_name: 'Meera Shah',
+    primary_contact_email: 'meera@orbit.example', last_assessment_date: '2025-06-30' };
+  const made = await client.post(`/tprm/clients/${ws}/third-parties`, full);
+  assert.equal(made.status, 302);
+  const id = tpId(made.location);
+  const t = await row(id);
+  for (const k of ['name', 'status', 'legal_name', 'registration_number', 'website', 'category', 'country', 'client_label', 'primary_contact_name', 'primary_contact_email', 'last_assessment_date']) {
+    assert.equal(String(t[k]), full[k], k);
+  }
+  const s = await db.prepare(`SELECT description, data_access, hosting_countries, notice_period_days, contract_start::text AS cs, contract_end::text AS ce,
+    sole_source, annual_spend FROM tp_services WHERE workspace_id=? AND third_party_id=?`).get(ws, id);
+  assert.deepEqual([s.description, s.data_access, s.hosting_countries, Number(s.notice_period_days), s.cs, s.ce, s.sole_source, s.annual_spend],
+    [full.description, full.data_access, full.hosting_countries, 90, full.contract_start, full.contract_end, true, null]);
+  assert.equal(await count("SELECT COUNT(*) c FROM tp_vendor_people WHERE workspace_id=? AND third_party_id=? AND role='main' AND email='meera@orbit.example'", ws, id), 1);
+
+  const dup = await client.post(`/tprm/clients/${ws}/third-parties`, { ...full, name: ' orbit payroll ' });
+  assert.equal(dup.status, 200);
+  assert.match(dup.text, /data-tprm-duplicate-warning/);
+  assert.match(dup.text, /Add Form Client already has a third party with this name/);
+  assert.match(dup.text, /\(in use\)/);
+  assert.match(dup.text, /name="confirm_duplicate" value="1"/);
+  assert.match(dup.text, />Add it anyway</);
+  assert.match(dup.text, /id="tp-legal" name="legal_name"[^>]*value="Orbit Payroll Pvt Ltd"/, 'the typed values stay');
+  assert.equal(await count('SELECT COUNT(*) c FROM tp_third_parties WHERE workspace_id=?', ws), 1);
+  const again = await client.post(`/tprm/clients/${ws}/third-parties`, { ...full, name: ' orbit payroll ', confirm_duplicate: '1' });
+  assert.equal(again.status, 302);
+  assert.equal(await count('SELECT COUNT(*) c FROM tp_third_parties WHERE workspace_id=?', ws), 2);
+  const names = await client.get(`/tprm/clients/${ws}/third-parties/new`);
+  assert.match(names.text, /data-tprm-add-names>\[\{"id":\d+,"name":"Orbit Payroll"\}/, 'names for the similar-name hint come with the page');
+});
+
+test('the add form can start the review straight away', async () => {
+  const ws = await tprmClient('Add Start Client');
+  const res = await client.post(`/tprm/clients/${ws}/third-parties`, { name: 'Start Now Co', status: 'proposed', first_service: '1', description: 'Cloud backup', start_review: '1' });
+  assert.equal(res.status, 302);
+  const id = tpId(res.location);
+  assert.match(String(res.location), new RegExp(`/third-parties/${id}\\?tab=scoping`));
+  assert.match(decodeURIComponent(String(res.location)), /and its review started/);
+  assert.equal(await count("SELECT COUNT(*) c FROM tp_assessments WHERE workspace_id=? AND third_party_id=? AND status='scoping'", ws, id), 1);
+  const plain = await client.post(`/tprm/clients/${ws}/third-parties`, { name: 'Later Co', status: 'proposed', first_service: '1', description: 'Printing' });
+  assert.equal(await count('SELECT COUNT(*) c FROM tp_assessments WHERE workspace_id=? AND third_party_id=?', ws, tpId(plain.location)), 0, 'without the tick no review starts');
+});
+
+test('editing a service keeps the annual spend stored before, now that the form no longer shows it', async () => {
+  const ws = await tprmClient('Spend Kept Client');
+  const id = await addThirdParty(ws, { name: 'Spend Kept Co' });
+  assert.equal((await client.post(`/tprm/clients/${ws}/third-parties/${id}/services`, { description: 'Hosting', annual_spend: '1200', spend_currency: 'GBP' })).status, 302);
+  const svc = await db.prepare('SELECT id, row_version FROM tp_services WHERE workspace_id=? AND third_party_id=?').get(ws, id);
+  const saved = await client.post(`/tprm/clients/${ws}/third-parties/${id}/services/${svc.id}`, { description: 'Hosting and backup', row_version: String(svc.row_version) });
+  assert.equal(saved.status, 302);
+  const after = await db.prepare('SELECT description, annual_spend, spend_currency FROM tp_services WHERE id=?').get(svc.id);
+  assert.deepEqual([after.description, Number(after.annual_spend), after.spend_currency], ['Hosting and backup', 1200, 'GBP']);
+  const history = await chain(ws, id);
+  const last = history[history.length - 1];
+  assert.equal(last.action, 'service.updated');
+  assert.equal(last.after_state.annual_spend, undefined, 'the spend is not recorded as changed');
+});
+
+async function buildXlsx(rows) {
+  const JSZip = require('jszip');
+  const zip = new JSZip();
+  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const colName = idx => {
+    let n = idx + 1;
+    let out = '';
+    while (n > 0) { const r = (n - 1) % 26; out = String.fromCharCode(65 + r) + out; n = Math.floor((n - 1) / 26); }
+    return out;
+  };
+  const xmlRows = rows.map((cells, rIdx) => {
+    const rNum = rIdx + 1;
+    const xmlCells = (cells || []).map((val, cIdx) => {
+      if (val == null || val === '') return '';
+      const ref = `${colName(cIdx)}${rNum}`;
+      return `<c r="${ref}" t="inlineStr"><is><t>${esc(val)}</t></is></c>`;
+    }).filter(Boolean).join('');
+    return `<row r="${rNum}">${xmlCells}</row>`;
+  }).join('');
+  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>');
+  zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+  zip.file('xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Vendors" sheetId="1" r:id="rId1"/></sheets></workbook>');
+  zip.file('xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>');
+  zip.file('xl/worksheets/sheet1.xml', `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${xmlRows}</sheetData></worksheet>`);
+  return await zip.generateAsync({ type: 'nodebuffer' });
+}
+
+function multipartBuffer(token, filename, contentBuffer, mimeType) {
+  const boundary = '----tprmbin' + crypto.randomBytes(8).toString('hex');
+  const head = Buffer.from(
+    (token ? `--${boundary}\r\nContent-Disposition: form-data; name="_csrf"\r\n\r\n${token}\r\n` : '')
+    + `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\nContent-Type: ${mimeType}\r\n\r\n`,
+    'utf8',
+  );
+  const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
+  return { body: Buffer.concat([head, contentBuffer, tail]), headers: { 'content-type': `multipart/form-data; boundary=${boundary}` } };
+}
+
+test('Excel (.xlsx) import handles title rows, client column names, mixed dates, near-duplicates, contract end dates and lead selection', async () => {
+  const ws = await tprmClient('Import Excel Client');
+  const consultant = await makeUser('import-lead@test.local', { role: 'consultant', workspaceId: ws });
+  const xlsx = await buildXlsx([
+    ['Harbour Bank Vendor Master Pull'],
+    [],
+    ['Vendor', 'What they do for us', 'Contact', 'Contract end'],
+    ['Ledgerline Payments Pvt Ltd', 'Card payment processing and UPI switch', 'Karthik Subramanian, karthik.s@ledgerline.test', '31-03-2028'],
+    ['Kestrel Cloud Hosting LLP', 'Core banking hosting 24x7', 'Neha Joshi, neha.joshi@kestrelcloud.test', '2027/06/30'],
+    ['LEDGERLINE PAYMENTS PVT. LTD.', 'card processing (duplicate entry from AP)', 'karthik.s@ledgerline.test', ''],
+    ['Saffron Print Solutions', 'Prints account statements', 'accounts@saffronprint.test', '31 Dec 2026'],
+    ['BrightDesk IT Services', 'IT helpdesk', '(contact not known)', '30-09-2027'],
+    ['Verma & Associates', 'Legal counsel', 'r.verma@vermalaw.test', 'ongoing'],
+    ['Nimbus Mail Pvt Ltd', 'Corporate email', 'support@nimbusmail.test', '15/08/2027'],
+    ['Kestrel Cloud', 'Same as Kestrel Cloud Hosting', '', ''],
+    ['Sunrise Stationery', 'Office stationery', 'orders@sunrise.test', 'n/a'],
+  ]);
+
+  await client.get(`/tprm/clients/${ws}/import`);
+  const form = multipartBuffer(client.getCsrfToken(), 'vendors.xlsx', xlsx, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  const first = await client.post(`/tprm/clients/${ws}/import/preview`, form.body, { headers: form.headers, csrf: false });
+  assert.equal(first.status, 200, 'no status column defaults every row to In use');
+  assert.match(first.text, /data-tprm-import-header-row>Using row 3 as headers/);
+  assert.match(first.text, /data-tprm-import-mapping/);
+  const csvB64 = (first.text.match(/name="csv_b64" value="([A-Za-z0-9_-]+)"/) || [])[1];
+  assert.ok(csvB64, 'encoded grid passed to remap step');
+
+  const mapped = await client.post(`/tprm/clients/${ws}/import/preview`, {
+    csv_b64: csvB64,
+    filename: 'vendors.xlsx',
+    header_row: '3',
+    default_status: 'in_use',
+    lead_id: String(consultant.id),
+    'col[0]': 'name',
+    'col[1]': 'service_description',
+    'col[2]': 'primary_contact_name',
+    'col[3]': 'contract_end',
+  });
+  assert.equal(mapped.status, 200);
+  assert.match(mapped.text, /data-tprm-import-ok="1"/);
+  assert.match(mapped.text, /data-tprm-import-row="4"[^>]*>[\s\S]*?Ledgerline Payments Pvt Ltd/);
+  assert.match(mapped.text, /data-tprm-import-row="6"[^>]*>[\s\S]*?Likely duplicate of (&#34;|")Ledgerline Payments Pvt Ltd(&#34;|") on row 4/);
+  assert.match(mapped.text, /data-tprm-import-row="11"[^>]*>[\s\S]*?Likely duplicate of (&#34;|")Kestrel Cloud Hosting LLP(&#34;|") on row 5/);
+
+  const skipped = await client.post(`/tprm/clients/${ws}/import/preview`, {
+    csv_b64: csvB64,
+    filename: 'vendors.xlsx',
+    header_row: '3',
+    default_status: 'in_use',
+    lead_id: String(consultant.id),
+    skip_lines: '6, 11',
+    'col[0]': 'name',
+    'col[1]': 'service_description',
+    'col[2]': 'primary_contact_name',
+    'col[3]': 'contract_end',
+  });
+  assert.equal(skipped.status, 200);
+  assert.match(skipped.text, /Import 7 third parties/);
+
+  const fields = commitFields(skipped.text);
+  const done = await client.post(`/tprm/clients/${ws}/import/commit`, fields);
+  assert.equal(done.status, 302);
+  assert.match(decodeURIComponent(done.location), /Imported 7 third parties/);
+
+  const tps = await db.prepare('SELECT id, name, primary_contact_name, primary_contact_email, team_owner_id FROM tp_third_parties WHERE workspace_id=? ORDER BY id').all(ws);
+  assert.equal(tps.length, 7);
+  assert.ok(tps.every(t => Number(t.team_owner_id) === consultant.id), 'selected lead assigned to every imported row');
+  const ledgerline = tps.find(t => t.name === 'Ledgerline Payments Pvt Ltd');
+  assert.deepEqual([ledgerline.primary_contact_name, ledgerline.primary_contact_email], ['Karthik Subramanian', 'karthik.s@ledgerline.test']);
+  const brightDesk = tps.find(t => t.name === 'BrightDesk IT Services');
+  assert.deepEqual([brightDesk.primary_contact_name, brightDesk.primary_contact_email], [null, null]);
+
+  const svcs = await db.prepare(`SELECT t.name, s.description, s.contract_end::text AS contract_end
+    FROM tp_services s JOIN tp_third_parties t ON t.id = s.third_party_id WHERE s.workspace_id=? ORDER BY s.id`).all(ws);
+  const endBy = Object.fromEntries(svcs.map(s => [s.name, s.contract_end]));
+  assert.equal(endBy['Ledgerline Payments Pvt Ltd'], '2028-03-31');
+  assert.equal(endBy['Kestrel Cloud Hosting LLP'], '2027-06-30');
+  assert.equal(endBy['Saffron Print Solutions'], '2026-12-31');
+  assert.equal(endBy['BrightDesk IT Services'], '2027-09-30');
+  assert.equal(endBy['Verma & Associates'], null);
+  assert.equal(endBy['Nimbus Mail Pvt Ltd'], '2027-08-15');
+  assert.equal(endBy['Sunrise Stationery'], null);
+  assert.deepEqual(await events.verifyChains(db, ws), []);
+});
+
+test('wrongly added vendor with no review can be deleted, and duplicate vendors can be merged with history', async () => {
+  const ws = await tprmClient('Delete Merge Client');
+  const consultant = await makeUser('dm-consultant@test.local', { role: 'consultant', workspaceId: ws });
+  const otherConsultant = await makeUser('dm-other@test.local', { role: 'consultant', workspaceId: ws });
+  const cSession = await signIn(consultant.email, consultant.password);
+  const oSession = await signIn(otherConsultant.email, otherConsultant.password);
+  try {
+    const wrongId = await addThirdParty(ws, { name: 'Wrongly Added Co', status: 'proposed' }, cSession);
+    const rv = (await row(wrongId)).row_version;
+
+    const forbidden = await oSession.post(`/tprm/clients/${ws}/third-parties/${wrongId}/delete`, { row_version: String(rv) });
+    assert.equal(forbidden.status, 403);
+
+    const askDelete = await cSession.post(`/tprm/clients/${ws}/third-parties/${wrongId}/delete`, { row_version: String(rv), reason: 'Added by mistake.' });
+    assert.equal(askDelete.status, 200, 'a bare delete asks first');
+    assert.match(askDelete.text, /data-tprm-confirm-page/);
+    assert.match(askDelete.text, /Delete Wrongly Added Co\?/);
+    assert.match(askDelete.text, /This record: Wrongly Added Co \(Proposed, added \d{1,2} [A-Z][a-z]{2} \d{4}\)\./);
+    assert.match(askDelete.text, /name="reason" value="Added by mistake\."/, 'the confirm page carries the reason');
+    assert.ok(await row(wrongId), 'asking does not delete');
+    const deleteForm = await cSession.get(`/tprm/clients/${ws}/third-parties/${wrongId}/edit`);
+    assert.match(deleteForm.text, /data-tprm-delete-form[\s\S]*?name="_tp_confirm_title" value="Delete Wrongly Added Co\?"/, 'the delete form asks in the page with JavaScript on');
+    const deleted = await cSession.post(`/tprm/clients/${ws}/third-parties/${wrongId}/delete`, { row_version: String(rv), reason: 'Added by mistake.', _tp_confirmed: '1' });
+    assert.equal(deleted.status, 302);
+    assert.equal(await row(wrongId), undefined);
+
+    const reviewedId = await addThirdParty(ws, { name: 'Reviewed Vendor Co', status: 'in_use' });
+    assert.equal((await client.post(`/tprm/clients/${ws}/third-parties/${reviewedId}/assessments`, {})).status, 302);
+    const blocked = await client.post(`/tprm/clients/${ws}/third-parties/${reviewedId}/delete`, { row_version: String((await row(reviewedId)).row_version), _tp_confirmed: '1' });
+    assert.equal(blocked.status, 302);
+    assert.match(decodeURIComponent(blocked.location), /review started/i);
+    assert.ok(await row(reviewedId), 'vendor with review started is not deleted');
+
+    const keepId = await addThirdParty(ws, { name: 'Ledgerline Payments Pvt Ltd', status: 'in_use', primary_contact_name: 'Karthik', primary_contact_email: 'karthik@ledgerline.test' });
+    const dupId = await addThirdParty(ws, { name: 'LEDGERLINE PAYMENTS PVT. LTD.', status: 'in_use', category: 'Payments', primary_contact_name: 'Riya', primary_contact_email: 'riya@ledgerline.test' });
+    assert.equal((await client.post(`/tprm/clients/${ws}/third-parties/${dupId}/services`, { description: 'UPI gateway', contract_end: '2028-03-31' })).status, 302);
+
+    const endedId = await addThirdParty(ws, { name: 'Ended Ledger Co', status: 'in_use' });
+    await db.prepare("UPDATE tp_third_parties SET status = 'exited', exit_date = CURRENT_DATE, exit_reason = 'Contract ended.' WHERE id = ?").run(endedId);
+    const mergeForm = await client.get(`/tprm/clients/${ws}/third-parties/${dupId}/edit`);
+    assert.equal(mergeForm.status, 200);
+    const endedOption = (mergeForm.text.match(new RegExp(`<option value="${endedId}">[^<]*</option>`)) || [''])[0];
+    assert.match(endedOption, /Ended Ledger Co \(Ended, added /, 'the merge list says Ended, as the rest of the app does');
+    assert.doesNotMatch(mergeForm.text, /\(Exited/);
+    const bareMerge = await client.post(`/tprm/clients/${ws}/third-parties/${dupId}/merge`, { target_id: String(keepId), reason: 'Duplicate entry from AP list.' });
+    assert.equal(bareMerge.status, 200, 'a merge posted without the confirm fields still asks first');
+    assert.match(bareMerge.text, /data-tprm-confirm-page/);
+    assert.ok(await row(dupId), 'asking does not merge');
+    const merged = await client.post(`/tprm/clients/${ws}/third-parties/${dupId}/merge`, { target_id: String(keepId), reason: 'Duplicate entry from AP list.', _tp_confirmed: '1' });
+    assert.equal(merged.status, 302);
+    assert.equal(await row(dupId), undefined, 'source duplicate removed');
+    const kept = await row(keepId);
+    assert.equal(kept.category, 'Payments', 'blank metadata filled from merged record');
+    const movedServices = await db.prepare('SELECT description, contract_end::text AS contract_end FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, keepId);
+    assert.equal(movedServices.length, 1);
+    assert.equal(movedServices[0].description, 'UPI gateway');
+    assert.equal(movedServices[0].contract_end, '2028-03-31');
+    const people = await db.prepare("SELECT email, role FROM tp_vendor_people WHERE workspace_id=? AND third_party_id=? AND status='active' ORDER BY email").all(ws, keepId);
+    assert.deepEqual(people.map(p => [p.email, p.role]), [['karthik@ledgerline.test', 'main'], ['riya@ledgerline.test', 'colleague']]);
+
+    const hist = await chain(ws, keepId);
+    assert.ok(hist.some(e => e.action === 'third_party.merged' && e.after_state.merged_from_name === 'LEDGERLINE PAYMENTS PVT. LTD.'));
+    const histPage = await client.get(`/tprm/clients/${ws}/third-parties/${keepId}?tab=history`);
+    assert.match(histPage.text, /merged (&#34;|")LEDGERLINE PAYMENTS PVT\. LTD\.(&#34;|") into this third party/);
+    assert.deepEqual(await events.verifyChains(db, ws), []);
+  } finally {
+    await cSession.close();
+    await oSession.close();
+  }
+});
+
+test('Excel import guesses real AP headings, uses plain field labels, tolerates partial dates, skips duplicates by default and allows per-row update/import', async () => {
+  const ws = await tprmClient('Harbour Style Import Client');
+  const existingId = await addThirdParty(ws, { name: 'Ledgerline Payments Pvt Ltd', status: 'in_use' });
+  const sameNameOtherId = await addThirdParty(ws, { name: 'Ledgerline Payments Pvt Ltd', status: 'proposed', confirm_duplicate: '1' });
+  assert.equal((await client.post(`/tprm/clients/${ws}/third-parties/${existingId}/assessments`, {})).status, 302);
+
+  const editPage = await client.get(`/tprm/clients/${ws}/third-parties/${sameNameOtherId}/edit`);
+  assert.equal(editPage.status, 200);
+  assert.match(editPage.text, /name="_tp_confirm_title" value="Merge /);
+  assert.match(editPage.text, /Ledgerline Payments Pvt Ltd \(In use, added \d{1,2} [A-Z][a-z]{2} \d{4} at \d{1,2}:\d{2} [ap]m(, added first)?, open review\)/,
+    'a record added the same day as this one shows the time it was added');
+
+  const xlsx = await buildXlsx([
+    ['Bank Vendor Master Extract'],
+    ['Sr.', 'Vendor / Supplier Name', 'Nature of Service', 'Contact Person', 'E-mail ID', 'Contract Expiry', 'Remarks'],
+    ['1', 'Ledgerline Payments Pvt Ltd', 'Card payment processing', 'Karthik S', 'karthik.s@ledgerline.test', '31-03-2028', ''],
+    ['2', 'Apex Software Labs', 'Mobile banking app', '', 'dev@apexlabs.test', 'Aug-2027', 'partial date'],
+    ['3', 'LEDGERLINE PAYMENTS PVT. LTD.', 'duplicate', '', 'karthik.s@ledgerline.test', '', 'dup'],
+    ['4', 'New Cloud Backup Ltd', 'Offsite backup', 'Riya Rao', 'riya@cloudbackup.test', '46568', ''],
+  ]);
+
+  await client.get(`/tprm/clients/${ws}/import`);
+  const form = multipartBuffer(client.getCsrfToken(), 'ap-extract.xlsx', xlsx, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  const first = await client.post(`/tprm/clients/${ws}/import/preview`, form.body, { headers: form.headers, csrf: false });
+  assert.equal(first.status, 200, 'defaults the status while guessing all columns');
+  assert.match(first.text, /<option value="primary_contact_email" selected>Contact email<\/option>/);
+  assert.match(first.text, /<option value="service_description" selected>Service description<\/option>/);
+  assert.match(first.text, /<option value="primary_contact_name" selected>Contact name<\/option>/);
+  assert.match(first.text, /<option value="contract_end" selected>Contract end date<\/option>/);
+  const csvB64 = (first.text.match(/name="csv_b64" value="([A-Za-z0-9_-]+)"/) || [])[1];
+
+  const previewed = await client.post(`/tprm/clients/${ws}/import/preview`, {
+    csv_b64: csvB64,
+    filename: 'ap-extract.xlsx',
+    header_row: '2',
+    default_status: 'in_use',
+  });
+  assert.equal(previewed.status, 200, 'partial date Aug-2027 does not block the file');
+  assert.match(previewed.text, /Contract end date (&#34;|")Aug-2027(&#34;|") could not be read as a full day/);
+  assert.match(previewed.text, /data-tprm-dup-action="3"/);
+  assert.match(previewed.text, /Import 2 third parties/, 'duplicates skipped by default');
+
+  const withUpdate = await client.post(`/tprm/clients/${ws}/import/preview`, {
+    csv_b64: csvB64,
+    filename: 'ap-extract.xlsx',
+    header_row: '2',
+    default_status: 'in_use',
+    'dup_action[row_3]': 'update',
+  });
+  assert.equal(withUpdate.status, 200);
+  const fields = commitFields(withUpdate.text);
+  const committed = await client.post(`/tprm/clients/${ws}/import/commit`, fields);
+  assert.equal(committed.status, 302);
+  assert.match(decodeURIComponent(committed.location), /Imported 2 third parties and updated 1 existing/);
+
+  const updatedExisting = await row(existingId);
+  assert.equal(updatedExisting.primary_contact_email, 'karthik.s@ledgerline.test');
+  const apex = await db.prepare("SELECT id FROM tp_third_parties WHERE workspace_id=? AND name='Apex Software Labs'").get(ws);
+  assert.ok(apex, 'row with partial date Aug-2027 imported');
+  const apexSvc = await db.prepare('SELECT description, contract_end FROM tp_services WHERE workspace_id=? AND third_party_id=?').get(ws, apex.id);
+  assert.equal(apexSvc.description, 'Mobile banking app');
+  assert.equal(apexSvc.contract_end, null);
+  assert.equal(await count("SELECT COUNT(*) c FROM tp_third_parties WHERE workspace_id=? AND lower(name) LIKE 'ledgerline%'", ws), 2, 'no new duplicate created');
+});
+
+test('import uses the default status for blank cells, matches services by description, applies every row on the same record as previewed, and shows the record as it is', async () => {
+  const ws = await tprmClient('Import Rows Client');
+  const coastal = await addThirdParty(ws, { name: 'Coastal Foods', status: 'in_use' });
+  assert.equal((await client.post(`/tprm/clients/${ws}/third-parties/${coastal}/services`, { description: 'Staff canteen' })).status, 302);
+  const oldPrint = await addThirdParty(ws, { name: 'Old Print Co', status: 'in_use' });
+  await db.prepare("UPDATE tp_third_parties SET status = 'exited', exit_date = CURRENT_DATE, current_tier = 'high', tier_source = 'assessed' WHERE id = ?").run(oldPrint);
+
+  const csv = 'name,status,service_description,contract_end\n'
+    + 'Coastal Foods,in_use,Vending machines,2027-05-31\n'
+    + 'Coastal Foods,in_use,staff  CANTEEN,2027-06-30\n'
+    + 'Coastal Foods,in_use,Staff canteen,2027-09-30\n'
+    + 'Old Print Co,in_use,Printing,2027-01-31\n'
+    + 'Blank Status Co,,Cleaning,2027-02-28\n'
+    + 'Old Print Co,,,\n';
+  const first = await previewCsv(ws, csv);
+  assert.equal(first.status, 200, 'a blank status cell does not block the file');
+  assert.doesNotMatch(first.text, /Status is required/);
+  assert.match(first.text, /data-tprm-import-row="6"(?:(?!<\/tr>)[^])*data-tprm-import-status>In use<(?:(?!<\/tr>)[^])*Status is blank, so it is set to In use, the default status\./);
+  assert.doesNotMatch(first.text, /Use status column in file/);
+  assert.match(first.text, /<option value="in_use" selected>In use<\/option>/);
+
+  const csvB64 = (first.text.match(/name="csv_b64" value="([A-Za-z0-9_-]+)"/) || [])[1];
+  const preview = await client.post(`/tprm/clients/${ws}/import/preview`, {
+    csv_b64: csvB64, filename: 'rows.csv',
+    'dup_action[row_2]': 'update', 'dup_action[row_3]': 'update', 'dup_action[row_4]': 'update', 'dup_action[row_5]': 'update', 'dup_action[row_7]': 'update',
+  });
+  assert.equal(preview.status, 200);
+  const rowOf = line => (preview.text.match(new RegExp(`data-tprm-import-row="${line}"[^]*?</tr>`)) || [''])[0];
+  assert.match(rowOf(2), /data-tprm-import-service>Vending machines \(new service on the record\)</);
+  assert.match(rowOf(2), /data-tprm-import-contract-end>31 May 2027</);
+  assert.match(rowOf(2), /Updates Coastal Foods: adds (&#34;|")Vending machines(&#34;|") as a new service, as it does not match a service already on the record\./);
+  assert.match(rowOf(3), /data-tprm-import-service>Staff canteen \(already on the record\)</, 'a description that differs only in case and spacing matches');
+  assert.match(rowOf(3), /data-tprm-import-contract-end>30 Jun 2027</);
+  assert.match(rowOf(3), /Row 2 of this file also updates Coastal Foods\. This row is applied after it/);
+  assert.match(rowOf(4), /data-tprm-import-contract-end>Not used</);
+  assert.match(rowOf(4), /Rows 2 and 3 of this file also update Coastal Foods/);
+  assert.match(rowOf(4), /already has a contract end date of 30 Jun 2027 \(from row 3 of this file\), so the date in the file is not used/);
+  assert.match(rowOf(4), /Updates Coastal Foods: nothing on the record changes\./);
+  assert.match(rowOf(5), /data-tprm-import-status>Ended</, 'an update row shows the record\'s own status');
+  assert.match(rowOf(5), /data-tprm-import-tier>High</, 'and its own criticality');
+  assert.match(rowOf(5), /The file says In use, but updating does not change the status, so it stays Ended\./);
+  assert.match(rowOf(5), /Updates Old Print Co: adds (&#34;|")Printing(&#34;|") as its first service\./);
+  assert.match(rowOf(7), /data-tprm-import-status>Ended</);
+  assert.doesNotMatch(rowOf(7), /Status is blank|does not change the status/, 'a blank status on an update row says nothing about a status it does not set');
+  assert.match(rowOf(7), /Row 5 of this file also updates Old Print Co/);
+  assert.match(preview.text, /4 with contract end dates/);
+  assert.match(preview.text, /1 add a new service to an existing record/);
+
+  const committed = await client.post(`/tprm/clients/${ws}/import/commit`, commitFields(preview.text));
+  assert.equal(committed.status, 302);
+  const services = await db.prepare(`SELECT t.name, s.description, s.contract_end::text AS contract_end FROM tp_services s
+    JOIN tp_third_parties t ON t.id = s.third_party_id WHERE s.workspace_id = ? ORDER BY t.name, s.id`).all(ws);
+  assert.deepEqual(services.map(x => [x.name, x.description, x.contract_end]), [
+    ['Blank Status Co', 'Cleaning', '2027-02-28'],
+    ['Coastal Foods', 'Staff canteen', '2027-06-30'],
+    ['Coastal Foods', 'Vending machines', '2027-05-31'],
+    ['Old Print Co', 'Printing', '2027-01-31'],
+  ], 'what is saved is what the preview said');
+  assert.equal(services.filter(x => x.contract_end).length, 4);
+  assert.equal((await row(oldPrint)).status, 'exited');
+  assert.equal((await db.prepare("SELECT status FROM tp_third_parties WHERE workspace_id=? AND name='Blank Status Co'").get(ws)).status, 'in_use');
+});
+
+test('the vendor master extract imports without a status column, flags unreadable dates on the record, names contacts properly and fills dates on Update existing', async () => {
+  const ws = await tprmClient('Vendor Master Extract Client');
+  const cleanId = await addThirdParty(ws, { name: 'CleanSweep Facilities', status: 'in_use', primary_contact_name: 'Asha Rao', primary_contact_email: 'asha@facilities.test' });
+  assert.equal((await client.post(`/tprm/clients/${ws}/third-parties/${cleanId}/services`, { description: 'Housekeeping' })).status, 302);
+  const vermaId = await addThirdParty(ws, { name: 'Verma & Associates', status: 'in_use', primary_contact_email: 'r.verma@vermalaw.test' });
+  const ledgerId = await addThirdParty(ws, { name: 'Ledgerline Payments Pvt Ltd', status: 'in_use' });
+
+  const file = require('node:fs').readFileSync(require('node:path').join(__dirname, 'fixtures', 'vendor-master-ap-extract.xlsx'));
+  await client.get(`/tprm/clients/${ws}/import`);
+  const form = multipartBuffer(client.getCsrfToken(), 'vendor-master.xlsx', file, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  const first = await client.post(`/tprm/clients/${ws}/import/preview`, form.body, { headers: form.headers, csrf: false });
+  assert.equal(first.status, 200, 'a file with no status column previews straight away');
+  assert.match(first.text, /data-tprm-import-ok="1"/);
+  assert.match(first.text, /every row is set to In use/);
+  assert.match(first.text, /<option value="in_use" selected>In use<\/option>/);
+  assert.match(first.text, /data-tprm-import-row="10"[^>]*>[\s\S]*?Verma &amp; Associates/);
+  assert.match(first.text, /data-tprm-import-row="10"(?:(?!<\/tr>)[^])*Contract end date (&#34;|")ongoing(&#34;|") was read as no end date; imported without a contract end date/);
+  assert.match(first.text, /data-tprm-import-row="24"(?:(?!<\/tr>)[^])*Contract end date (&#34;|")Aug-2027(&#34;|") could not be read as a full day/);
+  assert.match(first.text, /data-tprm-import-row="26"(?:(?!<\/tr>)[^])*Contract end date (&#34;|")n\/a(&#34;|") could not be read as a full day; imported without a contract end date/);
+
+  const csvB64 = (first.text.match(/name="csv_b64" value="([A-Za-z0-9_-]+)"/) || [])[1];
+  const withUpdate = await client.post(`/tprm/clients/${ws}/import/preview`, {
+    csv_b64: csvB64, filename: 'vendor-master.xlsx',
+    'dup_action[row_3]': 'update', 'dup_action[row_5]': 'update', 'dup_action[row_10]': 'update', 'dup_action[row_18]': 'update',
+  });
+  assert.equal(withUpdate.status, 200);
+  assert.match(withUpdate.text, /data-tprm-import-row="18"(?:(?!<\/tr>)[^])*data-tprm-import-contract-end>31 Mar 2027</);
+  assert.match(withUpdate.text, /data-tprm-import-row="18"(?:(?!<\/tr>)[^])*data-tprm-import-service>Housekeeping at branches \(new service on the record\)</,
+    'a different description is added as a new service, not merged into the one service on the record');
+  assert.match(withUpdate.text, /22 get a first service/, 'the record that already has a service is not counted');
+  const committed = await client.post(`/tprm/clients/${ws}/import/commit`, commitFields(withUpdate.text));
+  assert.equal(committed.status, 302);
+  assert.match(decodeURIComponent(committed.location), /Imported 20 third parties and updated 4 existing, 22 with a first service/);
+  const ledgerServices = await db.prepare('SELECT description, contract_end::text AS contract_end FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, ledgerId);
+  assert.deepEqual(ledgerServices.map(x => [x.description, x.contract_end]), [
+    ['Card payment processing and UPI switch for all our debit cards; they see full card numbers and transaction data', '2028-03-31'],
+    ['card processing', null],
+  ], 'two rows updating the same record with different services add both');
+
+  const cleanServices = await db.prepare('SELECT description, contract_end::text AS contract_end FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, cleanId);
+  assert.deepEqual(cleanServices, [{ description: 'Housekeeping', contract_end: null }, { description: 'Housekeeping at branches', contract_end: '2027-03-31' }],
+    'the existing service keeps its own dates and the new service gets the date from the file');
+
+  const people = await db.prepare(`SELECT t.name AS tp, p.name, p.email FROM tp_vendor_people p JOIN tp_third_parties t ON t.id = p.third_party_id
+    WHERE p.workspace_id=? AND p.status='active'`).all(ws);
+  const nameOf = email => (people.find(p => p.email === email) || {}).name;
+  assert.equal(people.filter(p => p.name.includes('@')).length, 0, 'no contact is named by an email address');
+  assert.equal(nameOf('karthik.s@ledgerline.test'), 'Karthik Subramanian');
+  assert.equal(nameOf('accounts@saffronprint.test'), 'Saffron Print Solutions team');
+  assert.equal(nameOf('cleansweep@facilities.test'), 'CleanSweep Facilities team');
+  assert.equal(nameOf('r.verma@vermalaw.test'), 'R. Verma', 'Update existing gives a contact named by its address the name in the file');
+  assert.equal(nameOf('asha@facilities.test'), 'Asha Rao');
+
+  const apex = await db.prepare("SELECT id FROM tp_third_parties WHERE workspace_id=? AND name='Apex Software Labs'").get(ws);
+  const apexNote = (await chain(ws, apex.id)).find(e => e.action === 'third_party.import_date_unread');
+  assert.deepEqual([apexNote.after_state.field, apexNote.after_state.value, apexNote.after_state.kind], ['contract_end', 'Aug-2027', 'unread']);
+  const apexHistory = await client.get(`/tprm/clients/${ws}/third-parties/${apex.id}?tab=history`);
+  assert.match(apexHistory.text, /The contract end date in the imported file \(row 24\) was (&#34;|")Aug-2027(&#34;|"), which could not be read as a full day, so it was left blank/);
+  const vermaNote = (await chain(ws, vermaId)).find(e => e.action === 'third_party.import_date_unread');
+  assert.deepEqual([vermaNote.after_state.value, vermaNote.after_state.kind], ['ongoing', 'open']);
+  assert.deepEqual(await events.verifyChains(db, ws), []);
+});
+
+test('merging leaves out services identical to the target\'s, and the confirm page and toast tell same-named records apart', async () => {
+  const ws = await tprmClient('Merge Words Client');
+  const keepId = await addThirdParty(ws, { name: 'Apex Software Labs', status: 'in_use' });
+  const dupId = await addThirdParty(ws, { name: 'Apex Software Labs', status: 'proposed', confirm_duplicate: '1' });
+  await db.prepare("UPDATE tp_third_parties SET created_at = '2026-01-15T10:00:00Z' WHERE id=?").run(keepId);
+  const addSvc = async (id, body) => assert.equal((await client.post(`/tprm/clients/${ws}/third-parties/${id}/services`, body)).status, 302);
+  await addSvc(keepId, { description: 'Mobile banking app', contract_end: '2027-08-31' });
+  await addSvc(dupId, { description: 'mobile banking  app', contract_end: '2027-08-31' });
+  await addSvc(dupId, { description: 'Mobile banking app', contract_end: '2028-01-31' });
+  await addSvc(dupId, { description: 'API maintenance' });
+  assert.equal((await client.post(`/tprm/clients/${ws}/third-parties/${keepId}/assessments`, {})).status, 302);
+
+  const ask = await client.post(`/tprm/clients/${ws}/third-parties/${dupId}/merge`, {
+    _tp_confirm_title: 'Merge Apex Software Labs?', _tp_confirm_body: 'Generic words.', _tp_confirm_action: 'Merge third parties', _tp_confirm_tone: 'problem',
+    target_id: String(keepId), reason: 'Same vendor added twice.',
+  });
+  assert.equal(ask.status, 200);
+  assert.match(ask.text, /data-tprm-confirm-page/);
+  assert.match(ask.text, /Merge Apex Software Labs \(added \d{1,2} [A-Z][a-z]{2} \d{4}\) into Apex Software Labs \(added 15 Jan 2026\)\?/);
+  assert.match(ask.text, /This record: Apex Software Labs \(Proposed, added \d{1,2} [A-Z][a-z]{2} \d{4}, no open review\)\. It merges into: Apex Software Labs \(In use, added 15 Jan 2026, open review\)\./);
+  assert.doesNotMatch(ask.text, /chosen third party|Generic words/);
+  assert.equal((await row(dupId)).id, dupId, 'asking does not merge');
+
+  const done = await client.post(`/tprm/clients/${ws}/third-parties/${dupId}/merge`, { target_id: String(keepId), reason: 'Same vendor added twice.', _tp_confirmed: '1' });
+  assert.equal(done.status, 302);
+  assert.match(decodeURIComponent(done.location), /Merged Apex Software Labs \(added \d{1,2} [A-Z][a-z]{2} \d{4}\) into Apex Software Labs \(added 15 Jan 2026\)\. 1 identical service was not copied/);
+  assert.equal(await row(dupId), undefined);
+  const services = await db.prepare('SELECT description, contract_end::text AS contract_end FROM tp_services WHERE workspace_id=? AND third_party_id=? ORDER BY id').all(ws, keepId);
+  assert.deepEqual(services.map(s => [s.description, s.contract_end]), [
+    ['Mobile banking app', '2027-08-31'], ['Mobile banking app', '2028-01-31'], ['API maintenance', null],
+  ]);
+  const merged = (await chain(ws, keepId)).find(e => e.action === 'third_party.merged');
+  assert.equal(merged.after_state.moved.services, 2);
+  assert.equal(merged.after_state.moved.identical_services, 1);
+
+  const twinA = await addThirdParty(ws, { name: 'Kestrel Cloud', status: 'in_use' });
+  const twinB = await addThirdParty(ws, { name: 'Kestrel Cloud', status: 'in_use', confirm_duplicate: '1' });
+  await db.prepare('UPDATE tp_third_parties SET created_at = (SELECT created_at FROM tp_third_parties WHERE id=?) WHERE id=?').run(twinA, twinB);
+  await addSvc(twinA, { description: 'Core banking hosting' });
+  const twinAsk = await client.post(`/tprm/clients/${ws}/third-parties/${twinB}/merge`, {
+    _tp_confirm_title: 'Merge Kestrel Cloud?', _tp_confirm_body: 'Generic words.', target_id: String(twinA),
+  });
+  assert.match(twinAsk.text, /Merge Kestrel Cloud \(added \d{1,2} [A-Z][a-z]{2} \d{4}, 0 services\) into Kestrel Cloud \(added \d{1,2} [A-Z][a-z]{2} \d{4}, 1 service\)\?/,
+    'records added the same moment with the same status are told apart by what they hold');
+  const twinDone = await client.post(`/tprm/clients/${ws}/third-parties/${twinB}/merge`, { target_id: String(twinA), _tp_confirmed: '1' });
+  assert.match(decodeURIComponent(twinDone.location), /Merged Kestrel Cloud \(added [^)]*, 0 services\) into Kestrel Cloud \(added [^)]*, 1 service\)/);
+
+  const sameA = await addThirdParty(ws, { name: 'QA3 Twin', status: 'in_use' });
+  const sameB = await addThirdParty(ws, { name: 'QA3 Twin', status: 'in_use', confirm_duplicate: '1' });
+  await db.prepare('UPDATE tp_third_parties SET created_at = (SELECT created_at FROM tp_third_parties WHERE id=?) WHERE id=?').run(sameA, sameB);
+  const twinForm = await client.get(`/tprm/clients/${ws}/third-parties/${sameB}/edit`);
+  const twinOption = (twinForm.text.match(new RegExp(`<option value="${sameA}">[^<]*</option>`)) || [''])[0];
+  assert.match(twinOption, /QA3 Twin \(In use, added \d{1,2} [A-Z][a-z]{2} \d{4} at \d{1,2}:\d{2} [ap]m, added first, no open review\)/,
+    'the merge list gives the time and the order added when two records share a name and a day');
+  const sameAsk = await client.post(`/tprm/clients/${ws}/third-parties/${sameB}/merge`, { target_id: String(sameA) });
+  assert.match(sameAsk.text, /Merge QA3 Twin \(added \d{1,2} [A-Z][a-z]{2} \d{4}, added second\) into QA3 Twin \(added \d{1,2} [A-Z][a-z]{2} \d{4}, added first\)\?/,
+    'records alike in every other way are told apart by the order they were added');
+  const sameDone = await client.post(`/tprm/clients/${ws}/third-parties/${sameB}/merge`, { target_id: String(sameA), _tp_confirmed: '1' });
+  assert.match(decodeURIComponent(sameDone.location), /Merged QA3 Twin \(added [^)]*, added second\) into QA3 Twin \(added [^)]*, added first\)/);
+
+  const tri = [];
+  for (let i = 0; i < 3; i += 1) tri.push(await addThirdParty(ws, { name: 'Triplet Ltd', status: 'in_use', confirm_duplicate: '1' }));
+  await db.prepare('UPDATE tp_third_parties SET created_at = (SELECT created_at FROM tp_third_parties WHERE id=?) WHERE id IN (?, ?)').run(tri[0], tri[1], tri[2]);
+  const triForm = await client.get(`/tprm/clients/${ws}/third-parties/${tri[2]}/edit`);
+  const triOption = (triForm.text.match(new RegExp(`<option value="${tri[1]}">[^<]*</option>`)) || [''])[0];
+  assert.match(triOption, /Triplet Ltd \(In use, added [^,]+ at [^,]+, added second, no open review\)/);
+  const triAsk = await client.post(`/tprm/clients/${ws}/third-parties/${tri[2]}/merge`, { target_id: String(tri[1]) });
+  assert.match(triAsk.text, /Merge Triplet Ltd \(added [^,]+, added third\) into Triplet Ltd \(added [^,]+, added second\)\?/,
+    'the confirm page ranks the records as the merge list does');
+  const triDone = await client.post(`/tprm/clients/${ws}/third-parties/${tri[2]}/merge`, { target_id: String(tri[1]), _tp_confirmed: '1' });
+  assert.match(decodeURIComponent(triDone.location), /Merged Triplet Ltd \(added [^,]+, added third\) into Triplet Ltd \(added [^,]+, added second\)/);
+  assert.deepEqual(await events.verifyChains(db, ws), []);
 });

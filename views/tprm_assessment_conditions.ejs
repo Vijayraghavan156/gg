@@ -18,9 +18,32 @@
     </div>
   <% } else { %>
     <div class="panel-pad meta tprm-divide-b">
-      The client decided "<%= decisionPanel.labels.approve_with_conditions %>" on version <%= cp.version %>.
-      <details class="tprm-how"><summary>How this works</summary>Proof for a client-owned condition comes from the client in the client portal; for a condition the third party owns, upload the proof it sent you. Someone other than the person who submitted the proof verifies it. Only a manager can waive a condition.</details>
+      The client decided "<%= decisionPanel.labels[cp.decision.outcome] || decisionPanel.labels.approve_with_conditions %>" on version <%= cp.version %>.
+      <details class="tprm-how"><summary>How this works</summary>Evidence for a client-owned condition comes from the client in the client's Supplier assurance portal; for a condition the third party owns, upload the evidence it sent you. Someone other than the person who submitted the evidence verifies it. Only a manager can waive a condition.</details>
     </div>
+    <% if (cp.requestedChanges) { %>
+      <div class="panel-pad tprm-divide-b" data-tprm-client-requested-changes>
+        <div class="label">Client's requested changes to conditions</div>
+        <div class="tpu-pre tpu-mt-4"><%= cp.requestedChanges %></div>
+      </div>
+    <% } %>
+    <% if (cp.canAmend) { %>
+      <details class="panel-pad tprm-divide-b" data-tprm-condition-add-panel>
+        <summary class="tprm-summary">Add a condition</summary>
+        <form method="POST" action="<%= cBase %>add" class="tprm-form-stack tpu-mt-10" data-tprm-condition-add-form>
+          <input type="hidden" name="_csrf" value="<%= cCsrf %>">
+          <label class="label" for="cond-add-desc">Condition</label>
+          <textarea class="input" id="cond-add-desc" name="description" rows="2" maxlength="1000" required></textarea>
+          <div class="tprm-form-grid tprm-form-2">
+            <div><label class="label" for="cond-add-owner">Owner</label><select class="select" id="cond-add-owner" name="owner"><option value="vendor">Third party</option><option value="client">Client</option></select></div>
+            <div><label class="label" for="cond-add-due">Due date</label><input class="input" id="cond-add-due" type="date" name="due_date" required></div>
+          </div>
+          <label class="label" for="cond-add-reason">Reason for adding this condition</label>
+          <input class="input" id="cond-add-reason" name="reason" maxlength="<%= cp.limits.reason %>" required>
+          <div><button class="btn btn-secondary btn-xs" type="submit">Add condition</button></div>
+        </form>
+      </details>
+    <% } %>
   <% } %>
   <% if (cp.link && (cp.link.hasVendorConditions || cp.link.links.length)) { const cl = cp.link; const clBase = '/tprm/clients/' + tpClient.id + '/third-parties/' + thirdParty.id + '/assessments/' + assessment.id + '/conditions-link'; %>
     <div class="panel-pad tprm-divide-b" data-tprm-condition-link-panel>
@@ -29,22 +52,23 @@
         <div class="text-sm" data-tprm-condition-link-active="<%= cl.active.id %>">Active, for <%= cl.active.recipient_name %> (<%= cl.active.recipient_email %>), until <%= cDay(cl.active.expires_at) %>. It opens the <%= cl.scopeCount %> condition<%= cl.scopeCount === 1 ? '' : 's' %> the third party owns that <%= cl.scopeCount === 1 ? 'is' : 'are' %> not met.</div>
         <% if (cl.canRevoke) { %>
           <form method="POST" action="<%= clBase %>/<%= cl.active.id %>/revoke" class="tpu-mt-6" data-tprm-condition-link-revoke>
-            <input type="hidden" name="_csrf" value="<%= cCsrf %>"><%- include('partials/tprm_confirm_fields', { title: 'Revoke this link?', body: 'The third party can no longer send proof with it. Proof already sent is kept.', action: 'Revoke link' }) %>
+            <input type="hidden" name="_csrf" value="<%= cCsrf %>"><%- include('partials/tprm_confirm_fields', { title: 'Revoke this link?', body: 'The third party can no longer send evidence with it. Evidence already sent is kept.', action: 'Revoke link' }) %>
             <input type="hidden" name="row_version" value="<%= cl.active.row_version %>">
             <button class="btn btn-ghost btn-xs" type="submit">Revoke link</button>
           </form>
         <% } %>
       <% } else { %>
         <div class="meta text-xs">No active link.
-          <details class="tprm-how"><summary>How this works</summary>The third party can send proof for the conditions it owns through a link: it sees only those conditions, their due dates and status, and your comment when you ask it for changes.</details></div>
+          <details class="tprm-how"><summary>How this works</summary>The third party can send evidence for the conditions it owns through a link: it sees only those conditions, their due dates and status, and your comment when you ask it for changes.</details></div>
       <% } %>
       <% if (cl.canCreate) { %>
-        <form method="POST" action="<%= clBase %>" class="tprm-cond-link-form" data-tprm-condition-link-create>
+        <form method="POST" action="/tprm/clients/<%= tpClient.id %>/third-parties/<%= thirdParty.id %>/assessments/<%= assessment.id %>/questionnaire/email-preview" class="tprm-cond-link-form" data-tprm-condition-link-create>
           <input type="hidden" name="_csrf" value="<%= cCsrf %>">
+          <input type="hidden" name="preview_kind" value="conditions_link">
           <div><label class="label" for="cl-name">Person at the third party</label><input class="input" id="cl-name" name="recipient_name" maxlength="<%= cl.limits.name %>" required></div>
           <div><label class="label" for="cl-email">Their email</label><input class="input" id="cl-email" type="email" name="recipient_email" maxlength="<%= cl.limits.email %>" required></div>
           <div><label class="label" for="cl-days">Valid for (days)</label><input class="input" id="cl-days" type="number" name="expires_in_days" min="<%= cl.limits.expiryDaysMin %>" max="<%= cl.limits.expiryDaysMax %>" value="<%= cl.defaultDays %>"></div>
-          <div><label class="tprm-check"><input type="checkbox" name="send_email" value="1" data-tprm-condition-link-send-email> <span>Email the link to them</span></label></div>
+          <div><label class="tprm-check"><input type="checkbox" name="send_email" value="1" checked data-tprm-condition-link-send-email> <span>Email the link to them</span></label></div>
           <div><button class="btn btn-secondary btn-xs" type="submit"><%= cl.active ? 'Issue a new link' : 'Create link' %></button></div>
         </form>
       <% } %>
@@ -57,12 +81,12 @@
     </div>
   <% } %>
   <% cp.conditions.forEach(c => { const s = c.state; %>
-    <div class="panel-pad tprm-divide" data-tprm-condition="<%= c.id %>" data-tprm-condition-status="<%= s.status %>">
+    <div class="panel-pad tprm-divide" id="condition-<%= c.id %>" data-tprm-condition="<%= c.id %>" data-tprm-condition-status="<%= s.status %>">
       <div class="tprm-cond-head">
         <div class="tpu-grow"><strong>Condition <%= c.position %></strong>
           <div class="tpu-pre tpu-mt-4"><%= c.description %></div></div>
         <div class="tprm-aw-wrap-6">
-          <%- include('partials/tprm_status', { text: s.label, tone: cTone(s.status), attrs: 'data-tprm-condition-label' }) %>
+          <%- include('partials/tprm_status', { text: ({ open: 'Open', proof_submitted: 'Evidence sent', verified: 'Met', changes_requested: 'Changes asked for', waived: 'Waived', waiver_expired: 'Waiver expired' })[s.status] || s.label, tone: cTone(s.status), attrs: 'data-tprm-condition-label' }) %>
           <% if (cp.tracked && s.overdue) { %><%- include('partials/tprm_status', { text: 'Overdue', tone: 'problem', attrs: 'data-tprm-condition-overdue' }) %><% } %>
         </div>
       </div>
@@ -75,7 +99,7 @@
 
       <% if (c.proofs.length) { %>
         <div class="tpu-mt-8" data-tprm-condition-proofs>
-          <div class="label">Proof submitted</div>
+          <div class="label">Evidence submitted</div>
           <% c.proofs.forEach(p => { %>
             <div class="tprm-cond-proof" data-tprm-condition-proof="<%= p.id %>" data-tprm-proof-review="<%= p.review_status %>">
               <div class="text-xs"><strong><%= cp.kindLabels[p.submitted_by_kind] %></strong><% if (p.submitted_by_kind !== 'vendor') { %> · <%= p.submitted_by_name || '-' %><% } %> · <%= cWhen(p.submitted_at) %></div>
@@ -105,21 +129,44 @@
           </form>
         </div>
       <% } else if (c.ownPending) { %>
-        <div class="meta text-xs tpu-mt-8" data-tprm-condition-own-proof>You submitted this proof, so someone else verifies it.</div>
+        <div class="meta text-xs tpu-mt-8" data-tprm-condition-own-proof>You submitted this evidence, so someone else verifies it.</div>
       <% } %>
 
+      <% if (cp.canAmend) { %>
+        <details class="tpu-mt-8" data-tprm-condition-amend-panel>
+          <summary class="meta text-xs">Amend or remove condition</summary>
+          <form method="POST" action="<%= cBase + c.id %>/amend" class="tprm-form-stack tpu-mt-6" data-tprm-condition-amend-form>
+            <input type="hidden" name="_csrf" value="<%= cCsrf %>"><input type="hidden" name="row_version" value="<%= c.row_version %>">
+            <label class="label" for="amend-desc-<%= c.id %>">Condition wording</label>
+            <textarea class="input" id="amend-desc-<%= c.id %>" name="description" rows="2" maxlength="1000" required><%= c.description %></textarea>
+            <div class="tprm-form-grid tprm-form-2">
+              <div><label class="label" for="amend-owner-<%= c.id %>">Owner</label><select class="select" id="amend-owner-<%= c.id %>" name="owner"><option value="vendor"<%= c.owner === 'vendor' ? ' selected' : '' %>>Third party</option><option value="client"<%= c.owner === 'client' ? ' selected' : '' %>>Client</option></select></div>
+              <div><label class="label" for="amend-due-<%= c.id %>">Due date</label><input class="input" id="amend-due-<%= c.id %>" type="date" name="due_date" value="<%= c.due_date || '' %>" required></div>
+            </div>
+            <label class="label" for="amend-reason-<%= c.id %>">Reason for this change</label>
+            <input class="input" id="amend-reason-<%= c.id %>" name="reason" maxlength="<%= cp.limits.reason %>" required>
+            <div><button class="btn btn-secondary btn-xs" type="submit">Save amendment</button></div>
+          </form>
+          <form method="POST" action="<%= cBase + c.id %>/remove" class="tprm-form-stack tpu-mt-8" data-tprm-condition-remove-form>
+            <input type="hidden" name="_csrf" value="<%= cCsrf %>"><input type="hidden" name="row_version" value="<%= c.row_version %>">
+            <label class="label" for="remove-reason-<%= c.id %>">Reason for removing this condition</label>
+            <input class="input" id="remove-reason-<%= c.id %>" name="reason" maxlength="<%= cp.limits.reason %>" required>
+            <div><button class="btn btn-ghost btn-xs" type="submit">Remove condition</button></div>
+          </form>
+        </details>
+      <% } %>
       <% if (c.canUpload) { %>
         <form method="POST" action="<%= cBase + c.id %>/proofs" enctype="multipart/form-data" class="tprm-cond-upload" data-tprm-condition-upload>
           <input type="hidden" name="_csrf" value="<%= cCsrf %>">
           <input type="hidden" name="row_version" value="<%= c.row_version %>">
-          <div><label class="label" for="proof-files-<%= c.id %>">Proof from the third party <span class="meta text-xs">(up to <%= cp.limits.filesPerProof %> files, 50 MB each)</span></label>
+          <div><label class="label" for="proof-files-<%= c.id %>">Evidence from the third party <span class="meta text-xs">(up to <%= cp.limits.filesPerProof %> files, 50 MB each)</span></label>
             <input class="input" id="proof-files-<%= c.id %>" type="file" name="files" multiple></div>
           <div><label class="label" for="proof-note-<%= c.id %>">Note</label>
             <input class="input" id="proof-note-<%= c.id %>" name="note" maxlength="<%= cp.limits.note %>"></div>
-          <div><button class="btn btn-secondary btn-xs" type="submit">Upload proof</button></div>
+          <div><button class="btn btn-secondary btn-xs" type="submit">Upload evidence</button></div>
         </form>
       <% } else if (cp.tracked && c.owner === 'client' && s.canSubmit) { %>
-        <div class="meta text-xs tpu-mt-8">Waiting for the client to submit proof in the client portal.</div>
+        <div class="meta text-xs tpu-mt-8">Waiting for the client to submit evidence in the client's Supplier assurance portal.</div>
       <% } %>
 
       <% if (c.canWaive) { %>

@@ -119,11 +119,9 @@ async function startAssessment(ws, tp, answers) {
   assert.equal(started.status, 302, await seen(started));
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(answers)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ws, tp, a)}/scope`, body)).status, 302);
-  const res = await senior.session.post(`${aBase(ws, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) });
-  assert.equal(res.status, 302);
   assert.equal((await assessmentRow(a)).status, 'tier_confirmed');
   return a;
 }
@@ -210,10 +208,22 @@ async function postForm(token, suffix, fields, { aft, headers = {} } = {}) {
 
 const submitLink = (token, opts) => postForm(token, '/submit', [], opts);
 
+async function addDocForTest(token, name = 'evidence-pack.txt', content = 'supporting evidence document') {
+  const value = aftOf((await vget(token, '?view=documents')).text);
+  const form = multipart([['_aft', value], ['desc_1', '']], [{ field: 'doc_file_1', filename: name, content, type: 'text/plain' }]);
+  const res = await request('POST', `/vendor/q/${token}/documents`, { body: form.body, headers: form.headers });
+  assert.equal(res.status, 303, res.text.slice(0, 300));
+  return Number((await db.prepare('SELECT id FROM tp_evidence WHERE original_name = ? ORDER BY id DESC LIMIT 1').get(name)).id);
+}
+
 async function answerAll(ctx, overrides = {}) {
   const q = await qRow(ctx.a);
+  const docId = await addDocForTest(ctx.token);
   const answers = {};
-  for (const id of idsOf(q)) answers[id] = good(id);
+  for (const id of idsOf(q)) {
+    const row = BANK_BY_ID.get(id) || {};
+    answers[id] = good(id, row.evidence_mandatory ? { pick: [docId] } : {});
+  }
   answers['AIS-01'] = { r: 'no', d: 'No AI is used to provide the service.' };
   Object.assign(answers, overrides);
   const res = await save(ctx.token, answers);
@@ -340,14 +350,15 @@ test('signed in, the questionnaire opens under the portal, saves are attributed,
 
   const q = await qRow(ctx.a);
   const id = idsOf(q)[0];
-  const send = async (url, aft, ck) => {
-    const m = multipart([['_aft', aft], ...answerFields({ [id]: good(id) }), ['intent', 'save']]);
+  const send = async (url, aft, ck, files = []) => {
+    const m = multipart([['_aft', aft], ...answerFields({ [id]: good(id) }), ['intent', 'save']], files);
     return request('POST', url, { body: m.body, headers: { ...m.headers, ...(ck ? { cookie: ck } : {}) } });
   };
   assert.equal((await send(`/vendor/p/a/${ctx.a}/save`, tokenAft, cookie)).status, 403, 'a link form token does not work on the portal');
   assert.equal((await send(`/vendor/q/${ctx.token}/save`, sessionAft, cookie)).status, 403, 'a portal form token does not work on the link');
   assert.equal((await send(`/vendor/p/a/${ctx.a}/save`, sessionAft, null)).status, 403, 'signed out, nothing is saved');
-  const saved = await send(`/vendor/p/a/${ctx.a}/save`, sessionAft, cookie);
+  const saved = await send(`/vendor/p/a/${ctx.a}/save`, sessionAft, cookie,
+    [{ field: `file__${id}`, filename: 'portal-ev.txt', content: 'evidence', type: 'text/plain' }]);
   assert.equal(saved.status, 303, saved.text.slice(0, 300));
   assert.match(saved.location, new RegExp(`^/vendor/p/a/${ctx.a}`));
   const a = await answerOf(ctx.a, id);
@@ -368,7 +379,8 @@ test('the portal home counts a question as answered only when it is complete eno
   const partial = ids.find(id => id !== done && BANK_BY_ID.get(id) && BANK_BY_ID.get(id).answer_type === 'yes_no_na'
     && BANK_BY_ID.get(id).evidence_mandatory && BANK_BY_ID.get(id).evidence_on === 'yes');
   assert.ok(partial, 'a question that needs evidence on Yes');
-  const res = await save(ctx.token, { [done]: good(done), [partial]: { r: 'yes' } });
+  const res = await save(ctx.token, { [done]: good(done), [partial]: { r: 'yes' } },
+    { files: [{ field: `file__${done}`, filename: 'done-ev.txt', content: 'evidence', type: 'text/plain' }] });
   assert.equal(res.status, 303, res.text.slice(0, 300));
   assert.ok((await answerOf(ctx.a, partial)).response, 'the incomplete answer is saved');
   const header = (await vget(ctx.token)).text.match(/data-vendor-progress>(\d+) of (\d+) questions answered/);
@@ -390,7 +402,8 @@ test('the reminder email counts only answers complete enough, as the portal does
   const partial = ids.find(id => id !== done && BANK_BY_ID.get(id) && BANK_BY_ID.get(id).answer_type === 'yes_no_na'
     && BANK_BY_ID.get(id).evidence_mandatory && BANK_BY_ID.get(id).evidence_on === 'yes');
   assert.ok(partial, 'a question that needs evidence on Yes');
-  assert.equal((await save(ctx.token, { [done]: good(done), [partial]: { r: 'yes' } })).status, 303);
+  assert.equal((await save(ctx.token, { [done]: good(done), [partial]: { r: 'yes' } },
+    { files: [{ field: `file__${done}`, filename: 'done-remind.txt', content: 'evidence', type: 'text/plain' }] })).status, 303);
   const dan = Number((await db.prepare(`INSERT INTO tp_vendor_people (workspace_id, third_party_id, email, name, role) VALUES (?, ?, 'dan@thirdparty.example.net', 'Dan Helper', 'colleague') RETURNING id`)
     .get(ctx.ws, ctx.tp)).id);
   await db.prepare('UPDATE tp_answers SET saved_by_person_id = ? WHERE questionnaire_id = ? AND question_id = ?').run(dan, q.id, partial);
@@ -416,7 +429,8 @@ test('Questionnaires out counts only answers complete enough, as the supplier po
   const done = ids[0];
   const partial = ids.find(id => id !== done && BANK_BY_ID.get(id) && BANK_BY_ID.get(id).answer_type === 'yes_no_na'
     && BANK_BY_ID.get(id).evidence_mandatory && BANK_BY_ID.get(id).evidence_on === 'yes');
-  assert.equal((await save(ctx.token, { [done]: good(done), [partial]: { r: 'yes' } })).status, 303);
+  assert.equal((await save(ctx.token, { [done]: good(done), [partial]: { r: 'yes' } },
+    { files: [{ field: `file__${done}`, filename: 'done-remind.txt', content: 'evidence', type: 'text/plain' }] })).status, 303);
   const header = (await vget(ctx.token)).text.match(/data-vendor-progress>(\d+) of (\d+) questions answered/);
   const out = (await consultant.session.get('/tprm/questionnaires')).text;
   const at = out.indexOf(`data-tprm-out-row="${ctx.a}"`);
@@ -1071,12 +1085,14 @@ test('the portal home lists the client\'s questionnaires with plain columns and 
   assert.match(row, new RegExp(`data-vendor-completion>0 of ${total}</p>`));
   assert.match(row, /data-label="Due date">\d{1,2} [A-Z][a-z]+ \d{4}</);
   assert.match(row, /data-label="Sent on">\d{1,2} [A-Z][a-z]+ \d{4}</);
-  assert.match(row, /data-label="Sent by"><div>[^<]+<span class="vq-list-sub">My firm<\/span>/);
+  assert.match(row, /data-label="Sent by"><div>[^<]+<\/div>/);
+  assert.doesNotMatch(row, /My firm/);
   assert.match(row, /data-label="Sent to">Priya Vendor</);
   assert.match(row, /data-vendor-list-action="start">Start</);
 
   const id = idsOf(await qRow(ctx.a))[0];
-  assert.equal((await save(ctx.token, { [id]: good(id) })).status, 303);
+  assert.equal((await save(ctx.token, { [id]: good(id) },
+    { files: [{ field: `file__${id}`, filename: 'list-ev.txt', content: 'evidence', type: 'text/plain' }] })).status, 303);
   row = rowOf((await get('/vendor/p/home', cookie)).text, ctx.a);
   assert.match(row, /data-vendor-review-status>In progress</);
   assert.match(row, new RegExp(`data-vendor-completion>1 of ${total}</p>`));
@@ -1092,7 +1108,7 @@ test('the portal home lists the client\'s questionnaires with plain columns and 
   assert.ok((await createLink(later, { recipient_name: 'Omar Colleague', recipient_email: 'omar@listco.example' })).token);
   home = (await get('/vendor/p/home', cookie)).text;
   assert.match(home, /data-vendor-list-count>2 questionnaires</);
-  assert.match(rowOf(home, ctx.a), /data-vendor-review-status class="vq-list-muted">Closed, no issues</);
+  assert.match(rowOf(home, ctx.a), /data-vendor-review-status class="vq-list-muted">Review complete</);
   assert.match(rowOf(home, ctx.a), /data-vendor-list-action="view">View</);
   assert.match(rowOf(home, later.a), /data-label="Sent to">Omar Colleague</);
 
@@ -1110,10 +1126,10 @@ test('the portal home lists the client\'s questionnaires with plain columns and 
   assert.match(String(exported.headers['content-type']), /spreadsheetml/);
   const sheet = await (await require('jszip').loadAsync(exported.buffer)).file('xl/worksheets/sheet1.xml').async('string');
   assert.match(sheet, /Omar Colleague/, 'the open questionnaire is exported');
-  assert.doesNotMatch(sheet, /Closed, no issues/, 'the filtered-out one is not');
+  assert.doesNotMatch(sheet, /Review complete/, 'the filtered-out one is not');
   assert.match(sheet, /<t xml:space="preserve">Sent to<\/t>/);
   const all = await (await require('jszip').loadAsync((await get('/vendor/p/home/export', cookie)).buffer)).file('xl/worksheets/sheet1.xml').async('string');
-  assert.match(all, /Closed, no issues/);
+  assert.match(all, /Review complete/);
   assert.equal((await get('/vendor/p/home/export')).status, 303, 'signed out, the export asks you to sign in');
 });
 
@@ -1231,4 +1247,71 @@ test('the list names the live link sent to this person, never a revoked one, and
   const row = rowOf((await get('/vendor/p/home', (await codeSignIn('ana@listask.example')).cookie)).text, asked.a);
   assert.match(row, /data-vendor-review-status>The reviewer has questions for you</);
   assert.match(row, /data-vendor-list-action="answer">Answer</);
+});
+
+test('supplier portal Conditions page shows supplier-owned conditions, due dates, status and evidence instructions', async () => {
+  const ctx = await submitted('Portal Cond Co');
+  await addPerson(ctx.ws, ctx.tp, 'Tara Cond', 'tara@portalcond.example');
+  const ownerId = Number((await db.prepare(`INSERT INTO users (email,password_hash,name,user_type,active)
+    VALUES ('portal-cond-owner@test.local', ?, 'Owner', 'client', 1)`).run(bcrypt.hashSync(PASSWORD, 4))).lastInsertRowid);
+  await db.prepare('INSERT INTO workspace_members (workspace_id,user_id,role) VALUES (?,?,?)').run(ctx.ws, ownerId, 'client_owner');
+  const base = aBase(ctx.ws, ctx.tp, ctx.a);
+  const aRow = await db.prepare('SELECT row_version FROM tp_assessments WHERE id=?').get(ctx.a);
+  assert.equal((await consultant.session.post(`${base}/details`, { client_decision_owner_id: String(ownerId), due_date: '', row_version: String(aRow.row_version) })).status, 302);
+  const aRow2 = await db.prepare('SELECT row_version FROM tp_assessments WHERE id=?').get(ctx.a);
+  assert.equal((await consultant.session.post(`${base}/recommendations`, { row_version: String(aRow2.row_version) })).status, 302);
+  const rec = await db.prepare('SELECT id, row_version FROM tp_recommendations WHERE assessment_id=? ORDER BY version DESC LIMIT 1').get(ctx.a);
+  assert.equal((await consultant.session.post(`${base}/recommendations/${rec.id}`, {
+    outcome: 'approve_with_conditions', residual_rating: 'medium', rationale: 'INTERNAL-CLIENT-RATIONALE-SECRET', valid_until: '2099-12-31',
+    'conditions[0][description]': 'Enable MFA on all production admin accounts', 'conditions[0][owner]': 'vendor', 'conditions[0][due_date]': '2099-07-31',
+    'conditions[1][description]': 'Client internal DPA signoff', 'conditions[1][owner]': 'client', 'conditions[1][due_date]': '2099-05-31',
+    row_version: String(rec.row_version),
+  })).status, 302);
+
+  await db.prepare(`UPDATE tp_questionnaires SET status = 'closed', closed_at = now() WHERE assessment_id = ?`).run(ctx.a);
+  const rec2 = await db.prepare('SELECT row_version FROM tp_recommendations WHERE id=?').get(rec.id);
+  const outboxBeforeIssue = outboxText().length;
+  assert.equal((await consultant.session.post(`${base}/recommendations/${rec.id}/issue`, { row_version: String(rec2.row_version) })).status, 302);
+  const issueMail = outboxText().slice(outboxBeforeIssue);
+  assert.doesNotMatch(issueMail, /Conditions apply to you from this review/, 'conditions are not promised before client decides');
+
+  const ownerSession = await signIn('portal-cond-owner@test.local', PASSWORD);
+  const outboxBeforeDecide = outboxText().length;
+  try {
+    await ownerSession.get(`/workspaces/${ctx.ws}/client-portal/third-party-risk/recommendations/${rec.id}`);
+    const decided = await ownerSession.post(`/workspaces/${ctx.ws}/client-portal/third-party-risk/recommendations/${rec.id}/decision`, {
+      outcome: 'approve_with_conditions',
+    });
+    assert.equal(decided.status, 302);
+  } finally {
+    await ownerSession.close();
+  }
+  const closingMail = outboxText().slice(outboxBeforeDecide);
+  assert.match(closingMail, /Conditions apply to you from this review/);
+  assert.match(closingMail, /Enable MFA on all production admin accounts/);
+  assert.match(closingMail, /31 Jul 2099/);
+  assert.doesNotMatch(closingMail, /Nothing more is needed from you now/);
+  assert.doesNotMatch(closingMail, /Client internal DPA signoff/);
+  assert.doesNotMatch(closingMail, /INTERNAL-CLIENT-RATIONALE-SECRET/);
+
+  const { cookie } = await codeSignIn('tara@portalcond.example');
+  const homeBeforeLink = (await get('/vendor/p/home', cookie)).text;
+  assert.match(homeBeforeLink, /Review complete, 1 condition open/, 'home row matches Conditions nav badge before evidence link exists');
+  const page = await get('/vendor/p/conditions', cookie);
+  assert.equal(page.status, 200);
+  assert.match(page.text, /data-vendor-conditions-table/);
+  assert.match(page.text, /Enable MFA on all production admin accounts/);
+  assert.match(page.text, /31 Jul 2099/);
+  assert.match(page.text, /Your reviewer will email you an evidence link when ready/);
+  assert.doesNotMatch(page.text, /Client internal DPA signoff/);
+
+  const madeLink = await consultant.session.post(`${base}/conditions-link`, {
+    recipient_name: 'Tara Cond', recipient_email: 'tara@portalcond.example', expires_in_days: '30',
+  });
+  assert.equal(madeLink.status, 200);
+  const page2 = await get('/vendor/p/conditions', cookie);
+  assert.equal(page2.status, 200);
+  assert.match(page2.text, /data-vendor-condition-send>Send evidence</);
+  const home = (await get('/vendor/p/home', cookie)).text;
+  assert.doesNotMatch(home, /Closed, \d+ issues?/);
 });

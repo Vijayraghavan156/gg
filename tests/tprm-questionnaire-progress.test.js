@@ -83,10 +83,9 @@ async function confirmed(ws, tp) {
   const started = await s.post(`/tprm/clients/${ws}/third-parties/${tp}/assessments`, {});
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const body = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(LOW)) body[`answers[${q}]`] = x;
   assert.equal((await s.post(`${aBase(ws, tp, a)}/scope`, body)).status, 302);
-  assert.equal((await (await signIn(senior)).post(`${aBase(ws, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   assert.equal((await s.post(`${aBase(ws, tp, a)}/questionnaire`, {})).status, 302);
   return a;
 }
@@ -198,8 +197,22 @@ test('the client sees questionnaire status, dates and the share answered, counte
   assert.match(dates, /Sent /);
   assert.match(dates, new RegExp(`due ${dueDay}`));
 
+  const docPage = await request('GET', `/vendor/q/${token}?view=documents`);
+  const docAft = (String(docPage.text).replace(/<form[^>]*data-vendor-sign-out[\s\S]*?<\/form>/g, '').match(/name="_aft" value="([^"]+)"/) || [])[1];
+  const docBoundary = '----tprmqpdoc' + crypto.randomBytes(8).toString('hex');
+  const docBody = [
+    `--${docBoundary}`, 'Content-Disposition: form-data; name="_aft"', '', docAft,
+    `--${docBoundary}`, 'Content-Disposition: form-data; name="desc_1"', '', '',
+    `--${docBoundary}`, 'Content-Disposition: form-data; name="doc_file_1"; filename="evidence-pack.txt"', 'Content-Type: text/plain', '', 'supporting policy evidence',
+    `--${docBoundary}--`, '',
+  ].join('\r\n');
+  assert.equal((await request('POST', `/vendor/q/${token}/documents`, { body: docBody, headers: { 'content-type': `multipart/form-data; boundary=${docBoundary}` } })).status, 303);
+  const docId = Number((await db.prepare(`SELECT id FROM tp_evidence WHERE assessment_id=? AND original_name='evidence-pack.txt' ORDER BY id DESC LIMIT 1`).get(a)).id);
   const all = {};
-  for (const id of q.sections.flatMap(x => x.ids)) all[id] = completeAnswer(BANK_BY_ID.get(id), id, { ref: `Policy for ${id}`, date: '2026-01-15' });
+  for (const id of q.sections.flatMap(x => x.ids)) {
+    const row = BANK_BY_ID.get(id) || {};
+    all[id] = completeAnswer(row, id, { ref: `Policy for ${id}`, date: '2026-01-15', ...(row.evidence_mandatory ? { pick: [docId] } : {}) });
+  }
   all['AIS-01'] = { r: 'no', d: 'No AI is used to provide the service.' };
   await vendorSave(token, all);
   const form = await request('GET', `/vendor/q/${token}`);
@@ -245,7 +258,7 @@ test('the client progress uses a light count that matches the supplier page, and
   const vendorAnswers = require('../lib/tprm/vendor-answers');
   const full = await vendorAnswers.pageData(db, ctx);
   const light = await vendorAnswers.progressCounts(db, ctx);
-  assert.deepEqual(light, { answered: full.answered, total: full.total, responded: full.responded });
+  assert.deepEqual(light, { answered: full.answered, total: full.total, responded: full.responded, attention: full.responded - full.answered });
   assert.ok(light.answered > 0 && light.responded > light.answered, JSON.stringify(light));
 
   const idle = await supplier(D.id, 'Idle Light Supplier');

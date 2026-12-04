@@ -37,6 +37,7 @@ test.before(async () => {
   db = require('../db').db;
   vendorRoute = require('../routes/tprm-vendor');
   firmId = (await db.prepare('SELECT id FROM firms ORDER BY id LIMIT 1').get()).id;
+  await db.prepare("UPDATE firms SET name = 'After Completion Advisory' WHERE id = ?").run(firmId);
   consultant = await makeUser('ac-consultant@test.local', { role: 'consultant' });
   senior = await makeUser('ac-senior@test.local', { role: 'senior_consultant' });
   for (const u of [consultant, senior]) u.session = await signIn(u.email);
@@ -107,10 +108,11 @@ function request(method, urlPath, { body = null, headers = {} } = {}) {
   });
 }
 
-function multipart(fields) {
+function multipart(fields, files = []) {
   const boundary = '----tprmac' + crypto.randomBytes(8).toString('hex');
   const parts = [];
   for (const [k, v] of fields) parts.push(`--${boundary}`, `Content-Disposition: form-data; name="${k}"`, '', String(v));
+  for (const f of files) parts.push(`--${boundary}`, `Content-Disposition: form-data; name="${f.field || 'files'}"; filename="${f.filename}"`, `Content-Type: ${f.type || 'text/plain'}`, '', f.content);
   parts.push(`--${boundary}--`, '');
   return { body: parts.join('\r\n'), headers: { 'content-type': `multipart/form-data; boundary=${boundary}` } };
 }
@@ -136,10 +138,9 @@ async function setup(name) {
   const a = idIn(started.location, /assessments\/(\d+)/);
   const ctx = { ws, tp, a, owner };
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(ws, tp)).map(r => String(r.id));
-  const scope = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const scope = { services: svc, intent: 'set_tier', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(LOW)) scope[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(ctx)}/scope`, scope)).status, 302);
-  assert.equal((await senior.session.post(`${aBase(ctx)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   assert.equal((await consultant.session.post(`${aBase(ctx)}/details`, {
     client_decision_owner_id: String(owner.id), due_date: '', row_version: String((await assessmentRow(a)).row_version) })).status, 302);
   assert.equal((await consultant.session.post(`${aBase(ctx)}/questionnaire`, {})).status, 302);
@@ -148,8 +149,15 @@ async function setup(name) {
     recipient_name: 'Priya Vendor', recipient_email: 'priya@thirdparty.example.net', row_version: String(q.row_version) });
   ctx.token = ((link.text.match(/value="([^"]*\/vendor\/q\/[A-Za-z0-9_-]+)"/) || [])[1] || '').split('/vendor/q/')[1];
   assert.ok(ctx.token, 'a questionnaire link was made');
+  const docPage = await request('GET', `/vendor/q/${ctx.token}?view=documents`);
+  const docForm = multipart([['_aft', aftOf(docPage.text)], ['desc_1', '']], [{ field: 'doc_file_1', filename: 'evidence-pack.txt', content: 'supporting policy evidence', type: 'text/plain' }]);
+  assert.equal((await request('POST', `/vendor/q/${ctx.token}/documents`, { body: docForm.body, headers: docForm.headers })).status, 303);
+  const docId = Number((await db.prepare(`SELECT id FROM tp_evidence WHERE assessment_id=? AND original_name='evidence-pack.txt' ORDER BY id DESC LIMIT 1`).get(a)).id);
   const answers = {};
-  for (const id of q.sections.flatMap(s => s.ids)) answers[id] = good(id);
+  for (const id of q.sections.flatMap(s => s.ids)) {
+    const row = BANK_BY_ID.get(id) || {};
+    answers[id] = completeAnswer(row, id, { ref: `Policy for ${id}`, date: '2026-01-15', ...(row.evidence_mandatory ? { pick: [docId] } : {}) });
+  }
   answers['AIS-01'] = { r: 'no', d: 'No AI is used to provide the service.' };
   const first = await request('GET', `/vendor/q/${ctx.token}`);
   const form = multipart([['_aft', aftOf(first.text)], ...answerFormFields(answers, BANK_BY_ID), ['intent', 'save']]);
@@ -183,7 +191,7 @@ async function completeWith(ctx, conditions) {
   assert.equal((await consultant.session.post(`${aBase(ctx)}/recommendations`, { row_version: String((await assessmentRow(ctx.a)).row_version) })).status, 302);
   ctx.rid = Number((await db.prepare("SELECT id FROM tp_recommendations WHERE assessment_id=? AND status='draft'").get(ctx.a)).id);
   const body = { outcome: conditions.length ? 'approve_with_conditions' : 'approve', residual_rating: 'medium', rationale: 'Adequate with the agreed fix.',
-    valid_until: '2099-12-31', intent: 'submit' };
+    valid_until: '2099-12-31' };
   conditions.forEach((c, i) => {
     body[`conditions[${i}][description]`] = c.description;
     body[`conditions[${i}][owner]`] = c.owner || 'vendor';
@@ -193,7 +201,7 @@ async function completeWith(ctx, conditions) {
   body.row_version = String((await db.prepare('SELECT row_version FROM tp_recommendations WHERE id=?').get(ctx.rid)).row_version);
   const saved = await consultant.session.post(`${aBase(ctx)}/recommendations/${ctx.rid}`, body);
   assert.equal(saved.status, 302, String(saved.text).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 600));
-  const issued = await senior.session.post(`${aBase(ctx)}/recommendations/${ctx.rid}/issue`, {
+  const issued = await consultant.session.post(`${aBase(ctx)}/recommendations/${ctx.rid}/issue`, {
     row_version: String((await db.prepare('SELECT row_version FROM tp_recommendations WHERE id=?').get(ctx.rid)).row_version) });
   assert.equal(issued.status, 302, toast(issued));
   const owner = await signIn(ctx.owner.email);
@@ -234,14 +242,16 @@ test('the firm\'s issue panel writes the agreed fix with its date in brackets, a
   assert.doesNotMatch(firm, /December\., by/);
 });
 
-test('issuing the recommendation tells the supplier once that the review is complete, with what is still waiting', async () => {
+test('issuing the recommendation tells the supplier once that the review is complete, and approving with conditions sends the conditions update', async () => {
   const ctx = await flow();
   const sent = await mails(ctx.ws, 'vendor_review_complete');
-  assert.equal(sent.length, 1, 'exactly one email');
+  assert.equal(sent.length, 2, 'one email on issue and one once client approves with conditions');
   assert.equal(sent[0].to_email, 'priya@thirdparty.example.net');
   assert.match(sent[0].subject, /^Your security review for .+ is complete$/);
   assert.match(sent[0].body_text, /1 issue from the review still needs your reply or a fix/);
-  assert.doesNotMatch(sent[0].body_text, /approve|recommendation|decision/i, 'the outcome stays with the client');
+  assert.doesNotMatch(sent[0].body_text, /approve|recommendation|decision|condition/i, 'pre-decision email keeps the outcome with the client and omits unconfirmed conditions');
+  assert.match(sent[1].subject, /^Conditions from your security review for .+$/, 'the email after the decision has its own subject');
+  assert.match(sent[1].body_text, /Conditions apply to you from this review[\s\S]*Pilot on 10 terminals/, 'post-decision email lists the active supplier conditions with lead-in sentence');
 });
 
 test('after completion the supplier can still answer the firm on an open issue and is emailed, but cannot propose a new fix', async () => {
@@ -251,7 +261,7 @@ test('after completion the supplier can still answer the firm on an open issue a
   assert.match(page.text, new RegExp(`data-vendor-issue-form="${ctx.otherIssue}"`));
   assert.doesNotMatch(page.text, /name="proposed_fix"/, 'but cannot propose a new fix');
   const before = (await mails(ctx.ws, 'vendor_issue_update')).length;
-  const asked = await consultant.session.post(`${aBase(ctx)}/issues/${ctx.issueId}/reply`, { body: 'Which terminal models are in the pilot?' });
+  const asked = await consultant.session.post(`${aBase(ctx)}/issues/${ctx.issueId}/reply`, { body: 'Which terminal models are in the pilot?', audience: 'all' });
   assert.match(toast(asked), /Reply sent/);
   assert.equal((await mails(ctx.ws, 'vendor_issue_update')).length, before + 1, 'the supplier is emailed the question');
   const aft = aftOf(page.text);
@@ -267,7 +277,7 @@ test('the supplier issue shows where the proof is, and verifying the linked cond
   const ctx = await flow();
   let page = await issuesPage(ctx);
   assert.match(page.text, /data-vendor-issue-stage="proof_due"/);
-  assert.match(page.text, /When the fix is done, send proof with the conditions link we emailed you\./);
+  assert.match(page.text, /When the fix is done, send evidence with the conditions link we emailed you\./);
   await consultant.session.get(aBase(ctx));
   const made = await consultant.session.post(`${aBase(ctx)}/conditions-link`, {
     recipient_name: 'Priya Vendor', recipient_email: 'priya@thirdparty.example.net', expires_in_days: '30' });
@@ -278,7 +288,7 @@ test('the supplier issue shows where the proof is, and verifying the linked cond
   assert.equal((await request('POST', `/vendor/c/${ctx.ctoken}/conditions/${ctx.cid}/proof`, { body: proof.body, headers: proof.headers })).status, 303);
   page = await issuesPage(ctx);
   assert.match(page.text, /data-vendor-issue-stage="proof_sent"/);
-  assert.doesNotMatch(page.text, /we will email you a conditions link to send proof/);
+  assert.doesNotMatch(page.text, /we will email you a conditions link to send evidence/);
 
   await consultant.session.get(aBase(ctx));
   const verified = await consultant.session.post(`${aBase(ctx)}/conditions/${ctx.cid}/verify`, { row_version: String((await condRow(ctx.cid)).row_version) });
@@ -306,12 +316,12 @@ test('a conditions link closed because every condition is met says the proof was
   const done = await request('GET', `/vendor/c/${ctx.ctoken}`);
   assert.equal(done.status, 200, 'the closed conditions link explains itself');
   assert.match(done.text, /data-vendor-conditions-done/);
-  assert.match(done.text, /Your proof was accepted\. Every condition for you is met, so nothing more is needed\./);
+  assert.match(done.text, /Your evidence was accepted\. Every condition for you is met, so nothing more is needed\./);
   assert.doesNotMatch(done.text, /This link is not valid/);
   const accepted = await mails(ctx.ws, 'vendor_proof_accepted');
   assert.equal(accepted.length, 1, 'the supplier is emailed that the proof was accepted');
   assert.equal(accepted[0].to_email, 'priya@thirdparty.example.net');
-  assert.match(accepted[0].subject, /^Proof accepted: condition 1 for Terminal Co Client$/);
+  assert.match(accepted[0].subject, /^Evidence accepted: condition 1 for Terminal Co Client$/);
   assert.match(accepted[0].body_html, /nothing more is needed/);
   assert.equal((await request('GET', '/vendor/c/not-a-real-token')).status, 404, 'an unknown link is still not valid');
 });
@@ -346,7 +356,7 @@ test('a signed-in supplier who opens conditions after every one is met sees that
   const done = await request('GET', `/vendor/p/a/${ctx.a}/c`, { headers: { cookie } });
   assert.equal(done.status, 200, done.location || '');
   assert.match(done.text, /data-vendor-conditions-done/);
-  assert.match(done.text, /Your proof was accepted\. Every condition for you is met, so nothing more is needed\./);
+  assert.match(done.text, /Your evidence was accepted\. Every condition for you is met, so nothing more is needed\./);
 });
 
 test('the client portal shows an issue whose finding was closed as closed, not as a fix still agreed', async () => {
@@ -436,7 +446,7 @@ async function proveAndVerify(ctx, cid) {
   const proof = multipart([['_aft', aftOf(cpage.text)], ['note', 'Done.']]);
   assert.equal((await request('POST', `/vendor/c/${ctx.ctoken}/conditions/${cid}/proof`, { body: proof.body, headers: proof.headers })).status, 303);
   const verified = await consultant.session.post(`${aBase(ctx)}/conditions/${cid}/verify`, { row_version: String((await condRow(cid)).row_version) });
-  assert.match(toast(verified), /Condition verified/);
+  assert.match(toast(verified), /Evidence accepted: the condition is met/);
 }
 
 const waiveIt = async (ctx, cid, until = '') => client.post(`${aBase(ctx)}/conditions/${cid}/waive`, {
@@ -489,15 +499,15 @@ test('when the firm uploads the proof, the accepted email goes to the main conta
   const fields = [['_csrf', consultant.session.getCsrfToken()], ['note', 'Report received by email on 2 Dec.'], ['row_version', String((await condRow(cid)).row_version)]];
   const form = multipart(fields);
   const up = await consultant.session.post(`${aBase(ctx)}/conditions/${cid}/proofs`, form.body, { headers: form.headers });
-  assert.match(toast(up), /Proof uploaded/);
+  assert.match(toast(up), /Evidence uploaded/);
   await senior.session.get(`${aBase(ctx)}?step=decision`);
   const verified = await senior.session.post(`${aBase(ctx)}/conditions/${cid}/verify`, { row_version: String((await condRow(cid)).row_version) });
-  assert.match(toast(verified), /Condition verified/);
+  assert.match(toast(verified), /Evidence accepted: the condition is met/);
   const sent = await mails(ctx.ws, 'vendor_proof_accepted');
   assert.equal(sent.length, 1);
   assert.equal(sent[0].to_email, main.email, 'the main contact, not the address of the revoked link');
-  assert.match(sent[0].body_html, /accepted the proof they received for condition 1/);
-  assert.doesNotMatch(sent[0].body_html, /accepted your proof|Your proof/);
+  assert.match(sent[0].body_html, /accepted the evidence they received for condition 1/);
+  assert.doesNotMatch(sent[0].body_html, /accepted your evidence|Your evidence/);
 });
 
 test('a fix agreed without a condition is not promised a request for proof once the review is complete', () => {
@@ -505,7 +515,7 @@ test('a fix agreed without a condition is not promised a request for proof once 
   const agreed = { status: 'agreed', finding_status: 'open' };
   assert.equal(supplierStage(agreed, [], '2099-01-01', false), 'waiting');
   assert.equal(supplierStage(agreed, [], '2099-01-01', true), 'review_complete');
-  assert.equal(NEXT_STEPS.waiting, 'When the fix is done, we will email you a conditions link to send proof.');
+  assert.equal(NEXT_STEPS.waiting, 'When the fix is done, we will email you a conditions link to send evidence.');
   assert.doesNotMatch(NEXT_STEPS.review_complete, /will be asked/);
   for (const text of Object.values(NEXT_STEPS)) assert.match(text, /\.$/, 'every next step is a full sentence');
 });
@@ -519,7 +529,7 @@ test('the supplier\'s Issues page and proof pages use the portal look with the c
   assert.doesNotMatch(page, /class="vq-band"|class="vq-rail"/, 'no dark band and no right panel');
   assert.match(page, /<aside class="vq-side"[\s\S]*?Back to your questionnaires/, 'opened from the questionnaire link, the questionnaire\'s menu is beside it');
   assert.match(page, /class="vq-page vq-card vq-issue" id="issue-\d+"/);
-  assert.match(page, /data-vendor-issues-readers>The reviewer reads your replies here\./);
+  assert.match(page, /data-vendor-issues-readers>Your replies here are shared with the reviewer and /);
   assert.doesNotMatch(page, /<p class="vq-side-org"|class="vq-top"/, 'not the old frame');
   if (!flowCtx.ctoken) return;
   const cpage = (await request('GET', `/vendor/c/${flowCtx.ctoken}`)).text;
@@ -538,14 +548,22 @@ test('a firm message on the supplier\'s Issues page is signed with the person an
   const row = await db.prepare(`SELECT id, author_name FROM tp_issue_messages WHERE issue_id = ? AND author_kind = 'firm' AND body = 'Which terminal models are in the pilot?'`).get(ctx.issueId);
   assert.ok(row && row.author_name, 'the reply stored its author');
   const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  let page = (await issuesPage(ctx)).text;
-  assert.match(page, new RegExp(`data-vendor-issue-message="firm">\\s*<p class="vq-ithread-by"><strong>${esc(`${row.author_name}, ${firmName}`)}</strong>`));
-  assert.doesNotMatch(page, /<strong>The reviewers<\/strong>/);
-  await db.transaction(async () => {
+  const setAuthor = async name => db.transaction(async () => {
     await db.exec('ALTER TABLE tp_issue_messages DISABLE TRIGGER USER');
-    await db.prepare('UPDATE tp_issue_messages SET author_name = NULL WHERE id = ?').run(row.id);
+    await db.prepare('UPDATE tp_issue_messages SET author_name = ? WHERE id = ?').run(name, row.id);
     await db.exec('ALTER TABLE tp_issue_messages ENABLE TRIGGER USER');
   })();
+  let page = (await issuesPage(ctx)).text;
+  assert.match(row.author_name, /@/, 'this test user is named by its email address');
+  assert.match(page, new RegExp(`data-vendor-issue-message="firm">\\s*<p class="vq-ithread-by"><strong>${esc(firmName)}</strong>`), 'a name that is an email address is not shown');
+  const threads = [...page.matchAll(/data-vendor-issue-thread>[\s\S]*?<\/ol>/g)].map(m => m[0]).join('');
+  assert.ok(threads.length > 0);
+  assert.doesNotMatch(threads, /@/, 'no email address in the thread');
+  await setAuthor('Arun Mehta');
+  page = (await issuesPage(ctx)).text;
+  assert.match(page, new RegExp(`data-vendor-issue-message="firm">\\s*<p class="vq-ithread-by"><strong>${esc(`Arun Mehta, ${firmName}`)}</strong>`));
+  assert.doesNotMatch(page, /<strong>The reviewers<\/strong>/);
+  await setAuthor(null);
   page = (await issuesPage(ctx)).text;
   assert.match(page, new RegExp(`data-vendor-issue-message="firm">\\s*<p class="vq-ithread-by"><strong>${esc(firmName)}</strong>`), 'no stored author: the firm alone');
   assert.doesNotMatch(page, /<strong>The reviewers<\/strong>/);

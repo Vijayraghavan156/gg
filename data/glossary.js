@@ -9,7 +9,8 @@ const CATEGORIES = [
   { key: 'operations',    label: 'Operations & Resilience' },
   { key: 'technical',     label: 'Technical Security' },
   { key: 'compliance',    label: 'Compliance & Privacy' },
-  { key: 'certification', label: 'Certification & Accreditation' }
+  { key: 'certification', label: 'Certification & Accreditation' },
+  { key: 'tprm',          label: 'Third-Party Risk' }
 ];
 
 const ENTRIES = [
@@ -2786,6 +2787,132 @@ const ENTRIES = [
       { term: 'Incident disclosure', why: 'Breach notification is the regulated, time-bound subset triggered by personal-data breaches. Voluntary disclosure of an incident is broader and less time-pressured.' }
     ],
     clauseRef: 'A.5.34 / A.6.4'
+  },
+  {
+    slug: 'criticality',
+    term: 'Criticality',
+    aliases: ['Third-party criticality', 'Supplier criticality'],
+    category: 'tprm',
+    plain: 'How much risk a third party poses to the client if something goes wrong.',
+    definition: 'A four-level rating (Critical, High, Medium, or Low) assigned during scoping based on the data handled, impact if the service stops, system access, regulatory scope, and how hard the supplier is to replace. Criticality sets how deep the questionnaire is and how often the supplier is reassessed.',
+    example: 'A payment processor handling live customer card transactions is rated Critical, receives the full question bank, and is reassessed annually.',
+    related: ['scoping', 'recommendation', 'risk-that-remains'],
+    notToConfuseWith: [
+      { term: 'Risk that remains', why: 'Criticality measures inherent importance before controls are assessed. Risk that remains is the residual level after reviewing the supplier\'s controls and findings.' }
+    ],
+    clauseRef: null
+  },
+  {
+    slug: 'condition',
+    term: 'Condition',
+    aliases: ['Approval condition', 'TPRM condition'],
+    category: 'tprm',
+    plain: 'A binding action with an owner and due date required when a third party is approved with conditions.',
+    definition: 'A formal obligation attached to an "Approve with conditions" recommendation and decision. Each condition names who must complete it (the supplier or the client), sets a due date, and stays tracked until supporting evidence is uploaded and verified.',
+    example: 'Condition 1: Provide a signed penetration test report showing all high findings remediated, owned by the supplier, due 30 June 2026.',
+    related: ['tprm-finding', 'recommendation', 'criticality'],
+    notToConfuseWith: [
+      { term: 'Finding', why: 'A finding describes a gap discovered during the review. A condition is a binding commitment attached to the client\'s approval decision.' }
+    ],
+    clauseRef: null
+  },
+  {
+    slug: 'tprm-finding',
+    term: 'Finding (third-party risk)',
+    aliases: ['Finding', 'Review finding', 'Supplier finding'],
+    category: 'tprm',
+    plain: 'A security gap or concern recorded by the consultant during a third-party review.',
+    definition: 'An issue identified from a supplier\'s questionnaire answers, missing evidence, or assurance reports. A finding has a severity, can be shared with the supplier to propose a fix, is visible to the client once shared or issued, and can be linked to a condition in the recommendation.',
+    example: 'High finding: Multi-factor authentication is not enforced for administrative access to the hosted platform.',
+    related: ['condition', 'recommendation', 'brevis'],
+    notToConfuseWith: [
+      { term: 'Condition', why: 'A finding is the problem observed in the review. A condition is the formal remediation requirement agreed when approving the supplier.' }
+    ],
+    clauseRef: null
+  },
+  {
+    slug: 'recommendation',
+    term: 'Recommendation',
+    aliases: ['Review recommendation', 'TPRM recommendation'],
+    category: 'tprm',
+    plain: 'The consultant\'s formal advice to the client on whether to approve, approve with conditions, or reject a third party.',
+    definition: 'A versioned report issued to the client decision owner once the questionnaire review is complete. It states the recommended outcome, the risk that remains, the findings raised, any proposed conditions, and which files are released to the client.',
+    example: 'Version 1 recommends "Approve with conditions", lists two supplier-owned conditions, and is issued to the client sponsor for formal sign-off.',
+    related: ['condition', 'tprm-finding', 'risk-that-remains'],
+    notToConfuseWith: [
+      { term: 'Client decision', why: 'The consulting firm writes and issues the recommendation. Only the client\'s named decision owner records the binding decision.' }
+    ],
+    clauseRef: null
+  },
+  {
+    slug: 'risk-that-remains',
+    term: 'Risk that remains',
+    aliases: ['Residual risk (TPRM)', 'Remaining risk'],
+    category: 'tprm',
+    plain: 'The level of risk still present after considering the supplier\'s controls and any findings.',
+    definition: 'The consultant\'s judgement of residual risk (Critical, High, Medium, or Low) recorded on a recommendation after reviewing the supplier\'s answers, evidence, and findings. It helps the client decision owner weigh whether to approve the service.',
+    example: 'Although the supplier is Critical in importance, strong ISO 27001 controls and clean pen-test evidence bring the risk that remains down to Low.',
+    related: ['criticality', 'recommendation', 'tprm-finding'],
+    notToConfuseWith: [
+      { term: 'Criticality', why: 'Criticality reflects how important the service is to the client before controls are checked. Risk that remains reflects the residual exposure after the review.' }
+    ],
+    clauseRef: null
+  },
+  {
+    slug: 'scoping',
+    term: 'Scoping',
+    aliases: ['Review scoping', 'TPRM scoping'],
+    category: 'tprm',
+    plain: 'The first stage of a third-party review, confirming which services are covered and setting criticality.',
+    definition: 'Selecting the services a supplier provides to the client and answering the standard scoping questions on data handled, operational impact, access, regulation, delivery model, and replaceability. Confirming scoping locks the criticality and determines the questionnaire modules.',
+    example: 'During scoping, the consultant selects the cloud payroll service and answers that it holds personal data, scoring the supplier as High criticality.',
+    related: ['criticality', 'recommendation'],
+    notToConfuseWith: [
+      { term: 'ISMS Scope', why: 'ISMS scope defines the boundaries of an ISO 27001 certification. Third-party scoping defines the services and criticality for one supplier review.' }
+    ],
+    clauseRef: null
+  },
+  {
+    slug: 'marking-rules',
+    term: 'Marking rules',
+    aliases: ['Marking guide', 'Answer marking rules'],
+    category: 'tprm',
+    plain: 'Firm-written guidance on what makes a supplier\'s answer satisfactory, partial, or unsatisfactory.',
+    definition: 'Internal review criteria configured per question in TPRM Settings. Marking rules are shown to consultants while reviewing answers and passed to Brevis during AI reviews, and are never shown to suppliers or clients.',
+    example: 'For GOV-01, the marking rule states that a security policy must have board or executive approval within the last 12 months to be marked Satisfactory.',
+    related: ['brevis', 'tprm-finding'],
+    notToConfuseWith: [
+      { term: 'Question guidance', why: 'Question guidance helps the supplier understand what to answer. Marking rules are internal criteria used only by the consulting team and Brevis.' }
+    ],
+    clauseRef: null
+  },
+  {
+    slug: 'brevis',
+    term: 'Brevis',
+    aliases: ['AI review', 'Brevis AI review'],
+    category: 'tprm',
+    plain: 'The built-in AI reviewer that reads submitted supplier answers and attached files to assist consultants.',
+    definition: 'An automated review assistant in the third-party risk module. When switched on in Settings, Brevis runs on submitted questionnaires, inspects answers and uploaded evidence against the firm\'s marking rules, and suggests conclusions and draft findings for a human consultant to accept or reject.',
+    example: 'After a supplier submits 40 answers and an ISO certificate, Brevis highlights that the certificate expires next month and suggests a medium finding.',
+    related: ['marking-rules', 'tprm-finding'],
+    notToConfuseWith: [
+      { term: 'Automated approval', why: 'Brevis only suggests conclusions and findings internally. Consultants make every review judgement and nothing from Brevis is sent to suppliers or clients.' }
+    ],
+    clauseRef: null
+  },
+  {
+    slug: 'fourth-party',
+    term: 'Fourth party',
+    aliases: ['Fourth-party supplier', 'Sub-processor', 'Subcontractor'],
+    category: 'tprm',
+    plain: 'A supplier used by your third party to deliver part of the service to the client.',
+    definition: 'A downstream vendor or sub-processor that a third-party supplier relies on for hosting, payment rails, support, or data processing. Fourth-party concentration and oversight are assessed so hidden supply-chain dependencies do not surprise the client.',
+    example: 'Your SaaS HR provider (the third party) hosts all employee records on a cloud infrastructure provider (the fourth party).',
+    related: ['criticality', 'scoping', 'tprm-finding'],
+    notToConfuseWith: [
+      { term: 'Third party', why: 'A third party contracts directly with the client. A fourth party contracts with the third party rather than directly with the client.' }
+    ],
+    clauseRef: null
   }
 ];
 
@@ -2797,7 +2924,7 @@ function indexBySlug() {
 
 function searchEntries(query, categoryFilter, letterFilter) {
   const q = (query || '').trim().toLowerCase();
-  return ENTRIES.filter(e => {
+  const matched = ENTRIES.filter(e => {
     if (categoryFilter && categoryFilter !== 'all' && e.category !== categoryFilter) return false;
     if (letterFilter && letterFilter !== 'all') {
       const first = e.term[0].toUpperCase();
@@ -2817,6 +2944,16 @@ function searchEntries(query, categoryFilter, letterFilter) {
     ].join(' ').toLowerCase();
     return haystack.includes(q);
   });
+  if (!q) return matched;
+  const rank = e => {
+    const t = e.term.toLowerCase();
+    const aliases = (e.aliases || []).map(a => a.toLowerCase());
+    if (t === q || aliases.includes(q)) return 0;
+    if (t.startsWith(q) || aliases.some(a => a.startsWith(q))) return 1;
+    if (t.includes(q) || aliases.some(a => a.includes(q))) return 2;
+    return 3;
+  };
+  return matched.sort((a, b) => rank(a) - rank(b) || a.term.localeCompare(b.term));
 }
 
 const STARTER_TERMS = [

@@ -42,6 +42,7 @@ test.before(async () => {
   events = require('../lib/tprm/events');
   vendorRoute = require('../routes/tprm-vendor');
   firmId = (await db.prepare('SELECT id FROM firms ORDER BY id LIMIT 1').get()).id;
+  await db.prepare("UPDATE firms SET name = 'Q Advisory LLP' WHERE id = ?").run(firmId);
   managerId = (await db.prepare('SELECT id FROM users WHERE email=?').get(env.login.email)).id;
   consultant = await makeUser('q-consultant@test.local', { role: 'consultant' });
   senior = await makeUser('q-senior@test.local', { role: 'senior_consultant' });
@@ -109,15 +110,10 @@ async function assessment(name, { answers = HIGH_PERSONAL, confirm = true, ws = 
   assert.equal(started.status, 302);
   const a = idIn(started.location, /assessments\/(\d+)/);
   const svc = (await db.prepare('SELECT id FROM tp_services WHERE workspace_id=? AND third_party_id=?').all(wsId, tp)).map(r => String(r.id));
-  const body = { services: svc, intent: 'propose', row_version: String((await assessmentRow(a)).row_version) };
+  const body = { services: svc, intent: confirm ? 'set_tier' : 'save', row_version: String((await assessmentRow(a)).row_version) };
   for (const [q, x] of Object.entries(answers)) body[`answers[${q}]`] = x;
   assert.equal((await consultant.session.post(`${aBase(wsId, tp, a)}/scope`, body)).status, 302);
-  assert.equal((await assessmentRow(a)).status, 'tier_proposed');
-  if (confirm) {
-    const res = await senior.session.post(`${aBase(wsId, tp, a)}/confirm`, { row_version: String((await assessmentRow(a)).row_version) });
-    assert.equal(res.status, 302);
-    assert.equal((await assessmentRow(a)).status, 'tier_confirmed');
-  }
+  assert.equal((await assessmentRow(a)).status, confirm ? 'tier_confirmed' : 'scoping');
   return { ws: wsId, tp, a };
 }
 
@@ -272,7 +268,7 @@ test('the questionnaire is prepared only once the tier is confirmed', async () =
   const ctx = await assessment('Early Co', { confirm: false });
   const res = await consultant.session.post(qBase(ctx), {});
   assert.equal(res.status, 302);
-  assert.match(toast(res), /confirm the tier first/);
+  assert.match(toast(res), /confirm the criticality first/);
   assert.equal(await qRow(ctx.a), undefined);
   const page = await allSteps(consultant.session, aBase(ctx.ws, ctx.tp, ctx.a));
   assert.match(page.text, /data-tprm-questionnaire-blocked/);
@@ -577,7 +573,7 @@ test('cancelling the assessment revokes the link and closes the questionnaire; t
   const q = await qRow(ctx.a);
   assert.equal(q.status, 'closed');
   const actions = (await chain(ctx.ws, ctx.a)).map(e => e.action);
-  assert.deepEqual(actions.slice(-3), ['vendor_link.revoked', 'questionnaire.closed', 'assessment.cancelled']);
+  assert.deepEqual(actions.slice(-4), ['vendor_link.revoked', 'questionnaire.closed', 'assessment.cancelled', 'assessment.stage_changed']);
 
   const raw = await assessment('Raw Cancel Co');
   await prepare(raw);
@@ -620,12 +616,13 @@ async function recommendationDraft(ctx) {
   return rid;
 }
 
-const submitRecommendation = async (ctx, rid) => consultant.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/recommendations/${rid}`, {
-  outcome: 'approve', residual_rating: 'low', rationale: 'Adequate controls.', valid_until: VALID_UNTIL, intent: 'submit',
-  row_version: String((await db.prepare('SELECT row_version FROM tp_recommendations WHERE id=?').get(rid)).row_version),
-});
+const issueRecommendation = async (ctx, rid) => {
+  const owner = await makeUser(`q-owner-${ctx.a}-${Date.now()}@test.local`, { type: 'client', workspaceId: ctx.ws, memberRole: 'client_owner' });
+  return consultant.session.post(`${aBase(ctx.ws, ctx.tp, ctx.a)}/recommendations/${rid}/issue`, { client_decision_owner_id: String(owner.id),
+    row_version: String((await db.prepare('SELECT row_version FROM tp_recommendations WHERE id=?').get(rid)).row_version) });
+};
 
-test('a sent questionnaire must be closed before the recommendation goes to review; "Close as not returned" revokes the link and keeps the reason', async () => {
+test('a sent questionnaire must be closed before the recommendation is issued; "Close as not returned" revokes the link and keeps the reason', async () => {
   const ctx = await assessment('Not Returned Co');
   await prepare(ctx);
   const { token } = await createLink(ctx);
@@ -634,13 +631,13 @@ test('a sent questionnaire must be closed before the recommendation goes to revi
   let page = await allSteps(consultant.session, aBase(ctx.ws, ctx.tp, ctx.a));
   assert.match(page.text, /data-tprm-rec-questionnaire-blocked>The questionnaire was sent to the third party and is not closed/);
   assert.match(page.text, /data-tprm-not-returned-form/);
-  const refused = await submitRecommendation(ctx, rid);
+  const refused = await issueRecommendation(ctx, rid);
   assert.equal(refused.status, 409);
-  assert.match(refused.text, /close it as not returned, before the recommendation is submitted for review/);
+  assert.match(refused.text, /close it as not returned, before the recommendation is issued/);
   assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_draft');
   assert.equal((await db.prepare('SELECT status FROM tp_recommendations WHERE id=?').get(rid)).status, 'draft');
-  await assert.rejects(db.prepare(`UPDATE tp_assessments SET status='recommendation_in_review' WHERE id=?`).run(ctx.a),
-    /close the questionnaire review/);
+  await assert.rejects(db.prepare(`UPDATE tp_recommendations SET status='issued', submitted_at=now(), reviewer_id=author_id, reviewed_at=now(),
+    issued_at=now() WHERE id=?`).run(rid), /close the questionnaire review/, 'the database refuses to issue too');
 
   const q = await qRow(ctx.a);
   assert.match(toast(await consultant.session.post(`${qBase(ctx)}/not-returned`, { reason: ' ', row_version: String(q.row_version) })), /Say why/);
@@ -665,9 +662,9 @@ test('a sent questionnaire must be closed before the recommendation goes to revi
     /only a sent questionnaire the third party has not submitted/);
   await assert.rejects(db.prepare(`UPDATE tp_questionnaires SET not_returned_reason='changed' WHERE id=?`).run(after.id), /closed questionnaire cannot be changed|never changes/);
 
-  const ok = await submitRecommendation(ctx, rid);
+  const ok = await issueRecommendation(ctx, rid);
   assert.equal(ok.status, 302);
-  assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_in_review');
+  assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_issued');
   page = await allSteps(consultant.session, aBase(ctx.ws, ctx.tp, ctx.a));
   assert.match(page.text, /data-tprm-rec-not-returned[\s\S]*?Questionnaire not returned: No answer after three reminders\./);
   assert.match(page.text, /data-tprm-not-returned>[\s\S]*?Questionnaire not returned/);
@@ -684,8 +681,8 @@ test('a questionnaire never sent does not hold up the recommendation; the databa
     not_returned=true, not_returned_reason='x' WHERE id=?`;
   await assert.rejects(db.prepare(notReturned).run(q.id), /only a sent questionnaire/);
   const rid = await recommendationDraft(ctx);
-  assert.equal((await submitRecommendation(ctx, rid)).status, 302);
-  assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_in_review');
+  assert.equal((await issueRecommendation(ctx, rid)).status, 302);
+  assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_issued');
 
   const sent = await assessment('Sent Raw Co');
   await prepare(sent);
@@ -695,23 +692,24 @@ test('a questionnaire never sent does not hold up the recommendation; the databa
     /recorded once and never changes/);
 });
 
-async function legacyInReview(ctx) {
+async function legacyIssued(ctx) {
   const rid = await recommendationDraft(ctx);
   await db.transaction(async () => {
-    await db.exec('ALTER TABLE tp_assessments DISABLE TRIGGER tp_assessments_review_questionnaire');
-    await db.prepare(`UPDATE tp_recommendations SET status='in_review', submitted_at=now(), row_version=row_version+1 WHERE id=?`).run(rid);
-    await db.prepare(`UPDATE tp_assessments SET status='recommendation_in_review', row_version=row_version+1 WHERE id=?`).run(ctx.a);
-    await db.exec('ALTER TABLE tp_assessments ENABLE TRIGGER tp_assessments_review_questionnaire');
+    await db.exec('ALTER TABLE tp_recommendations DISABLE TRIGGER tp_recommendations_issue_questionnaire');
+    await db.prepare(`UPDATE tp_recommendations SET status='issued', submitted_at=now(), reviewer_id=author_id, reviewed_at=now(), issued_at=now(),
+      row_version=row_version+1 WHERE id=?`).run(rid);
+    await db.prepare(`UPDATE tp_assessments SET status='recommendation_issued', row_version=row_version+1 WHERE id=?`).run(ctx.a);
+    await db.exec('ALTER TABLE tp_recommendations ENABLE TRIGGER tp_recommendations_issue_questionnaire');
   })();
-  assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_in_review');
+  assert.equal((await assessmentRow(ctx.a)).status, 'recommendation_issued');
   return rid;
 }
 
-test('a legacy recommendation in review with the questionnaire still out: frozen, an active link can still be revoked, and it can be closed as not returned', async () => {
+test('a legacy issued recommendation with the questionnaire still out: frozen, an active link can still be revoked, and it can be closed as not returned', async () => {
   const ctx = await assessment('Frozen Co');
   await prepare(ctx);
   await createLink(ctx);
-  await legacyInReview(ctx);
+  await legacyIssued(ctx);
 
   const q = await qRow(ctx.a);
   const page = await allSteps(consultant.session, aBase(ctx.ws, ctx.tp, ctx.a));
@@ -836,10 +834,10 @@ test('the Assurance panel says Not asked at this tier only when the questionnair
   const asks = q => (typeof q.sections === 'string' ? JSON.parse(q.sections) : q.sections).some(s => (s.ids || []).includes('GOV-07'));
   const high = await assessment('Insured High Co');
   assert.equal(asks(await prepare(high)), true, 'a High questionnaire asks GOV-07');
-  const highPage = await client.get(`/tprm/clients/${high.ws}/third-parties/${high.tp}`);
+  const highPage = await client.get(`/tprm/clients/${high.ws}/third-parties/${high.tp}?tab=documents`);
   assert.match(highPage.text, /data-tprm-assurance-insurance="not_answered"><dt>Cyber insurance<\/dt><dd>Not answered yet</);
   const low = await assessment('Insured Low Co', { answers: LOW });
   assert.equal(asks(await prepare(low)), false, 'a Low questionnaire leaves GOV-07 out');
-  const lowPage = await client.get(`/tprm/clients/${low.ws}/third-parties/${low.tp}`);
-  assert.match(lowPage.text, /data-tprm-assurance-insurance="not_asked"><dt>Cyber insurance<\/dt><dd>Not asked at this tier</);
+  const lowPage = await client.get(`/tprm/clients/${low.ws}/third-parties/${low.tp}?tab=documents`);
+  assert.match(lowPage.text, /data-tprm-assurance-insurance="not_asked"><dt>Cyber insurance<\/dt><dd>Not asked at this criticality</);
 });

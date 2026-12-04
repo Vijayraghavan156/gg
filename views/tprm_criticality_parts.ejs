@@ -6,7 +6,7 @@
       <div class="panel-pad tpu-rule-top" data-question-id="<%= q.id %>">
         <div class="tprm-crit-q-head">
           <strong><%= i + 1 %>. <%= q.text %></strong>
-          <span class="meta"><%= q.kind === 'criticality' ? 'Sets the tier' : 'Describes the service · never raises the tier' %></span>
+          <span class="meta"><%= q.kind === 'criticality' ? 'Sets the criticality' : 'Describes the service · never raises the criticality' %></span>
         </div>
         <ul class="tprm-crit-answers">
           <% q.answers.forEach(a => { %>
@@ -21,7 +21,7 @@
   </div>
 <% } else if (part === 'intervals') { %>
   <table class="t" data-tprm-criticality-intervals>
-    <thead><tr><th>Tier</th><th>Reassess every</th></tr></thead>
+    <thead><tr><th>Criticality</th><th>Reassess every</th></tr></thead>
     <tbody>
       <% ['Critical', 'High', 'Medium', 'Low'].forEach(t => { %>
         <tr><td><%= t %></td><td data-interval="<%= t %>"><%= model.intervals[t] %> months</td></tr>
@@ -32,9 +32,9 @@
 <% } else if (part === 'example') { %>
   <% const scored = model.questions.filter(q => q.kind === 'criticality'); %>
   <div class="panel-pad" data-tprm-scoring-example>
-    <div class="meta tprm-crit-example-lead">Choose answers to see the tier they give.
+    <div class="meta tprm-crit-example-lead">Choose answers to see the criticality they give.
       <details class="tprm-how"><summary>How this works</summary>
-        <p>A third party's tier is the most serious tier among its answers: no points, no totals. One serious answer is enough. Service-description questions never raise the tier.</p>
+        <p>A third party's criticality is the most serious level among its answers: no points, no totals. One serious answer is enough. Service-description questions never raise the criticality.</p>
       </details>
     </div>
     <div class="tpu-stack-8">
@@ -48,7 +48,7 @@
       <% }) %>
     </div>
     <div class="tprm-crit-example-result">
-      <span class="meta">Tier</span>
+      <span class="meta">Criticality</span>
       <span class="tpu-medium" data-example-tier>Low</span>
       <span data-example-explanation></span>
     </div>

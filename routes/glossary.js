@@ -56,9 +56,8 @@ function register(app, deps) {
     const q = (req.query.q || '').toString();
     const category = (req.query.category || 'all').toString();
     const letter = (req.query.letter || 'all').toString();
-    const results = GLOSSARY.searchEntries(q, category, letter)
-      .slice()
-      .sort((a, b) => a.term.localeCompare(b.term));
+    const found = GLOSSARY.searchEntries(q, category, letter).slice();
+    const results = q.trim() ? found : found.sort((a, b) => a.term.localeCompare(b.term));
     const letterCounts = {};
     for (const e of GLOSSARY.ENTRIES) {
       const first = /[A-Z]/.test(e.term[0]) ? e.term[0].toUpperCase() : '#';
@@ -89,7 +88,7 @@ function register(app, deps) {
   app.get('/glossary/:slug', requireAuth, async (req, res) => {
     const idx = GLOSSARY.indexBySlug();
     const entry = idx[req.params.slug];
-    if (!entry) return res.status(404).render('error', { user: req.user, message: 'No glossary entry with that slug. The 168 terms shipped with the tool are listed at /glossary - try searching there.' });
+    if (!entry) return res.status(404).render('error', { user: req.user, message: `No glossary entry with that slug. The ${GLOSSARY.ENTRIES.length} terms shipped with the tool are listed at /glossary - try searching there.` });
     const related = (entry.related || []).map(s => idx[s]).filter(Boolean);
     const categoryLabel = (GLOSSARY.CATEGORIES.find(c => c.key === entry.category) || {}).label || entry.category;
     const linkWsId = await firstWorkspaceIdFor(req.user);

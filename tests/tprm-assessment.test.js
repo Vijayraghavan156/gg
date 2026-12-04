@@ -103,19 +103,14 @@ function scopeBody(answers, extra = {}) {
 async function postScope(ws, tp, a, answers, extra = {}, session = client) {
   const row = await assessmentRow(a);
   return await session.post(`${aBase(ws, tp, a)}/scope`, scopeBody(answers, {
-    services: await services(ws, tp), intent: 'propose', row_version: String(row.row_version), ...extra,
+    services: await services(ws, tp), intent: 'set_tier', row_version: String(row.row_version), ...extra,
   }));
 }
 
-async function propose(ws, tp, a, answers, extra = {}, session = client) {
+async function setTier(ws, tp, a, answers, extra = {}, session = client) {
   const res = await postScope(ws, tp, a, answers, extra, session);
-  assert.equal(res.status, 302, `propose redirects (got ${res.status}: ${(res.text || '').match(/<li>[^<]*<\/li>/g) || ''})`);
-  assert.equal((await assessmentRow(a)).status, 'tier_proposed');
-}
-
-async function confirm(ws, tp, a, session) {
-  const row = await assessmentRow(a);
-  return await session.post(`${aBase(ws, tp, a)}/confirm`, { row_version: String(row.row_version) });
+  assert.equal(res.status, 302, `the tier is confirmed (got ${res.status}: ${(res.text || '').match(/<li>[^<]*<\/li>/g) || ''})`);
+  assert.equal((await assessmentRow(a)).status, 'tier_confirmed');
 }
 
 async function wsRow(id) {
@@ -137,10 +132,10 @@ test('a proposed third party gets an onboarding assessment, one in use a reasses
   const exited = await addThirdParty(ws, { name: 'Exited Co', status: 'exited' });
 
   const page = await client.get(`/tprm/clients/${ws}/third-parties/${proposed}`);
-  assert.match(page.text, /Start onboarding assessment/);
-  assert.match((await client.get(`/tprm/clients/${ws}/third-parties/${inUse}`)).text, /Start assessment</, 'never assessed: its first assessment is not called a reassessment');
+  assert.match(page.text, /data-tprm-start-assessment data-tprm-main-action="start">[\s\S]*?Start the review</);
+  assert.match((await client.get(`/tprm/clients/${ws}/third-parties/${inUse}`)).text, /Now: <b>not assessed yet<\/b>/, 'never assessed: not called a reassessment');
   const assessedBefore = await addThirdParty(ws, { name: 'Assessed Before Co', status: 'in_use', last_assessment_date: '2025-06-01' });
-  assert.match((await client.get(`/tprm/clients/${ws}/third-parties/${assessedBefore}`)).text, /Start reassessment/);
+  assert.match((await client.get(`/tprm/clients/${ws}/third-parties/${assessedBefore}`)).text, /Now: <b>no review open<\/b>\. Last assessed/);
   const exitedPage = await client.get(`/tprm/clients/${ws}/third-parties/${exited}`);
   assert.doesNotMatch(exitedPage.text, /data-tprm-start-assessment/);
   assert.match(exitedPage.text, /Exited third parties are not assessed/);
@@ -150,11 +145,12 @@ test('a proposed third party gets an onboarding assessment, one in use a reasses
   assert.equal((await assessmentRow(onboarding)).type, 'onboarding');
   assert.equal((await assessmentRow(reassessment)).type, 'reassessment');
   const firstPage = await client.get(aBase(ws, inUse, reassessment));
-  assert.match(firstPage.text, /<title>Assessment · In Use Co/);
-  assert.doesNotMatch(firstPage.text, /<title>Reassessment/);
+  assert.match(firstPage.text, /<title>In Use Co · /);
+  assert.match(firstPage.text, /data-tprm-facts-line>[^\n]*· Assessment, no due date set ·/);
+  assert.doesNotMatch(firstPage.text, /Reassessment, no due date set/);
   assert.match(firstPage.text, /<input type="checkbox" name="services" value="\d+" checked>/, 'the only service starts ticked');
   const again = await start(ws, assessedBefore);
-  assert.match((await client.get(aBase(ws, assessedBefore, again))).text, /<title>Reassessment · Assessed Before Co/);
+  assert.match((await client.get(aBase(ws, assessedBefore, again))).text, /data-tprm-facts-line>[^\n]*· Reassessment, no due date set ·/);
   assert.equal((await assessmentRow(onboarding)).status, 'scoping');
   assert.equal(Number((await assessmentRow(onboarding)).lead_consultant_id), consultant.id, 'the starter leads it');
 
@@ -209,7 +205,7 @@ test('scoring uses the active model, records its version and explains the tier',
 
   const partial = await postScope(ws, tp, a, { data_handled: 'personal' });
   assert.equal(partial.status, 400);
-  assert.match(partial.text, /Answer every criticality question before proposing the tier \(4 unanswered\)/);
+  assert.match(partial.text, /Answer every criticality question before confirming the criticality \(4 unanswered\)/);
   assert.equal((await assessmentRow(a)).status, 'scoping');
 
   const unknown = await postScope(ws, tp, a, { ...LOW, data_handled: 'everything' });
@@ -230,7 +226,7 @@ test('scoring uses the active model, records its version and explains the tier',
   assert.deepEqual(row.answers, { data_handled: 'personal', delivery_model: 'vendor_hosted' });
   assert.equal(row.scored_tier, null);
 
-  await propose(ws, tp, a, { ...CRITICAL, delivery_model: 'vendor_hosted', payments_records: 'yes' });
+  await setTier(ws, tp, a, { ...CRITICAL, delivery_model: 'vendor_hosted', payments_records: 'yes' });
   row = await assessmentRow(a);
   assert.equal(row.scored_tier, 'critical');
   assert.equal(row.final_tier, 'critical');
@@ -247,7 +243,7 @@ test('scoring uses the active model, records its version and explains the tier',
 
   const lowTp = await addThirdParty(ws, { name: 'Low Co' });
   const lowA = await start(ws, lowTp);
-  await propose(ws, lowTp, lowA, { ...LOW, delivery_model: 'staff_onsite', sites_data: 'yes' });
+  await setTier(ws, lowTp, lowA, { ...LOW, delivery_model: 'staff_onsite', sites_data: 'yes' });
   assert.equal((await assessmentRow(lowA)).scored_tier, 'low');
 });
 
@@ -258,19 +254,19 @@ test('overrides: anyone raises with a reason; only a manager lowers, with a reas
 
   let res = await postScope(ws, tp, a, HIGH, { override_direction: 'raise', override_tier: 'critical', override_reason: '' }, consultant.session);
   assert.equal(res.status, 400);
-  assert.match(res.text, /Give a reason for raising the tier/);
+  assert.match(res.text, /Give a reason for raising the criticality/);
   res = await postScope(ws, tp, a, HIGH, { override_direction: 'raise', override_tier: 'medium', override_reason: 'Because' }, consultant.session);
   assert.equal(res.status, 400);
-  assert.match(res.text, /Raising means a tier above the scored High/);
+  assert.match(res.text, /Raising means a criticality above the scored High/);
 
   res = await postScope(ws, tp, a, HIGH, { override_direction: 'lower', override_tier: 'low', override_reason: 'Small spend' }, consultant.session);
   assert.equal(res.status, 403);
-  assert.match(res.text, /Only a manager can lower a tier/);
+  assert.match(res.text, /Only a manager can lower the criticality/);
   res = await postScope(ws, tp, a, HIGH, { override_direction: 'lower', override_tier: 'low', override_reason: 'Small spend' }, senior.session);
   assert.equal(res.status, 403, 'a senior consultant cannot lower either');
   const row = await assessmentRow(a);
   for (const user of [consultant, senior]) {
-    await assert.rejects(at.propose(db, await actorFor(user, ws), tp, a, {
+    await assert.rejects(at.setTier(db, await actorFor(user, ws), tp, a, {
       services: await services(ws, tp), answers: HIGH, override_direction: 'lower', override_tier: 'low',
       override_reason: 'Small spend', row_version: row.row_version,
     }), err => err.status === 403 && /Only a manager can lower/.test(err.message), `the domain refuses ${user.email}`);
@@ -279,8 +275,8 @@ test('overrides: anyone raises with a reason; only a manager lowers, with a reas
 
   res = await postScope(ws, tp, a, HIGH, { override_direction: 'lower', override_tier: 'medium', override_reason: '' });
   assert.equal(res.status, 400);
-  assert.match(res.text, /Give a reason for lowering the tier/);
-  await propose(ws, tp, a, HIGH, { override_direction: 'lower', override_tier: 'medium', override_reason: 'Only test data is shared' });
+  assert.match(res.text, /Give a reason for lowering the criticality/);
+  await setTier(ws, tp, a, HIGH, { override_direction: 'lower', override_tier: 'medium', override_reason: 'Only test data is shared' });
   let stored = await assessmentRow(a);
   assert.equal(stored.scored_tier, 'high');
   assert.equal(stored.final_tier, 'medium');
@@ -289,7 +285,7 @@ test('overrides: anyone raises with a reason; only a manager lowers, with a reas
 
   const tp2 = await addThirdParty(ws, { name: 'Raised Co', status: 'proposed' });
   const a2 = await start(ws, tp2, consultant.session);
-  await propose(ws, tp2, a2, LOW, { override_direction: 'raise', override_tier: 'high', override_reason: 'Board asked for it' }, consultant.session);
+  await setTier(ws, tp2, a2, LOW, { override_direction: 'raise', override_tier: 'high', override_reason: 'Board asked for it' }, consultant.session);
   stored = await assessmentRow(a2);
   assert.equal(stored.final_tier, 'high');
   assert.equal(stored.override_direction, 'raise');
@@ -299,7 +295,7 @@ test('overrides: anyone raises with a reason; only a manager lowers, with a reas
   const a3 = await start(ws, tp3, consultant.session);
   const page = await allSteps(consultant.session, aBase(ws, tp3, a3));
   assert.match(page.text, /data-tprm-designation-reason[^>]*>Client designates as Critical/);
-  await propose(ws, tp3, a3, HIGH, { override_preset: 'client_designation' }, consultant.session);
+  await setTier(ws, tp3, a3, HIGH, { override_preset: 'client_designation' }, consultant.session);
   stored = await assessmentRow(a3);
   assert.equal(stored.final_tier, 'critical');
   assert.equal(stored.override_direction, 'raise');
@@ -309,151 +305,66 @@ test('overrides: anyone raises with a reason; only a manager lowers, with a reas
   await assert.rejects(db.prepare(`UPDATE tp_assessments SET override_reason=NULL WHERE id=?`).run(a3), /tp_assessments_override_reason/);
 });
 
-test('the proposer cannot confirm without a self-approval reason; a second person with tp.review confirms and the third party takes the tier', async () => {
+test('the lead confirms the tier alone: one step, no second person, and the third party takes the tier', async () => {
   const ws = await tprmClient('Confirmation Client');
   const tp = await addThirdParty(ws, { client_label: 'Gold', last_assessment_date: '2026-01-10' });
   const before = await tpRow(tp);
-  const a = await start(ws, tp);
-  await propose(ws, tp, a, HIGH);
+  const a = await start(ws, tp, consultant.session);
+  const scopePage = await allSteps(consultant.session, aBase(ws, tp, a));
+  assert.match(scopePage.text, /name="intent" value="set_tier" data-tprm-propose>Confirm the criticality</);
+  assert.doesNotMatch(scopePage.text, /Propose tier|second person|review queue/i);
 
-  const page = await allSteps(client, aBase(ws, tp, a));
-  assert.match(page.text, /You proposed this tier/);
-  assert.doesNotMatch(page.text, /data-tprm-confirm-form/);
-  assert.match(page.text, /data-tprm-self-confirm-form/);
-  let res = await confirm(ws, tp, a, client);
+  const res = await postScope(ws, tp, a, HIGH, {}, consultant.session);
   assert.equal(res.status, 302);
-  assert.match(decodeURIComponent(String(res.location).replace(/\+/g, ' ')), /Give the self-approval reason/);
-  await assert.rejects(at.confirm(db, await actorFor(manager(), ws), tp, a, { row_version: (await assessmentRow(a)).row_version }),
-    err => err.status === 400, 'the domain refuses the proposer without a reason too');
-  res = await confirm(ws, tp, a, consultant.session);
-  assert.equal(res.status, 403);
-  await assert.rejects(at.confirm(db, await actorFor(consultant, ws), tp, a, { row_version: (await assessmentRow(a)).row_version }),
-    err => err.status === 403);
-  assert.equal((await assessmentRow(a)).status, 'tier_proposed');
-
-  const reviewerPage = await allSteps(senior.session, aBase(ws, tp, a));
-  assert.match(reviewerPage.text, /data-tprm-confirm-form/);
-  res = await confirm(ws, tp, a, senior.session);
-  assert.equal(res.status, 302);
+  assert.match(toastOf(res), /Criticality confirmed: High/);
   const row = await assessmentRow(a);
   assert.equal(row.status, 'tier_confirmed');
-  assert.equal(Number(row.confirmed_by), senior.id);
+  assert.deepEqual([Number(row.proposed_by), Number(row.confirmed_by)], [consultant.id, consultant.id]);
   assert.ok(row.confirmed_at);
+  assert.equal(row.self_approval_reason, null);
   const after = await tpRow(tp);
   assert.equal(after.current_tier, 'high');
   assert.equal(after.tier_source, 'assessed');
-  assert.equal(after.next_due_date, before.next_due_date, 'the next due date waits for the client decision (slice 6)');
+  assert.equal(after.next_due_date, before.next_due_date, 'the next due date waits for the client decision');
   assert.equal(after.row_version, before.row_version + 1);
+  const ev = await db.prepare(`SELECT actor_user_id, after_state FROM tp_events WHERE workspace_id=? AND chain_type='assessment' AND chain_id=? AND action='assessment.tier_set'`).get(ws, a);
+  assert.deepEqual([Number(ev.actor_user_id), ev.after_state.status, ev.after_state.final_tier], [consultant.id, 'tier_confirmed', 'high']);
+  const old = await db.prepare(`SELECT count(*)::int AS n FROM tp_events WHERE workspace_id=? AND chain_type='assessment' AND chain_id=?
+    AND action IN ('assessment.tier_proposed', 'assessment.tier_confirmed')`).get(ws, a);
+  assert.equal(old.n, 0);
 
+  const page = await allSteps(consultant.session, aBase(ws, tp, a));
+  assert.match(page.text, /data-tprm-confirmed-note/);
+  assert.doesNotMatch(page.text, /data-tprm-confirm-form|data-tprm-self-confirm-form|data-tprm-return/);
+  assert.match(page.text, /confirmed the criticality: High/);
   const register = await client.get(`/tprm/clients/${ws}`);
   assert.match(register.text, new RegExp(`data-tprm-row="${tp}"[\\s\\S]*?High[\\s\\S]*?</tr>`));
   const detail = await client.get(`/tprm/clients/${ws}/third-parties/${tp}`);
-  assert.match(detail.text, /High <span class="meta text-xs">Assessed<\/span>/);
-  assert.match(detail.text, /Assessed tier confirmed/);
-
-  await assert.rejects(db.prepare('UPDATE tp_assessments SET confirmed_by=proposed_by WHERE id=?').run(a), /tp_assessments_maker_checker/);
+  assert.match(detail.text, /data-tprm-tier="high">[\s\S]*?High</);
+  assert.match((await client.get(`/tprm/clients/${ws}/third-parties/${tp}?tab=history`)).text, /set the criticality to High from the confirmed assessment/);
 });
 
 const toastOf = res => decodeURIComponent(String(res.location || '').replace(/\+/g, ' '));
 
-async function setTwoPerson(values, session = client) {
-  const row = await db.prepare('SELECT row_version FROM tp_firm_settings WHERE firm_id=?').get(firmId);
-  const body = { row_version: String(row ? row.row_version : 0) };
-  if (values.tiers) body.self_approve_tiers = '1';
-  if (values.recommendations) body.self_issue_recommendations = '1';
-  return await session.post('/tprm/settings/two-person', body);
-}
-
-test('self-approval of a tier: a manager with a reason while the firm allows it; consultants and seniors never; off means two people', async () => {
-  const settingsPage = await client.get('/tprm/settings/two-person');
-  assert.equal(settingsPage.status, 200);
-  assert.match(settingsPage.text, /name="self_approve_tiers" value="1" checked/);
-  assert.match(settingsPage.text, /name="self_issue_recommendations" value="1"  data-tprm-self-issue-recommendations/, 'issuing your own is off by default');
-  assert.equal((await senior.session.get('/tprm/settings/two-person')).status, 403);
-  assert.equal((await consultant.session.post('/tprm/settings/two-person', { self_approve_tiers: '1', row_version: '0' })).status, 403);
-
-  const ws = await tprmClient('Self Approval Client');
-  const tp = await addThirdParty(ws, { name: 'Self Approved Co' });
-  const a = await start(ws, tp);
-  await propose(ws, tp, a, HIGH);
-  const reason = 'Small engagement: no second reviewer on the team this week';
-  const res = await client.post(`${aBase(ws, tp, a)}/confirm`, { self_approval_reason: reason, row_version: String((await assessmentRow(a)).row_version) });
-  assert.equal(res.status, 302, toastOf(res));
-  assert.match(toastOf(res), /self-approved/);
-  const row = await assessmentRow(a);
-  assert.deepEqual([row.status, Number(row.confirmed_by), Number(row.proposed_by), row.self_approval_reason], ['tier_confirmed', managerId, managerId, reason]);
-  const ev = (await db.prepare(`SELECT after_state FROM tp_events WHERE workspace_id=? AND chain_type='assessment' AND chain_id=? AND action='assessment.tier_confirmed'`).get(ws, a)).after_state;
-  assert.deepEqual([ev.self_approved, ev.self_approval_reason, ev.setting], [true, reason, { managers_self_approve_tiers: true }]);
-  const page = await allSteps(client, aBase(ws, tp, a));
-  assert.match(page.text, /data-tprm-history-self-approved[^>]*>[^<]*Self-approved by [^:]+: Small engagement/);
-  assert.match(page.text, /data-tprm-self-approved>Self-approved by/);
-  const queue = await senior.session.get('/tprm/review');
-  assert.match(queue.text, new RegExp(`data-tprm-review-self-approved-item="${a}"[\\s\\S]*?Self-approved by [^:]+: Small engagement`));
-  await assert.rejects(db.prepare('UPDATE tp_assessments SET self_approval_reason = ? WHERE id = ?').run('later', a), /never changes/);
-
-  const tp2 = await addThirdParty(ws, { name: 'Senior Own Co' });
-  const a2 = await start(ws, tp2, senior.session);
-  await propose(ws, tp2, a2, HIGH, {}, senior.session);
-  const s2 = await senior.session.post(`${aBase(ws, tp2, a2)}/confirm`, { self_approval_reason: 'x', row_version: String((await assessmentRow(a2)).row_version) });
-  assert.equal(s2.status, 403);
-  assert.match(s2.text, /You proposed this tier, so a second person must confirm it/);
-  assert.doesNotMatch((await allSteps(senior.session, aBase(ws, tp2, a2))).text, /data-tprm-self-confirm-form/);
-  await assert.rejects(db.prepare(`UPDATE tp_assessments SET status = 'tier_confirmed', confirmed_by = proposed_by, confirmed_at = now(),
-    self_approval_reason = 'x' WHERE id = ?`).run(a2), /only as a manager of the firm/, 'the database refuses a non-manager');
-  const tp3 = await addThirdParty(ws, { name: 'Manager Own Co' });
-  const a3 = await start(ws, tp3);
-  await propose(ws, tp3, a3, HIGH);
-  assert.match((await client.get('/tprm/review')).text, new RegExp(`data-tprm-review-item="${a3}"[\\s\\S]*?data-tprm-review-own`));
-
-  const off = await setTwoPerson({ tiers: false });
-  assert.equal(off.status, 302);
-  assert.match(toastOf(off), /Two-person rules saved/);
-  const audit = await db.prepare(`SELECT details FROM audit_log WHERE action='tprm_two_person_rules_changed' ORDER BY id DESC LIMIT 1`).get();
-  assert.match(String(audit.details), /"managers_self_approve_tiers":false/);
-  assert.equal((await client.post('/tprm/settings/two-person', { row_version: '1' }, { csrf: false })).status, 403, 'CSRF');
-  const offPage = await allSteps(client, aBase(ws, tp3, a3));
-  assert.doesNotMatch(offPage.text, /data-tprm-self-confirm-form/);
-  assert.doesNotMatch((await client.get('/tprm/review')).text, new RegExp(`data-tprm-review-item="${a3}"`));
-  const refused = await client.post(`${aBase(ws, tp3, a3)}/confirm`, { self_approval_reason: reason, row_version: String((await assessmentRow(a3)).row_version) });
-  assert.equal(refused.status, 403);
-  assert.match(refused.text, /does not let managers self-approve tiers/);
-  await assert.rejects(db.prepare(`UPDATE tp_assessments SET status = 'tier_confirmed', confirmed_by = proposed_by, confirmed_at = now(),
-    self_approval_reason = 'x' WHERE id = ?`).run(a3), /when the firm allows managers to self-approve/);
-  assert.equal((await assessmentRow(a3)).status, 'tier_proposed');
-  await db.prepare('UPDATE tp_assessments SET updated_at = now() WHERE id = ?').run(a);
-  assert.equal((await setTwoPerson({ tiers: true })).status, 302);
-  assert.equal((await confirm(ws, tp3, a3, senior.session)).status, 302);
-  assert.equal((await assessmentRow(a3)).self_approval_reason, null);
-});
-
-test('a reviewer sends a proposed tier back with a comment; the consultant changes it and proposes again', async () => {
-  const ws = await tprmClient('Send Back Client');
+test('the second-person steps are gone: no confirm or send-back route, no two-person settings page or link', async () => {
+  const ws = await tprmClient('No Second Person Client');
   const tp = await addThirdParty(ws);
   const a = await start(ws, tp, consultant.session);
-  await propose(ws, tp, a, LOW, {}, consultant.session);
-
-  let res = await senior.session.post(`${aBase(ws, tp, a)}/return`, { row_version: String((await assessmentRow(a)).row_version), comment: ' ' });
-  assert.equal(res.status, 302);
-  assert.match(decodeURIComponent(res.location), /Say what needs to change/);
-  assert.equal((await assessmentRow(a)).status, 'tier_proposed');
-  res = await consultant.session.post(`${aBase(ws, tp, a)}/return`, { row_version: String((await assessmentRow(a)).row_version), comment: 'x' });
-  assert.equal(res.status, 403, 'a consultant cannot send back');
-  res = await senior.session.post(`${aBase(ws, tp, a)}/return`, { row_version: String((await assessmentRow(a)).row_version), comment: 'Payroll data is personal data' });
-  assert.equal(res.status, 302);
-  let row = await assessmentRow(a);
-  assert.equal(row.status, 'scoping');
-  assert.equal(row.return_comment, 'Payroll data is personal data');
-  assert.equal(row.proposed_by, null);
-  const page = await allSteps(consultant.session, aBase(ws, tp, a));
-  assert.match(page.text, /data-tprm-returned/);
-  assert.match(page.text, /Payroll data is personal data/);
-
-  await propose(ws, tp, a, { ...LOW, data_handled: 'personal' }, {}, consultant.session);
-  res = await confirm(ws, tp, a, senior.session);
-  assert.equal(res.status, 302);
-  row = await assessmentRow(a);
-  assert.equal(row.final_tier, 'high');
-  assert.equal(row.status, 'tier_confirmed');
+  assert.equal((await postScope(ws, tp, a, LOW, { intent: 'save' }, consultant.session)).status, 302);
+  for (const step of ['confirm', 'return']) {
+    const res = await senior.session.post(`${aBase(ws, tp, a)}/${step}`, { row_version: String((await assessmentRow(a)).row_version), comment: 'x' });
+    assert.equal(res.status, 404, `${step} is not a route`);
+  }
+  assert.equal((await assessmentRow(a)).status, 'scoping');
+  assert.equal((await client.get('/tprm/settings/two-person')).status, 404);
+  assert.equal((await client.post('/tprm/settings/two-person', { self_approve_tiers: '1', row_version: '0' })).status, 404);
+  const index = await client.get('/tprm/settings');
+  assert.equal(index.status, 200);
+  assert.doesNotMatch(index.text, /two-person|Two-person/);
+  assert.equal(at.propose, undefined);
+  assert.equal(at.confirm, undefined);
+  assert.equal(at.sendBack, undefined);
+  assert.throws(() => require('../lib/tprm/two-person'), /Cannot find module/);
 });
 
 test('the client designation prompt: required on a reassessment that scores below the client\'s Critical, and recorded', async () => {
@@ -467,9 +378,9 @@ test('the client designation prompt: required on a reassessment that scores belo
   let res = await postScope(ws, flagged, a, HIGH);
   assert.equal(res.status, 400);
   assert.match(res.text, /The client designates this third party as Critical but the answers score High/);
-  assert.equal((await assessmentRow(a)).status, 'scoping', 'never proposed without the choice');
+  assert.equal((await assessmentRow(a)).status, 'scoping', 'never confirmed without the choice');
 
-  await propose(ws, flagged, a, HIGH, { designation_choice: 'keep_client_designation' });
+  await setTier(ws, flagged, a, HIGH, { designation_choice: 'keep_client_designation' });
   let row = await assessmentRow(a);
   assert.equal(row.client_designation_choice, 'keep_client_designation');
   assert.equal(row.scored_tier, 'high');
@@ -477,16 +388,16 @@ test('the client designation prompt: required on a reassessment that scores belo
   assert.equal(row.override_direction, 'raise');
   assert.equal(row.override_reason, 'Client designates as Critical');
   assert.equal(row.client_designation_used, true);
-  const proposedEvent = await db.prepare(`SELECT after_state FROM tp_events WHERE chain_type='assessment' AND chain_id=? AND action='assessment.tier_proposed'`).get(a);
-  assert.equal(proposedEvent.after_state.client_designation_choice, 'keep_client_designation');
+  const setEvent = await db.prepare(`SELECT after_state FROM tp_events WHERE chain_type='assessment' AND chain_id=? AND action='assessment.tier_set'`).get(a);
+  assert.equal(setEvent.after_state.client_designation_choice, 'keep_client_designation');
 
   await db.prepare(`UPDATE tp_client_settings SET label_tier_map='{"Tier 1":"critical"}'::jsonb WHERE workspace_id=?`).run(ws);
   const labelled = await addThirdParty(ws, { name: 'Labelled Co', client_label: 'tier 1' });
   const b = await start(ws, labelled);
   res = await postScope(ws, labelled, b, LOW);
   assert.equal(res.status, 400);
-  assert.match(res.text, /Choose to keep the client(?:'|&#39;)s designation \(Critical\) or use the scored tier before proposing/);
-  await propose(ws, labelled, b, LOW, { designation_choice: 'use_scored_tier' });
+  assert.match(res.text, /Choose to keep the client(?:'|&#39;)s designation \(Critical\) or use the scored criticality before confirming the criticality/);
+  await setTier(ws, labelled, b, LOW, { designation_choice: 'use_scored_tier' });
   row = await assessmentRow(b);
   assert.equal(row.client_designation_choice, 'use_scored_tier');
   assert.equal(row.final_tier, 'low');
@@ -501,11 +412,11 @@ test('the client designation prompt: required on a reassessment that scores belo
 
   const critical = await addThirdParty(ws, { name: 'Critical Co', client_designated_critical: '1' });
   const d = await start(ws, critical);
-  await propose(ws, critical, d, CRITICAL);
+  await setTier(ws, critical, d, CRITICAL);
   assert.equal((await assessmentRow(d)).client_designation_choice, null);
   const onboarding = await addThirdParty(ws, { name: 'New Co', status: 'proposed', client_designated_critical: '1' });
   const e = await start(ws, onboarding);
-  await propose(ws, onboarding, e, LOW);
+  await setTier(ws, onboarding, e, LOW);
   assert.equal((await assessmentRow(e)).final_tier, 'low');
 });
 
@@ -515,19 +426,15 @@ test('every state change writes an event in the assessment chain, and the vendor
   const a = await start(ws, tp, consultant.session);
   const save = await postScope(ws, tp, a, { data_handled: 'internal' }, { intent: 'save' }, consultant.session);
   assert.equal(save.status, 302);
-  await propose(ws, tp, a, HIGH, {}, consultant.session);
-  await senior.session.post(`${aBase(ws, tp, a)}/return`, { row_version: String((await assessmentRow(a)).row_version), comment: 'Check access' });
-  await propose(ws, tp, a, { ...HIGH, system_access: 'privileged' }, {}, consultant.session);
-  assert.equal((await confirm(ws, tp, a, senior.session)).status, 302);
+  await setTier(ws, tp, a, HIGH, {}, consultant.session);
   const due = await client.post(`${aBase(ws, tp, a)}/details`, { row_version: String((await assessmentRow(a)).row_version), due_date: '2026-12-31' });
   assert.equal(due.status, 302);
 
   const chain = await db.prepare(`SELECT action, actor_user_id, third_party_id, after_state FROM tp_events
     WHERE workspace_id=? AND chain_type='assessment' AND chain_id=? AND action NOT LIKE 'message.%' ORDER BY chain_seq`).all(ws, a);
-  assert.deepEqual(chain.map(e => e.action), ['assessment.started', 'assessment.scope_saved', 'assessment.tier_proposed',
-    'assessment.tier_returned', 'assessment.tier_proposed', 'assessment.tier_confirmed', 'assessment.details_updated']);
+  assert.deepEqual(chain.map(e => e.action), ['assessment.started', 'assessment.scope_saved', 'assessment.tier_set', 'assessment.stage_changed', 'assessment.details_updated']);
   assert.ok(chain.every(e => Number(e.third_party_id) === tp));
-  assert.equal(Number(chain[5].actor_user_id), senior.id);
+  assert.equal(Number(chain[2].actor_user_id), consultant.id);
   assert.equal(chain[0].after_state.criticality_model_version, (await assessmentRow(a)).criticality_model_version);
   const vendor = await db.prepare(`SELECT action, before_state, after_state FROM tp_events
     WHERE workspace_id=? AND chain_type='third_party' AND chain_id=? ORDER BY chain_seq`).all(ws, tp);
@@ -590,14 +497,10 @@ test('a stale row_version is refused with 409 and nothing changes', async () => 
   const a = await start(ws, tp, consultant.session);
   const stale = '1';
   assert.equal((await postScope(ws, tp, a, LOW, { intent: 'save' }, consultant.session)).status, 302);
-  let res = await consultant.session.post(`${aBase(ws, tp, a)}/scope`, scopeBody(HIGH, { services: await services(ws, tp), intent: 'propose', row_version: stale }));
+  let res = await consultant.session.post(`${aBase(ws, tp, a)}/scope`, scopeBody(HIGH, { services: await services(ws, tp), intent: 'set_tier', row_version: stale }));
   assert.equal(res.status, 409);
   assert.match(res.text, /Someone else changed this assessment/);
   assert.equal((await assessmentRow(a)).status, 'scoping');
-  await propose(ws, tp, a, HIGH, {}, consultant.session);
-  res = await senior.session.post(`${aBase(ws, tp, a)}/confirm`, { row_version: stale });
-  assert.equal(res.status, 409);
-  assert.equal((await assessmentRow(a)).status, 'tier_proposed');
   res = await client.post(`${aBase(ws, tp, a)}/details`, { row_version: stale, due_date: '2027-01-01' });
   assert.equal(res.status, 409);
   res = await client.post(`${aBase(ws, tp, a)}/cancel`, { row_version: stale, reason: 'x' });
@@ -650,63 +553,25 @@ test('the client decision owner must be a client owner or ISMS manager of this c
     /client decision owner must be a client owner or ISMS manager/, 'the database refuses a contributor');
 });
 
-test('the review queue lists proposed tiers across reachable clients; a reviewer\'s own only for a manager who may self-approve', async () => {
-  const wsA = await tprmClient('Queue Client A');
-  const wsB = await tprmClient('Queue Client B');
-  const tpA = await addThirdParty(wsA, { name: 'Queue Alpha Co' });
-  const tpB = await addThirdParty(wsB, { name: 'Queue Beta Co' });
-  const tpC = await addThirdParty(wsB, { name: 'Queue Gamma Co' });
-  const tpD = await addThirdParty(wsB, { name: 'Queue Scoping Co' });
-  const a = await start(wsA, tpA, consultant.session);
-  await propose(wsA, tpA, a, LOW, {}, consultant.session);
-  const b = await start(wsB, tpB);
-  await propose(wsB, tpB, b, HIGH);
-  const c = await start(wsB, tpC, senior.session);
-  await propose(wsB, tpC, c, CRITICAL, {}, senior.session);
-  await start(wsB, tpD);
-  const offWs = await tprmClient('Queue Off Client');
-  const tpOff = await addThirdParty(offWs, { name: 'Queue Off Co' });
-  const off = await start(offWs, tpOff);
-  await propose(offWs, tpOff, off, LOW);
-  await db.prepare('UPDATE tp_client_settings SET enabled=false WHERE workspace_id=?').run(offWs);
-
-  let page = await senior.session.get('/tprm/review');
-  assert.equal(page.status, 200);
-  assert.match(page.text, /Queue Alpha Co/);
-  assert.match(page.text, /Queue Beta Co/);
-  assert.doesNotMatch(page.text, /Queue Gamma Co/, 'the senior proposed it, so it is not in their queue');
-  assert.doesNotMatch(page.text, /Queue Scoping Co/, 'not proposed yet');
-  assert.doesNotMatch(page.text, /Queue Off Co/);
-  page = await client.get('/tprm/review');
-  assert.match(page.text, /Queue Gamma Co/);
-  assert.match(page.text, new RegExp(`data-tprm-review-item="${b}"[\\s\\S]*?data-tprm-review-own`), 'the manager proposed Beta');
-  assert.equal((await setTwoPerson({ tiers: false })).status, 302);
-  assert.doesNotMatch((await client.get('/tprm/review')).text, /Queue Beta Co/, 'not listed while managers may not self-approve');
-  assert.equal((await setTwoPerson({ tiers: true })).status, 302);
-  assert.match((await client.get('/tprm')).text, /data-tprm-review-link>Review queue \(\d+\)/);
-
-  const unassigned = Number((await db.prepare(`INSERT INTO workspaces (firm_id,client_name,frameworks,engagement_outcome)
-    VALUES (?,?,'["iso27001"]','certification_support')`).run(firmId, 'Queue Unassigned Client')).lastInsertRowid);
-  await db.prepare('INSERT INTO tp_client_settings (workspace_id, enabled) VALUES (?, true)').run(unassigned);
-  const tpU = await addThirdParty(unassigned, { name: 'Queue Unassigned Co' });
-  const u = await start(unassigned, tpU);
-  await propose(unassigned, tpU, u, LOW);
-  page = await consultant.session.get('/tprm/review');
-  assert.equal(page.status, 200, 'consultants open the review queue');
-  assert.match(page.text, /data-tprm-review-readonly/);
-  assert.match(page.text, /Tiers waiting for confirmation/);
-  for (const name of ['Queue Alpha Co', 'Queue Beta Co', 'Queue Gamma Co']) assert.match(page.text, new RegExp(name));
-  assert.doesNotMatch(page.text, /Queue Scoping Co|Queue Off Co/);
-  assert.doesNotMatch(page.text, /Queue Unassigned Co/, 'a client the consultant is not assigned to');
-  assert.doesNotMatch(page.text, /data-tprm-review-information/, 'no information-request list for consultants');
-  assert.match((await consultant.session.get('/tprm')).text, /data-tprm-review-link>Review queue \(\d+\)/);
-  assert.equal((await confirm(wsB, tpB, b, consultant.session)).status, 403, 'a consultant cannot confirm a tier');
-
-  assert.equal((await confirm(wsA, tpA, a, senior.session)).status, 302);
-  page = await senior.session.get('/tprm/review');
-  assert.doesNotMatch(page.text, /Queue Alpha Co/, 'a confirmed tier leaves the queue');
-  const queue = await at.reviewQueue({ db, getWorkspace: null, permissionsFor: null, listWorkspaces: null }, { user_type: 'client' });
-  assert.deepEqual(queue, [], 'client users get no queue from the domain');
+test('the review queue lists no tiers or recommendations: the lead confirms the tier, nothing waits for a second person', async () => {
+  const ws = await tprmClient('Queue Client A');
+  const tp = await addThirdParty(ws, { name: 'Queue Alpha Co' });
+  const a = await start(ws, tp, consultant.session);
+  await setTier(ws, tp, a, LOW, {}, consultant.session);
+  const scoping = await addThirdParty(ws, { name: 'Queue Scoping Co' });
+  await start(ws, scoping);
+  for (const session of [senior.session, client, consultant.session]) {
+    const page = await session.get('/tprm/review');
+    assert.equal(page.status, 200);
+    assert.doesNotMatch(page.text, /Queue Alpha Co|Queue Scoping Co/);
+    assert.doesNotMatch(page.text, /Tiers to confirm|Tiers waiting for confirmation|Recommendations to review|self-approved|data-tprm-review-item=/i);
+    assert.match(page.text, /data-tprm-review-questionnaires/);
+  }
+  assert.match((await consultant.session.get('/tprm/review')).text, /data-tprm-review-readonly/);
+  assert.doesNotMatch((await consultant.session.get('/tprm/review')).text, /data-tprm-review-information/, 'no information-request list for consultants');
+  assert.doesNotMatch((await client.get('/tprm')).text, /data-tprm-review-link/, 'the home has no queue tabs');
+  assert.match((await client.get('/tprm/review')).text, /data-tprm-home-tabs[\s\S]*?href="\/tprm">Home</, 'the review queue keeps its page and links back home');
+  assert.equal(at.reviewQueue, undefined);
 });
 
 test('switching TPRM off is refused for a client with no ISO programme', async () => {
@@ -740,7 +605,7 @@ test('deleting a firm or a workspace removes its assessments with their events',
   const ws2 = await tprmClient('Assessment Deleted Client');
   const tp2 = await addThirdParty(ws2);
   const a2 = await start(ws2, tp2);
-  await propose(ws2, tp2, a2, LOW);
+  await setTier(ws2, tp2, a2, LOW);
   const deleted = await client.post(`/workspaces/${ws2}/delete`, { confirm_name: 'Assessment Deleted Client' });
   assert.equal(deleted.status, 302);
   assert.match(deleted.location, /^\/dashboard\?/);
@@ -758,8 +623,7 @@ test('a model change after an assessment started does not change that assessment
   const confirmedTp = await addThirdParty(ws, { name: 'Confirmed Co' });
   const scoping = await start(ws, scopingTp);
   const confirmed = await start(ws, confirmedTp);
-  await propose(ws, confirmedTp, confirmed, LOW);
-  assert.equal((await confirm(ws, confirmedTp, confirmed, senior.session)).status, 302);
+  await setTier(ws, confirmedTp, confirmed, LOW);
   const oldVersion = (await assessmentRow(scoping)).criticality_model_version;
 
   const user = { id: managerId, user_type: 'firm', firm_id: firmId, firm_role: 'manager' };
@@ -771,7 +635,7 @@ test('a model change after an assessment started does not change that assessment
 
   const page = await allSteps(client, aBase(ws, scopingTp, scoping));
   assert.match(page.text, /the firm has activated a newer version; this assessment keeps the version it started under/);
-  await propose(ws, scopingTp, scoping, LOW);
+  await setTier(ws, scopingTp, scoping, LOW);
   let row = await assessmentRow(scoping);
   assert.equal(row.criticality_model_version, oldVersion, 'the assessment keeps its version');
   assert.equal(row.scored_tier, 'low', 'and is scored under it');
@@ -782,44 +646,45 @@ test('a model change after an assessment started does not change that assessment
   const next = await start(ws, fresh);
   row = await assessmentRow(next);
   assert.equal(row.criticality_model_version, saved.version, 'a new assessment uses the newly active version');
-  await propose(ws, fresh, next, LOW);
+  await setTier(ws, fresh, next, LOW);
   row = await assessmentRow(next);
   assert.equal(row.scored_tier, 'high');
   assert.equal(row.tier_explanation, 'High because: None');
 });
 
-test('the assessment page shows one step at a time (?step=) and the third-party page one tab (?tab=)', async () => {
+test('the review opens on the tab of its current step; ?step= and ?tab= pick one tab, and only that tab is rendered', async () => {
   const ws = await tprmClient('Workspace Steps Client');
   const tp = await addThirdParty(ws, { name: 'Steps Co' });
   const a = await start(ws, tp);
-  const shownSteps = html => [...html.matchAll(/data-tprm-step-panel="([a-z-]+)"(?! hidden)/g)].map(m => m[1]);
-  const shownTabs = html => [...html.matchAll(/data-tprm-tab-panel="([a-z-]+)"(?! hidden)/g)].map(m => m[1]);
+  const shownTabs = html => [...html.matchAll(/data-tprm-tab-panel="([a-z-]+)"/g)].map(m => m[1]);
 
   let page = await client.get(aBase(ws, tp, a));
-  assert.deepEqual(shownSteps(page.text), ['scope']);
-  assert.match(page.text, /data-tprm-step="scope" data-tprm-step-state="active"/);
+  assert.deepEqual(shownTabs(page.text), ['scoping']);
+  assert.match(page.text, /data-tprm-step="scope" data-tprm-step-state="current"/);
   assert.match(page.text, /data-tprm-assessment-status="scoping"/);
   page = await client.get(`${aBase(ws, tp, a)}?step=history`);
-  assert.deepEqual(shownSteps(page.text), ['history']);
-  assert.match(page.text, /data-tprm-step-panel="scope" hidden/);
-  assert.doesNotMatch(page.text, /data-tprm-scope-form/, 'the scope step is not rendered when another step is shown');
+  assert.deepEqual(shownTabs(page.text), ['history']);
+  assert.doesNotMatch(page.text, /data-tprm-scope-form/, 'the scoping tab is not rendered when another tab is shown');
   assert.match((await client.get(`${aBase(ws, tp, a)}?step=scope`)).text, /data-tprm-scope-form/);
+  assert.match((await client.get(`${aBase(ws, tp, a)}?tab=scoping`)).text, /data-tprm-scope-form/);
   page = await client.get(`${aBase(ws, tp, a)}?step=nonsense`);
-  assert.deepEqual(shownSteps(page.text), ['scope'], 'an unknown step falls back to the current one');
+  assert.deepEqual(shownTabs(page.text), ['scoping'], 'an unknown step falls back to the current one');
 
-  await propose(ws, tp, a, LOW);
-  assert.equal((await confirm(ws, tp, a, senior.session)).status, 302);
+  await setTier(ws, tp, a, LOW);
   page = await client.get(aBase(ws, tp, a));
-  assert.deepEqual(shownSteps(page.text), ['questionnaire']);
+  assert.deepEqual(shownTabs(page.text), ['answers']);
   assert.match(page.text, /data-tprm-step="scope" data-tprm-step-state="done"/);
   assert.match(page.text, /data-tprm-assessment-status="tier_confirmed"/);
 
   const tpPage = `/tprm/clients/${ws}/third-parties/${tp}`;
   assert.deepEqual(shownTabs((await client.get(tpPage)).text), ['overview']);
   const services = await client.get(`${tpPage}?tab=services`);
-  assert.deepEqual(shownTabs(services.text), ['services']);
-  assert.match(services.text, /data-tprm-tab-panel="overview" hidden/);
+  assert.deepEqual(shownTabs(services.text), ['scoping'], 'the old Services tab opens the Scoping tab');
+  assert.match(services.text, /id="services" open data-tprm-services-section/);
   assert.deepEqual(shownTabs((await client.get(`${tpPage}?tab=nonsense`)).text), ['overview']);
+  for (const [old, tab] of [['people', 'overview'], ['issues', 'findings'], ['conditions', 'findings'], ['documents', 'documents'], ['contracts', 'documents'], ['assessments', 'history'], ['history', 'history']]) {
+    assert.deepEqual(shownTabs((await client.get(`${tpPage}?tab=${old}`)).text), [tab], `?tab=${old} still opens`);
+  }
 });
 
 test('the first assessment of a supplier in use is an Assessment, not a Reassessment; one after an earlier assessment is a Reassessment', async () => {
@@ -833,8 +698,9 @@ test('the first assessment of a supplier in use is an Assessment, not a Reassess
   assert.match(decodeURIComponent(started.location), /toast=Assessment started/);
   const a = idIn(started.location, /assessments\/(\d+)/);
   const party = await client.get(`/tprm/clients/${ws}/third-parties/${fresh}`);
-  assert.match(party.text, /data-tprm-open-assessment>Continue assessment</);
-  assert.doesNotMatch(party.text, /Reassessment in progress|Continue reassessment/);
+  assert.match(party.text, /data-tprm-open-assessment>Continue the review</);
+  assert.match(party.text, /data-tprm-facts-line>[^\n]*· Assessment, no due date set ·/);
+  assert.doesNotMatch(party.text, /Reassessment in progress|Reassessment, no due date set|Reassessment due/);
   const scope = await client.get(`${aBase(ws, fresh, a)}?step=scope`);
   assert.match(scope.text, /hidden data-tprm-designation>/, 'no "the answers score it lower" before any answer');
   assert.equal(await at.isReassessment(db, await assessmentRow(a)), false);
@@ -847,7 +713,7 @@ test('the first assessment of a supplier in use is an Assessment, not a Reassess
   const b = await start(ws, lapsed);
   assert.equal(await at.isReassessment(db, await assessmentRow(b)), true, 'assessed before the app: a reassessment');
   const lapsedPage = await client.get(`/tprm/clients/${ws}/third-parties/${lapsed}`);
-  assert.match(lapsedPage.text, /data-tprm-open-assessment>Continue reassessment</);
+  assert.match(lapsedPage.text, /data-tprm-facts-line>[^\n]*· Reassessment(, no due date set| due )/);
   const supplierLabel = await require('../lib/tprm/vendor-portal').reviewLabels(db, [{ id: a, type: 'reassessment' }, { id: b, type: 'reassessment' }]);
   assert.equal(supplierLabel({ id: a, type: 'reassessment' }), 'First review', 'the supplier sees a first review, not a periodic one');
   assert.equal(supplierLabel({ id: b, type: 'reassessment' }), 'Periodic review');

@@ -1,38 +1,57 @@
 <%- include('partials/header', { title: 'Emails · Third-party risk', user, active }) %>
-<% const csrf = typeof csrfToken !== 'undefined' ? csrfToken : ''; const groups = ['the third party', 'the client', 'your team']; %>
-<nav class="tprm-crumbs" aria-label="Breadcrumb"><a href="/tprm">Third-party risk</a><span class="tprm-crumb-sep" aria-hidden="true">/</span><span aria-current="page">Emails</span></nav>
-<div class="tprm-head" data-tprm-email-templates>
-  <div class="tprm-head-main">
-    <h1 class="page-title">Emails</h1>
-    <p class="tprm-status-line">Change the subject and heading of each email, and add your own opening and closing words. The standard middle stays, so dates, links and details are never lost.</p>
-    <p class="fx-muted fx-sm">Open an email to the third party or the client to edit it with formatting, see it as you type and send yourself a test. Emails to your team keep the simple form below, with {client}, {supplier}, {firm} and {name}.</p>
+<% const f = filters; const sel = (a, b) => (a === b ? 'selected' : ''); %>
+<div class="fh em" data-tprm-area data-tprm-email-templates>
+<nav class="em-crumbs" aria-label="Breadcrumb"><a href="/tprm">Third-party risk</a> / <a href="/tprm/settings">Settings</a> / <span aria-current="page">Emails</span></nav>
+<div class="fh-head">
+  <div>
+    <h1 class="fh-title">Emails</h1>
+    <p class="fh-sub">Every email the module sends, with who gets it and when. Open one to change any part of it: people, timing, conditions or wording.</p>
   </div>
+  <% if (canEdit) { %><div class="fh-actions"><a class="fh-btn fh-btn--accent" href="/tprm/settings/emails/new/edit" data-tprm-email-new>New email</a></div><% } %>
 </div>
-<% groups.forEach(g => { const items = list.filter(x => x.audience === g); if (!items.length) return; %>
-  <h2 class="fx-section-h">To <%= g %> <span><%= items.length %></span></h2>
-  <% items.forEach(x => { const s = x.saved || {}; const isOpen = open === x.kind; if (x.editable) { %>
-    <div class="fx-card fx-mt fx-email-sum" id="email-<%= x.kind %>" data-tprm-email-row="<%= x.kind %>">
-      <span><a href="/tprm/settings/emails/<%= x.kind %>/edit" data-tprm-email-edit="<%= x.kind %>"><b><%= x.label.charAt(0).toUpperCase() + x.label.slice(1) %></b></a><span class="fx-muted fx-sm fx-block">Subject: <%= x.saved && x.saved.subject ? x.saved.subject : x.subject %></span></span>
-      <span class="fx-tag<%= x.saved ? ' fx-t-new' : '' %>"><%= x.saved ? 'Changed by ' + (x.saved.updated_by_name || 'your firm') : 'Standard wording' %></span>
-    </div>
-  <% return; } %>
-    <details class="fx-card fx-mt" id="email-<%= x.kind %>" data-tprm-email-row="<%= x.kind %>"<%= isOpen ? ' open' : '' %>>
-      <summary class="fx-email-sum"><span><b><%= x.label.charAt(0).toUpperCase() + x.label.slice(1) %></b><span class="fx-muted fx-sm fx-block">Subject: <%= x.saved && x.saved.subject ? x.saved.subject : x.subject %></span></span>
-        <span class="fx-tag<%= x.saved ? ' fx-t-new' : '' %>"><%= x.saved ? 'Changed by ' + (x.saved.updated_by_name || 'your firm') : 'Standard wording' %></span></summary>
-      <div class="fx-email-body">
-        <iframe class="fx-email-preview" title="Preview of <%= x.label %>" sandbox src="/tprm/settings/emails/<%= x.kind %>/preview" loading="lazy"></iframe>
-        <% if (canEdit) { %>
-        <form method="POST" action="/tprm/settings/emails/<%= x.kind %>" class="fx-guide-form" data-tprm-email-form="<%= x.kind %>">
-          <input type="hidden" name="_csrf" value="<%= csrf %>"><% if (x.saved) { %><input type="hidden" name="row_version" value="<%= x.saved.row_version %>"><% } %>
-          <label class="label" for="em-s-<%= x.kind %>">Subject <span class="meta text-xs">blank keeps the standard</span></label><input class="input" id="em-s-<%= x.kind %>" name="subject" maxlength="<%= limits.subject %>" value="<%= s.subject || '' %>" placeholder="<%= x.subject %>">
-          <label class="label" for="em-h-<%= x.kind %>">Heading</label><input class="input" id="em-h-<%= x.kind %>" name="headline" maxlength="<%= limits.headline %>" value="<%= s.headline || '' %>">
-          <label class="label" for="em-o-<%= x.kind %>">Your opening words <span class="meta text-xs">after the greeting</span></label><textarea class="input" id="em-o-<%= x.kind %>" name="opening" rows="3" maxlength="<%= limits.opening %>"><%= s.opening || '' %></textarea>
-          <label class="label" for="em-c-<%= x.kind %>">Your closing words</label><textarea class="input" id="em-c-<%= x.kind %>" name="closing" rows="3" maxlength="<%= limits.closing %>"><%= s.closing || '' %></textarea>
-          <div class="fx-actions"><button class="btn btn-primary btn-xs" type="submit">Save</button><% if (x.saved) { %><button class="btn btn-ghost btn-xs" type="submit" name="reset" value="1" data-tprm-email-reset>Back to the standard</button><% } %><span class="fx-muted fx-sm">The preview updates after you save.</span></div>
-        </form>
-        <% } %>
-      </div>
-    </details>
-  <% }) %>
-<% }) %>
+
+<form method="GET" action="/tprm/settings/emails" class="fh-filters em-filters" role="search" data-tprm-email-filters>
+  <label class="sr-only" for="em-q">Search emails</label>
+  <input class="fh-input fh-search" id="em-q" name="q" value="<%= f.q %>" placeholder="Search emails" data-tprm-email-search>
+  <label class="sr-only" for="em-to">Who it goes to</label>
+  <select class="fh-input" id="em-to" name="to" data-tprm-email-filter="to">
+    <option value="">Everyone</option><option value="supplier" <%= sel(f.to, 'supplier') %>>Suppliers</option><option value="client" <%= sel(f.to, 'client') %>>Clients</option><option value="team" <%= sel(f.to, 'team') %>>Your team</option>
+  </select>
+  <label class="sr-only" for="em-status">Standard, changed or your own</label>
+  <select class="fh-input" id="em-status" name="status" data-tprm-email-filter="status">
+    <option value="">Standard, changed and your own</option><option value="standard" <%= sel(f.status, 'standard') %>>Standard only</option><option value="changed" <%= sel(f.status, 'changed') %>>Changed by the firm</option><option value="own" <%= sel(f.status, 'own') %>>Your own</option>
+  </select>
+  <label class="sr-only" for="em-state">On or off</label>
+  <select class="fh-input" id="em-state" name="state" data-tprm-email-filter="state">
+    <option value="">On and off</option><option value="on" <%= sel(f.state, 'on') %>>On</option><option value="off" <%= sel(f.state, 'off') %>>Off</option>
+  </select>
+  <button class="fh-btn" type="submit">Show</button>
+  <% if (f.q || f.to || f.status || f.state) { %><a href="/tprm/settings/emails" class="em-clear">Clear</a><% } %>
+</form>
+
+<% if (!groups.length) { %>
+<p class="fh-muted" data-tprm-email-none>No email matches. <a href="/tprm/settings/emails">Show every email</a>.</p>
+<% } else { %>
+<div class="fh-box em-listbox">
+  <table class="fh-table em-table" data-tprm-email-list>
+    <% groups.forEach(g => { %>
+    <tbody data-tprm-email-group="<%= g.key %>">
+      <tr class="em-group"><th colspan="5" scope="colgroup"><%= g.label %></th></tr>
+      <tr class="em-colhead"><th scope="col">Email</th><th scope="col">When it sends</th><th scope="col">Who gets it</th><th scope="col"><span class="sr-only">Standard, changed or your own</span></th><th scope="col"><span class="sr-only">On or off</span></th></tr>
+      <% g.items.forEach(x => { %>
+      <tr data-tprm-email-row="<%= x.kind %>" data-tprm-email-status="<%= x.status %>" data-tprm-email-on="<%= x.on ? 'on' : 'off' %>">
+        <td><a href="<%= x.ownId ? '/tprm/settings/emails/own/' + x.ownId + '/edit' : '/tprm/settings/emails/' + encodeURIComponent(x.kind) + '/edit' %>" class="em-name" data-tprm-email-edit="<%= x.kind %>"><%= x.name %></a></td>
+        <td data-label="When it sends"><%= x.when %></td>
+        <td data-label="Who gets it" class="fh-muted"><%= x.who %></td>
+        <td class="em-status"><%= x.statusLabel %></td>
+        <td class="em-onoff"><%= x.on ? 'On' : 'Off' %></td>
+      </tr>
+      <% }) %>
+    </tbody>
+    <% }) %>
+  </table>
+</div>
+<p class="fh-muted em-foot"><%= shown === total ? total + ' emails.' : shown + ' of ' + total + ' emails.' %><% if (!groups.some(g => g.key === 'own') && canEdit && !f.status) { %> Your firm has no emails of its own yet: New email adds one.<% } %> Sign-in codes and sign-in links for suppliers are not listed: they always keep their standard wording.</p>
+<% } %>
+</div>
 <%- include('partials/footer') %>

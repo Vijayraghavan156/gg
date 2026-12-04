@@ -158,7 +158,7 @@ function registerRoutes(app, deps) {
   app.post(`${BASE}/evidence/:eid/release`, requireAuth, handler(async (req, res, actor) => {
     const result = await evidence.releaseEvidence(db, actor, req.params.tpId, req.params.aid, req.params.eid, req.body);
     return res.redirect(withToast(`${aUrl(actor, req.params.tpId, req.params.aid)}?step=evidence#evidence`,
-      result.unchanged ? 'This file was already released to the client' : `"${result.evidence.original_name}" released to the client`));
+      result.unchanged ? 'This file was already shared with the client' : `"${result.evidence.original_name}" shared with the client`));
   }, { permission: 'tp.manage' }));
 
   app.post(`${BASE}/evidence/:eid/delete`, requireAuth, handler(async (req, res, actor) => {
@@ -206,7 +206,7 @@ function registerRoutes(app, deps) {
       const finding = await findings.addFinding(db, actor, req.params.tpId, req.params.aid, req.body);
       const answerId = Number(req.body.return_answer);
       const back = req.body.return_to === 'review' && Number.isSafeInteger(answerId) && answerId > 0
-        ? `${aUrl(actor, req.params.tpId, req.params.aid)}?step=review${FILTER_NAMES.includes(String(req.body.answers_filter)) ? `&answers=${req.body.answers_filter}` : ''}#answer-${answerId}`
+        ? `${aUrl(actor, req.params.tpId, req.params.aid)}?step=review${FILTER_NAMES.includes(String(req.body.answers_filter)) ? `&answers=${req.body.answers_filter}` : ''}${Number(req.body.return_questionnaire) > 0 ? `&q=${Number(req.body.return_questionnaire)}` : ''}${require('../lib/tprm/answer-table').carry(req.body, answerId)}#answer-${answerId}`
         : `${aUrl(actor, req.params.tpId, req.params.aid)}?step=evidence#findings`;
       if (finding.after_recommendation_id) {
         const decisionStep = `${aUrl(actor, req.params.tpId, req.params.aid)}?step=decision#after-recommendation`;
@@ -269,7 +269,7 @@ function registerRoutes(app, deps) {
       user: req.user, active: 'tprm-portfolio', tpClient: clientView(actor.ws),
       canSettings: access.can(req.user, actor.perms, 'tp.settings'), at: assessments,
       thirdParty, assessment, finding, errors,
-      values: values || { title: finding.title, body: finding.description || '' },
+      values: values || { title: '', body: '' },
     });
   }
   const issuesBack = (actor, req, id) => `${aUrl(actor, req.params.tpId, req.params.aid)}?step=evidence${id ? `#issue-${id}` : '#issues'}`;
@@ -314,8 +314,12 @@ function registerRoutes(app, deps) {
       try {
         const thirdParty = await register.getThirdParty(db, actor, req.params.tpId);
         const result = await issues[fn](db, actor, thirdParty.id, req.params.aid, req.params.iid, req.body);
-        if (verb !== 'withdraw' && !result.internal) await issueMessages().issueFirmUpdate(db, { workspaceId: actor.ws.id, assessmentId: Number(req.params.aid), issueId: result.issueId, agreed: verb === 'agree' });
-        const message = verb === 'agree' && result.conditionAdded ? 'Fix agreed and added as a condition of the draft recommendation' : result.internal ? 'Internal note added' : done;
+        const shouldEmailVendor = verb === 'agree' || (verb === 'reply' && result.vendorVisible);
+        if (shouldEmailVendor) await issueMessages().issueFirmUpdate(db, { workspaceId: actor.ws.id, assessmentId: Number(req.params.aid), issueId: result.issueId, agreed: verb === 'agree' });
+        const message = verb === 'agree' && result.conditionAdded ? 'Fix agreed and added as a condition of the draft recommendation'
+          : result.internal ? 'Internal note added'
+          : (verb === 'reply' && !result.vendorVisible) ? 'Private reply sent to the client'
+          : done;
         return res.redirect(withToast(issuesBack(actor, req, result.issueId), message));
       } catch (err) {
         if (err instanceof TprmError && (err.status === 400 || err.status === 409)) return res.redirect(withToast(issuesBack(actor, req, req.params.iid), err.message, 'error'));
@@ -323,6 +327,17 @@ function registerRoutes(app, deps) {
       }
     }, { permission: 'tp.manage' }));
   }
+
+  app.post(`${BASE}/issues/:iid/fix-date`, requireAuth, handler(async (req, res, actor) => {
+    try {
+      const thirdParty = await register.getThirdParty(db, actor, req.params.tpId);
+      const result = await issues.updateAgreedDate(db, actor, thirdParty.id, req.params.aid, req.params.iid, req.body);
+      return res.redirect(withToast(issuesBack(actor, req, result.issueId), 'Agreed fix date updated'));
+    } catch (err) {
+      if (err instanceof TprmError && (err.status === 400 || err.status === 409)) return res.redirect(withToast(issuesBack(actor, req, req.params.iid), err.message, 'error'));
+      throw err;
+    }
+  }, { permission: 'tp.manage' }));
 
   app.post(`${BASE}/findings/:fid/close`, requireAuth, handler(async (req, res, actor) => {
     const back = `${aUrl(actor, req.params.tpId, req.params.aid)}?step=evidence#findings`;

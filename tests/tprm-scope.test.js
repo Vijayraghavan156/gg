@@ -79,7 +79,8 @@ test('only mine: a scoped consultant never sees another third party, in any list
   assert.ok((await subs.knownNames(db, ws, manager)).includes('Hiddenvault Hosting'), 'a manager is offered every name');
   assert.ok(!(await subs.knownNames(db, ws, consultant)).includes('Hiddenvault Hosting'), 'a scoped consultant is not offered names from third parties they cannot open');
 
-  const pages = ['/tprm', '/tprm?who=all', `/tprm/clients/${ws}`, `/tprm/clients/${ws}?view=due`, `/tprm/clients/${ws}?status=all`,
+  const pages = ['/tprm', '/tprm?who=all', `/tprm/clients/${ws}`, `/tprm/clients/${ws}?view=board`, `/tprm/clients/${ws}/reassessments`, `/tprm/clients/${ws}/reports`,
+    `/tprm/clients/${ws}?status=all`, `/tprm/clients/${ws}?q=Zephyr`, `/tprm/clients/${ws}/register.csv?use=all`,
     '/tprm/due', '/tprm/conditions', '/tprm/questionnaires', '/tprm/review', `/tprm/clients/${ws}/concentration`,
     `/tprm/clients/${ws}/third-parties/${mine}`];
   for (const p of pages) {

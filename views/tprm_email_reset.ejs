@@ -1,0 +1,23 @@
+<%- include('partials/header', { title: 'Reset ' + name + ' · Emails', user, active }) %>
+<% const csrf = typeof csrfToken !== 'undefined' ? csrfToken : ''; const base = '/tprm/settings/emails/' + encodeURIComponent(kind); %>
+<div class="fh em" data-tprm-area data-tprm-email-reset-page="<%= kind %>">
+<nav class="em-crumbs" aria-label="Breadcrumb"><a href="/tprm">Third-party risk</a> / <a href="/tprm/settings">Settings</a> / <a href="/tprm/settings/emails">Emails</a> / <a href="<%= base %>/edit"><%= name %></a> / <span aria-current="page">Reset to standard</span></nav>
+<div class="fh-head">
+  <div>
+    <h1 class="fh-title">Reset "<%= name %>" to standard?</h1>
+    <p class="fh-sub">People, timing, conditions and wording go back to the standard email. <%= clients.length === 1 ? 'One client has' : clients.length + ' clients have' %> a version of the wording of their own: keep them, or remove them too.</p>
+  </div>
+</div>
+<section class="em-box em-confirm" aria-label="Versions for one client">
+  <ul class="em-list" data-tprm-email-reset-clients><% clients.forEach(c => { %><li><%= c.name %></li><% }) %></ul>
+  <form method="POST" action="<%= base %>/edit" class="em-inline em-mt">
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <input type="hidden" name="row_version" value="<%= rowVersion %>">
+    <input type="hidden" name="intent" value="reset">
+    <button class="fh-btn fh-btn--accent" type="submit" name="reset_clients" value="keep" data-tprm-email-reset-keep>Reset, keep the client versions</button>
+    <button class="fh-btn" type="submit" name="reset_clients" value="remove" data-tprm-email-reset-remove>Reset and remove them too</button>
+    <a class="fh-btn" href="<%= base %>/edit">Cancel</a>
+  </form>
+</section>
+</div>
+<%- include('partials/footer') %>

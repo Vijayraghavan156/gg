@@ -39,8 +39,9 @@
       var data = new FormData(form);
       if (event.submitter && event.submitter.name) data.append(event.submitter.name, event.submitter.value);
       var shown = notes.get(inputs[0]);
+      var targetUrl = (event.submitter && event.submitter.formAction) || form.action;
       var xhr = new XMLHttpRequest();
-      xhr.open('POST', form.action);
+      xhr.open('POST', targetUrl);
       xhr.timeout = 150000;
       xhr.upload.addEventListener('progress', function (e) {
         if (e.lengthComputable && e.loaded < e.total) shown.textContent = 'Uploading, ' + Math.round((e.loaded / e.total) * 100) + '%';
@@ -52,7 +53,7 @@
         shown.textContent = 'The server did not answer in time. Reload the page to see whether the file was saved, then try again if it was not.';
       });
       xhr.addEventListener('load', function () {
-        var posted = new URL(form.action, location.href).href.split('#')[0];
+        var posted = new URL(targetUrl, location.href).href.split('#')[0];
         if (xhr.status < 400 && xhr.responseURL && xhr.responseURL.split('#')[0] !== posted) { location.assign(xhr.responseURL); return; }
         document.open(); document.write(xhr.responseText); document.close();
       });
@@ -124,14 +125,74 @@
     if (!forms.length) return;
     var dirty = forms.some(function (form) { return form.hasAttribute('data-vendor-unsaved'); });
     var leaving = false;
+    var timer = null;
+    var statusEl = document.querySelector('[data-vendor-autosave-status]');
+    function serializeNonFile(form) {
+      var params = new URLSearchParams();
+      Array.prototype.forEach.call(form.elements, function (el) {
+        if (!el.name || el.disabled || el.type === 'file' || el.type === 'submit' || el.type === 'button') return;
+        if ((el.type === 'checkbox' || el.type === 'radio') && !el.checked) return;
+        params.append(el.name, el.value);
+      });
+      return params.toString();
+    }
+    function runAutosave(form) {
+      if (leaving || typeof fetch === 'undefined') return;
+      var url = form.action.replace(/\/save(?:[?#].*)?$/, '/save.json');
+      if (url === form.action) return;
+      if (statusEl) statusEl.textContent = 'Saving your answers...';
+      fetch(url, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: serializeNonFile(form),
+      }).then(function (r) { return r.ok ? r.json() : null; }).then(function (data) {
+        if (data && data.ok) {
+          dirty = false;
+          if (statusEl) statusEl.textContent = 'All typed answers saved.';
+        } else if (statusEl) {
+          statusEl.textContent = 'Some answers are not saved yet. Use Next section or Save and exit.';
+        }
+      }).catch(function () {
+        if (statusEl) statusEl.textContent = 'Could not autosave right now. Keep this tab open and save when ready.';
+      });
+    }
+    function schedule(form, target) {
+      dirty = true;
+      if (target && target.type === 'file') return;
+      if (timer && typeof clearTimeout === 'function') clearTimeout(timer);
+      if (typeof setTimeout === 'function') timer = setTimeout(function () { runAutosave(form); }, 1000);
+    }
     forms.forEach(function (form) {
-      form.addEventListener('input', function () { dirty = true; });
-      form.addEventListener('change', function () { dirty = true; });
-      form.addEventListener('submit', function () { leaving = true; });
+      form.addEventListener('input', function (e) { schedule(form, e.target); });
+      form.addEventListener('change', function (e) { schedule(form, e.target); });
+      form.addEventListener('submit', function () { leaving = true; if (timer && typeof clearTimeout === 'function') clearTimeout(timer); });
     });
     window.addEventListener('pageshow', function () { leaving = false; });
     window.addEventListener('beforeunload', function (event) {
       if (dirty && !leaving) { event.preventDefault(); event.returnValue = ''; }
+    });
+  })();
+
+  (function () {
+    var clarForm = document.querySelector('form[data-vendor-clarifications-form]');
+    if (!clarForm || typeof sessionStorage === 'undefined') return;
+    var inputs = Array.prototype.slice.call(clarForm.querySelectorAll('[data-vendor-clarification-input]'));
+    inputs.forEach(function (el) {
+      var key = 'vq_clar_' + location.pathname + '_' + el.getAttribute('data-vendor-clarification-input');
+      if (!el.value) {
+        try { var saved = sessionStorage.getItem(key); if (saved) el.value = saved; } catch (_) {}
+      }
+      el.addEventListener('input', function () {
+        try { if (el.value) sessionStorage.setItem(key, el.value); else sessionStorage.removeItem(key); } catch (_) {}
+      });
+    });
+    clarForm.addEventListener('submit', function (event) {
+      var btn = event.submitter;
+      var box = btn ? btn.closest('[data-vendor-clarification]') : null;
+      if (!box) return;
+      var id = box.getAttribute('data-vendor-clarification');
+      try { sessionStorage.removeItem('vq_clar_' + location.pathname + '_' + id); } catch (_) {}
     });
   })();
 
